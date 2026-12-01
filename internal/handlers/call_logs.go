@@ -65,14 +65,18 @@ func (a *App) ListCallLogs(r *fastglue.Request) error {
 		countQuery = countQuery.Where("caller_phone LIKE ?", phoneLike)
 	}
 
-	// Date range filter
-	if start, ok := parseDateParam(r, "start_date"); ok {
-		query = query.Where("call_logs.created_at >= ?", start)
-		countQuery = countQuery.Where("created_at >= ?", start)
+	// Date range filter, in the organization's calendar (review COR-12).
+	start, end, err := a.dateRange(r, orgID, "start_date", "end_date")
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-	if end, ok := parseDateParam(r, "end_date"); ok {
-		query = query.Where("call_logs.created_at <= ?", endOfDay(end))
-		countQuery = countQuery.Where("created_at <= ?", endOfDay(end))
+	if start != nil {
+		query = query.Where("call_logs.created_at >= ?", *start)
+		countQuery = countQuery.Where("created_at >= ?", *start)
+	}
+	if end != nil {
+		query = query.Where("call_logs.created_at <= ?", *end)
+		countQuery = countQuery.Where("created_at <= ?", *end)
 	}
 
 	var total int64

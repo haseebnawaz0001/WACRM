@@ -122,61 +122,6 @@ func TestParsePaginationWithDefaults_LimitExceedsMax(t *testing.T) {
 	assert.Equal(t, 25, p.Limit)
 }
 
-// --- parseDateParam ---
-
-func TestParseDateParam_Valid(t *testing.T) {
-	t.Parallel()
-	req := testutil.NewGETRequest(t)
-	testutil.SetQueryParam(req, "start_date", "2024-06-15")
-
-	result, ok := parseDateParam(req, "start_date")
-	assert.True(t, ok)
-	assert.Equal(t, 2024, result.Year())
-	assert.Equal(t, time.June, result.Month())
-	assert.Equal(t, 15, result.Day())
-}
-
-func TestParseDateParam_Invalid(t *testing.T) {
-	t.Parallel()
-	req := testutil.NewGETRequest(t)
-	testutil.SetQueryParam(req, "start_date", "not-a-date")
-
-	_, ok := parseDateParam(req, "start_date")
-	assert.False(t, ok)
-}
-
-func TestParseDateParam_Missing(t *testing.T) {
-	t.Parallel()
-	req := testutil.NewGETRequest(t)
-
-	_, ok := parseDateParam(req, "start_date")
-	assert.False(t, ok)
-}
-
-func TestParseDateParam_WrongFormat(t *testing.T) {
-	t.Parallel()
-	req := testutil.NewGETRequest(t)
-	testutil.SetQueryParam(req, "start_date", "15/06/2024")
-
-	_, ok := parseDateParam(req, "start_date")
-	assert.False(t, ok)
-}
-
-// --- endOfDay ---
-
-func TestEndOfDay(t *testing.T) {
-	t.Parallel()
-	day := time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)
-	end := endOfDay(day)
-
-	assert.Equal(t, 2024, end.Year())
-	assert.Equal(t, time.June, end.Month())
-	assert.Equal(t, 15, end.Day())
-	assert.Equal(t, 23, end.Hour())
-	assert.Equal(t, 59, end.Minute())
-	assert.Equal(t, 59, end.Second())
-}
-
 // --- findByIDAndOrg ---
 
 func TestFindByIDAndOrg_Found(t *testing.T) {
@@ -326,12 +271,12 @@ func TestMaskIfPhoneNumber(t *testing.T) {
 	}
 }
 
-// --- parseDateRange ---
+// --- requiredDateRange (schedule.DateRange has the zone and DST tables) ---
 
 func TestParseDateRange_Valid(t *testing.T) {
 	t.Parallel()
 
-	start, end, errMsg := parseDateRange("2024-01-15", "2024-01-20", time.UTC)
+	start, end, errMsg := requiredDateRange("2024-01-15", "2024-01-20", time.UTC)
 
 	assert.Empty(t, errMsg)
 	assert.Equal(t, 2024, start.Year())
@@ -351,7 +296,7 @@ func TestParseDateRange_Valid(t *testing.T) {
 func TestParseDateRange_InvalidStartDate(t *testing.T) {
 	t.Parallel()
 
-	_, _, errMsg := parseDateRange("invalid", "2024-01-20", time.UTC)
+	_, _, errMsg := requiredDateRange("invalid", "2024-01-20", time.UTC)
 
 	assert.Contains(t, errMsg, "Invalid start date")
 }
@@ -359,7 +304,7 @@ func TestParseDateRange_InvalidStartDate(t *testing.T) {
 func TestParseDateRange_InvalidEndDate(t *testing.T) {
 	t.Parallel()
 
-	_, _, errMsg := parseDateRange("2024-01-15", "invalid", time.UTC)
+	_, _, errMsg := requiredDateRange("2024-01-15", "invalid", time.UTC)
 
 	assert.Contains(t, errMsg, "Invalid end date")
 }
@@ -384,7 +329,7 @@ func TestParseDateRange_WrongFormat(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, errMsg := parseDateRange(tt.startStr, tt.endStr, time.UTC)
+			_, _, errMsg := requiredDateRange(tt.startStr, tt.endStr, time.UTC)
 			assert.Contains(t, errMsg, tt.wantErr)
 		})
 	}
@@ -393,7 +338,7 @@ func TestParseDateRange_WrongFormat(t *testing.T) {
 func TestParseDateRange_SameDay(t *testing.T) {
 	t.Parallel()
 
-	start, end, errMsg := parseDateRange("2024-06-15", "2024-06-15", time.UTC)
+	start, end, errMsg := requiredDateRange("2024-06-15", "2024-06-15", time.UTC)
 
 	assert.Empty(t, errMsg)
 	assert.Equal(t, start.Day(), end.Day())
@@ -416,7 +361,7 @@ func TestParseDateRange_InterpretsDatesInTheGivenZone(t *testing.T) {
 		t.Skip("tzdata unavailable on this platform")
 	}
 
-	start, end, errMsg := parseDateRange("2026-03-01", "2026-03-01", kolkata)
+	start, end, errMsg := requiredDateRange("2026-03-01", "2026-03-01", kolkata)
 	require.Empty(t, errMsg)
 
 	// Midnight in Kolkata is 18:30 the previous day in UTC.
@@ -428,7 +373,7 @@ func TestParseDateRange_InterpretsDatesInTheGivenZone(t *testing.T) {
 // A nil location is UTC rather than a panic: some call sites resolve the org
 // lazily and a missing timezone must not take the request down.
 func TestParseDateRange_NilLocationIsUTC(t *testing.T) {
-	start, _, errMsg := parseDateRange("2026-03-01", "2026-03-02", nil)
+	start, _, errMsg := requiredDateRange("2026-03-01", "2026-03-02", nil)
 	require.Empty(t, errMsg)
 	assert.Equal(t, time.UTC, start.Location())
 }

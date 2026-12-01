@@ -832,22 +832,18 @@ func (a *App) GetAllWidgetsData(r *fastglue.Request) error {
 // viewerID is who is looking: a shared widget filtered on "me" resolves against
 // them, not against whoever saved it.
 func (a *App) executeWidgetQuery(orgID, viewerID uuid.UUID, widget models.Widget, fromStr, toStr string) (WidgetDataResponse, error) {
-	now := time.Now()
+	loc := a.OrgLocation(orgID)
+	now := time.Now().In(loc)
 
-	var periodStart, periodEnd time.Time
-
+	// The current month by default, and on a date that cannot be read — the
+	// organization's month, not UTC's, or a New York dashboard on the 1st at
+	// 8pm would still be showing last month (review COR-12).
+	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
+	periodEnd := now
 	if fromStr != "" && toStr != "" {
-		var errMsg string
-		periodStart, periodEnd, errMsg = parseDateRange(fromStr, toStr, a.OrgLocation(orgID))
-		if errMsg != "" {
-			// Fall back to current month on parse error
-			periodStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-			periodEnd = now
+		if start, end, errMsg := requiredDateRange(fromStr, toStr, loc); errMsg == "" {
+			periodStart, periodEnd = start, end
 		}
-	} else {
-		// Default to current month
-		periodStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-		periodEnd = now
 	}
 
 	// Calculate previous period for comparison

@@ -19,6 +19,9 @@ const DefaultColumnPage = 50
 // the whole pipeline.
 type BoardFilter struct {
 	OwnerID   *uuid.UUID
+	// CloseFrom and CloseTo are compared as calendar dates in their own
+	// location: expected_close_date is a date, and an instant would be read
+	// back in the database zone, moving the edge by a day west of UTC.
 	CloseFrom *time.Time
 	CloseTo   *time.Time
 	Search    string
@@ -137,10 +140,10 @@ func (s *Service) filtered(ctx context.Context, orgID, pipelineID uuid.UUID, f B
 		q = q.Where("deals.owner_id = ?", *f.OwnerID)
 	}
 	if f.CloseFrom != nil {
-		q = q.Where("deals.expected_close_date >= ?", *f.CloseFrom)
+		q = q.Where("deals.expected_close_date >= ?::date", f.CloseFrom.Format("2006-01-02"))
 	}
 	if f.CloseTo != nil {
-		q = q.Where("deals.expected_close_date <= ?", *f.CloseTo)
+		q = q.Where("deals.expected_close_date <= ?::date", f.CloseTo.Format("2006-01-02"))
 	}
 	if search := strings.TrimSpace(f.Search); search != "" {
 		q = q.Where("deals.title ILIKE ?", "%"+search+"%")

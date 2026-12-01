@@ -92,11 +92,16 @@ func (a *App) ListCampaigns(r *fastglue.Request) error {
 	if whatsappAccount != "" {
 		baseQuery = baseQuery.Where("whats_app_account = ?", whatsappAccount)
 	}
-	if from, ok := parseDateParam(r, "from"); ok {
-		baseQuery = baseQuery.Where("created_at >= ?", from)
+	// In the organization's calendar, not UTC (review COR-12).
+	from, to, err := a.dateRange(r, orgID, "from", "to")
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-	if to, ok := parseDateParam(r, "to"); ok {
-		baseQuery = baseQuery.Where("created_at <= ?", endOfDay(to))
+	if from != nil {
+		baseQuery = baseQuery.Where("created_at >= ?", *from)
+	}
+	if to != nil {
+		baseQuery = baseQuery.Where("created_at <= ?", *to)
 	}
 
 	// Get total count

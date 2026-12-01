@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/schedule"
 )
 
 // AgentRow is one agent's line on the performance leaderboard.
@@ -165,7 +166,7 @@ func (s *Service) TasksByAgent(ctx context.Context, v Viewer, r Range, teamID *u
 	}
 	var rows []row
 
-	endOfToday := endOfDay(nowIn(r.Location), r.Location)
+	endOfToday := schedule.EndOfDay(nowIn(r.Location), r.Location)
 
 	query := s.DB.WithContext(ctx).Table("tasks AS t").
 		Select(`u.id AS user_id, u.full_name AS name,

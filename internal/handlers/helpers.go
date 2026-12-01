@@ -13,6 +13,7 @@ import (
 
 	"github.com/shridarpatil/whatomate/internal/audit"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/schedule"
 )
 
 // errEnvelopeSent is a sentinel returned by helpers after they have already
@@ -67,24 +68,32 @@ func parsePaginationWithDefaults(r *fastglue.Request, defaultLimit, maxLimit int
 	}
 }
 
-// parseDateParam parses a YYYY-MM-DD date from the named query parameter.
-// Returns the parsed time and true on success, or zero time and false if the
-// parameter is missing or malformed.
-func parseDateParam(r *fastglue.Request, param string) (time.Time, bool) {
-	s := string(r.RequestCtx.QueryArgs().Peek(param))
-	if s == "" {
-		return time.Time{}, false
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return t, true
+// dateRange reads two query parameters as an inclusive range of the
+// organization's calendar days (review COR-12, DUP-10).
+//
+// Either end may be absent (nil). A bare date covers the whole of that day in
+// the organization's zone; a full timestamp is used as the instant it names.
+// An unreadable end returns schedule.ErrInvalidFrom or schedule.ErrInvalidTo,
+// whose text is fit to send back to the client.
+func (a *App) dateRange(r *fastglue.Request, orgID uuid.UUID, fromKey, toKey string) (from, to *time.Time, err error) {
+	args := r.RequestCtx.QueryArgs()
+	return schedule.DateRange(string(args.Peek(fromKey)), string(args.Peek(toKey)), a.OrgLocation(orgID))
 }
 
-// endOfDay returns the last nanosecond of the given day.
-func endOfDay(t time.Time) time.Time {
-	return t.Add(24*time.Hour - time.Nanosecond)
+// requiredDateRange resolves a range whose two ends the caller has already
+// checked are present. It returns the instants, or a message for a 400.
+func requiredDateRange(fromStr, toStr string, loc *time.Location) (start, end time.Time, errMsg string) {
+	from, to, err := schedule.DateRange(fromStr, toStr, loc)
+	if err != nil {
+		return time.Time{}, time.Time{}, err.Error()
+	}
+	if from == nil {
+		return time.Time{}, time.Time{}, schedule.ErrInvalidFrom.Error()
+	}
+	if to == nil {
+		return time.Time{}, time.Time{}, schedule.ErrInvalidTo.Error()
+	}
+	return *from, *to, ""
 }
 
 // findByIDAndOrg fetches a single record scoped by ID and organization.
@@ -114,32 +123,6 @@ func listEnvelope(key string, items, total any, pg Pagination) map[string]any {
 		"page":  pg.Page,
 		"limit": pg.Limit,
 	}
-}
-
-// parseDateRange parses start and end date strings in YYYY-MM-DD format and
-// interprets them in the organization's timezone (plan 10, S11).
-//
-// A date has no instant of its own; it needs a zone to become one. These were
-// parsed as UTC while the date picker that produced them built them from the
-// browser's local calendar, so "today" meant two different windows at each end
-// of the request. For an organization far from UTC that silently moved several
-// hours of activity into the wrong day — enough to make a daily report
-// disagree with the conversation list it summarises.
-func parseDateRange(startStr, endStr string, loc *time.Location) (start, end time.Time, errMsg string) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	var err error
-	start, err = time.ParseInLocation("2006-01-02", startStr, loc)
-	if err != nil {
-		return time.Time{}, time.Time{}, "Invalid start date format. Use YYYY-MM-DD"
-	}
-	end, err = time.ParseInLocation("2006-01-02", endStr, loc)
-	if err != nil {
-		return time.Time{}, time.Time{}, "Invalid end date format. Use YYYY-MM-DD"
-	}
-	end = endOfDay(end)
-	return start, end, ""
 }
 
 // boolParam reads a query parameter as a flag.

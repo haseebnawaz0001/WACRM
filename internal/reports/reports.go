@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"github.com/shridarpatil/whatomate/internal/schedule"
 )
 
 // DefaultRangeDays is how far back a report looks when the caller says nothing.
@@ -54,6 +56,11 @@ type Range struct {
 }
 
 // NewRange builds a range, filling in the defaults.
+//
+// from and to are snapped to the start and end of their calendar day in loc.
+// Callers resolve query-string dates with schedule.DateRange first, so a date
+// is read in the organization's zone rather than as a UTC midnight that New
+// York sees as the evening before (review COR-12).
 func NewRange(from, to *time.Time, interval string, loc *time.Location) Range {
 	if loc == nil {
 		loc = time.UTC
@@ -69,28 +76,18 @@ func NewRange(from, to *time.Time, interval string, loc *time.Location) Range {
 	if to != nil {
 		// An inclusive end date means the whole of that day, not midnight at
 		// the start of it — otherwise "to today" silently excludes today.
-		r.To = endOfDay(*to, loc)
+		r.To = schedule.EndOfDay(*to, loc)
 	}
 	r.From = r.To.AddDate(0, 0, -DefaultRangeDays)
 	if from != nil {
-		r.From = startOfDay(*from, loc)
+		r.From = schedule.StartOfDay(*from, loc)
 	}
 	return r
-}
-
-func startOfDay(t time.Time, loc *time.Location) time.Time {
-	local := t.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 }
 
 // nowIn is the current moment in a location, extracted so "today" is a single
 // idea rather than repeated clock reads that can straddle midnight.
 func nowIn(loc *time.Location) time.Time { return time.Now().In(loc) }
-
-func endOfDay(t time.Time, loc *time.Location) time.Time {
-	local := t.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 59, 999999999, loc)
-}
 
 // Days is how many days the range spans, for "per day" figures.
 func (r Range) Days() float64 {

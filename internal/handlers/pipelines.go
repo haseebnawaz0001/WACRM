@@ -337,10 +337,10 @@ func (a *App) boardFilterFrom(r *fastglue.Request, orgID, userID uuid.UUID) deal
 	f := deals.BoardFilter{
 		Status:    strings.ToLower(string(args.Peek("status"))),
 		Search:    string(args.Peek("search")),
-		CloseFrom: optionalDateArg(args, "close_from"),
-		CloseTo:   optionalDateArg(args, "close_to"),
 		Scope:     a.dealScope(orgID, userID),
 	}
+	// Dates in the organization's calendar (COR-12); unreadable ones are ignored.
+	f.CloseFrom, f.CloseTo, _ = a.dateRange(r, orgID, "close_from", "close_to")
 	if id, ok := optionalUUIDArg(args, "owner_id"); ok {
 		f.OwnerID = id
 	}
