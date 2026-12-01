@@ -114,6 +114,9 @@ func (a *App) CreateIVRFlow(r *fastglue.Request) error {
 		if err := validateFlowGraph(req.Menu); err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid flow graph: "+err.Error(), nil, "")
 		}
+		if name, foreign := foreignAudioReference(orgID, req.Menu); foreign {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Audio file not found: "+name, nil, "")
+		}
 		if a.TTS == nil {
 			if menuHasGreetingText(req.Menu) {
 				return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
@@ -202,6 +205,9 @@ func (a *App) UpdateIVRFlow(r *fastglue.Request) error {
 	if req.Menu != nil {
 		if err := validateFlowGraph(req.Menu); err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid flow graph: "+err.Error(), nil, "")
+		}
+		if name, foreign := foreignAudioReference(orgID, req.Menu); foreign {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Audio file not found: "+name, nil, "")
 		}
 		if a.TTS == nil {
 			if menuHasGreetingText(req.Menu) {
@@ -457,7 +463,7 @@ func (a *App) getAudioDir() string {
 
 // UploadIVRAudio handles multipart audio file uploads for IVR greetings.
 func (a *App) UploadIVRAudio(r *fastglue.Request) error {
-	_, _, err := a.requireAuth(r, models.ResourceIVRFlows, models.ActionWrite)
+	orgID, _, err := a.requireAuth(r, models.ResourceIVRFlows, models.ActionWrite)
 	if err != nil {
 		return nil
 	}
@@ -544,8 +550,9 @@ func (a *App) UploadIVRAudio(r *fastglue.Request) error {
 	}
 	_ = tmpInput.Close()
 
-	// Transcode to OGG/Opus 48kHz mono for WebRTC compatibility
-	filename := uuid.New().String() + ".ogg"
+	// Transcode to OGG/Opus 48kHz mono for WebRTC compatibility. The name
+	// carries the owning org so ServeIVRAudio can check it (SEC-26).
+	filename := newIVRAudioFilename(orgID)
 	filePath := filepath.Join(audioDir, filename)
 
 	if err := transcodeToOpus(tmpInput.Name(), filePath); err != nil {
@@ -564,13 +571,19 @@ func (a *App) UploadIVRAudio(r *fastglue.Request) error {
 
 // ServeIVRAudio serves audio files from the IVR audio directory.
 func (a *App) ServeIVRAudio(r *fastglue.Request) error {
-	_, _, err := a.requireAuth(r, models.ResourceIVRFlows, models.ActionRead)
+	orgID, _, err := a.requireAuth(r, models.ResourceIVRFlows, models.ActionRead)
 	if err != nil {
 		return nil
 	}
 
-	filename := r.RequestCtx.UserValue("filename").(string)
+	filename, _ := r.RequestCtx.UserValue("filename").(string)
 	filename = sanitizeFilename(filename)
+
+	// Only the org that owns (or references) the file may fetch it. Same
+	// response as a missing file, so names cannot be probed across orgs.
+	if !a.ivrAudioVisibleToOrg(orgID, filename) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "File not found", nil, "")
+	}
 
 	// Security: prevent directory traversal and symlink attacks
 	audioDir := a.getAudioDir()
