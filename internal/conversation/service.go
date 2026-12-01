@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -551,19 +552,16 @@ func (s *Service) SetHandling(ctx context.Context, orgID, contactID uuid.UUID, h
 	return err
 }
 
-// endActiveSession cancels the chatbot session a contact is in the middle of.
-//
-// It lives here rather than in the chatbot package because it must happen in
-// the same transaction as the resolve: a conversation that closed while its
-// session survived is exactly the state that swallows the next message.
+// endActiveSession completes the chatbot session a contact is in the middle
+// of, in the same transaction as the resolve: a conversation that closed while
+// its session survived is exactly the state that swallows the next message.
+// It goes through chatbot.Sessions, the one path that ends a session (DUP-11).
 func endActiveSession(tx *gorm.DB, orgID, contactID uuid.UUID, at time.Time) error {
-	return tx.Model(&models.ChatbotSession{}).
-		Where("organization_id = ? AND contact_id = ? AND status = ?",
-			orgID, contactID, models.SessionStatusActive).
-		Updates(map[string]any{
-			"status":       models.SessionStatusCompleted,
-			"completed_at": at,
-		}).Error
+	sessions := chatbot.NewSessions(tx)
+	sessions.Now = func() time.Time { return at }
+	_, err := sessions.EndForContactTx(tx, orgID, contactID,
+		models.SessionStatusCompleted, chatbot.ReasonConversationResolved)
+	return err
 }
 
 // IdleResult reports what a sweep closed.
