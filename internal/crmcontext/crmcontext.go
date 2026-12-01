@@ -298,27 +298,11 @@ func WithLegacyAliases(data map[string]any) map[string]any {
 	return data
 }
 
-// lookup walks a dotted path through nested maps.
+// lookup reads a path that exists in the data, through templating's one path
+// walker (review DUP-06).
 func lookup(data map[string]any, path string) (any, bool) {
-	var current any = data
-	start := 0
-	for i := 0; i <= len(path); i++ {
-		if i != len(path) && path[i] != '.' {
-			continue
-		}
-		segment := path[start:i]
-		start = i + 1
-
-		asMap, ok := current.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		current, ok = asMap[segment]
-		if !ok {
-			return nil, false
-		}
-	}
-	return current, true
+	value, exists, _ := templating.Walk(data, path)
+	return value, exists
 }
 
 // Owns reports whether a placeholder path is one this namespace answers for.
