@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/conversation"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
@@ -213,49 +214,17 @@ func (a *App) ListContacts(r *fastglue.Request) error {
 	return r.SendEnvelope(listEnvelope("contacts", response, total, pg))
 }
 
-// scopeAssignedContact narrows a contact query for users who lack the
-// contacts:read permission: they may only access contacts assigned to them
-// (assigned_user_id) or contacts with an active agent transfer to them. With
-// the permission, the query is returned unchanged. Keeping this in one place
-// ensures every contact endpoint enforces the same visibility — assignment
-// via an active transfer counts even when assigned_user_id is unset (which it
-// is unless the AssignToSameAgent setting is on).
+// scopeAssignedContact narrows a contact query to what the viewer may see.
+// With contacts:read the query is returned unchanged; otherwise the single
+// visibility rule in contactquery applies (review DUP-08): owned contacts,
+// active transfers, conversations assigned to them and queues they can pick
+// from. The query must be over the `contacts` table without an alias.
 func (a *App) scopeAssignedContact(query *gorm.DB, userID, orgID uuid.UUID) *gorm.DB {
 	if a.HasPermission(userID, models.ResourceContacts, models.ActionRead, orgID) {
 		return query
 	}
-	return query.Where("assigned_user_id = ? OR id IN (?) OR id IN (?)",
-		userID,
-		a.DB.Model(&models.AgentTransfer{}).
-			Select("contact_id").
-			Where("agent_id = ? AND organization_id = ? AND status = ?", userID, orgID, models.TransferStatusActive),
-		a.queueVisibleContactIDs(userID, orgID),
-	)
-}
-
-// queueVisibleContactIDs are the contacts an agent can reach through the queue
-// (plan 10, S9).
-//
-// Visibility has to be contact ∪ conversation, not contact alone. The inbox's
-// Unassigned view deliberately lists conversations nobody has picked up — that
-// is the queue, and any agent on the team is meant to take one. Scoping the
-// contact by ownership alone meant an agent could see the row and then get a
-// 404 opening it, which reads as the product being broken rather than as a
-// permission boundary.
-func (a *App) queueVisibleContactIDs(userID, orgID uuid.UUID) *gorm.DB {
-	myTeams := a.DB.Model(&models.TeamMember{}).
-		Select("team_id").
-		Where("user_id = ?", userID)
-
-	return a.DB.Model(&models.Conversation{}).
-		Select("contact_id").
-		Where("organization_id = ?", orgID).
-		Where("assignee_id IS NULL").
-		// A conversation the bot still holds is not waiting for a human.
-		Where("handling <> ?", models.HandlingBot).
-		Where("status <> ?", models.ConversationResolved).
-		// Either the general queue, or one of the agent's own team queues.
-		Where("team_id IS NULL OR team_id IN (?)", myTeams)
+	scope := contactquery.Scope(contactquery.Viewer{UserID: userID, OrgID: orgID})
+	return query.Where(scope.SQL, scope.Args...)
 }
 
 // canSeeContact reports whether a viewer may reach one contact at all
@@ -276,6 +245,22 @@ func (a *App) canSeeContact(orgID, userID, contactID uuid.UUID) bool {
 		return false
 	}
 	return found > 0
+}
+
+// findVisibleContact loads a contact the viewer may see, answering 404
+// otherwise (review SEC-15). Editing, tagging, assigning and deleting reach a
+// contact by id, so they must ask the same question the list does: a
+// restricted role acting on a contact it cannot open is a contact it can
+// reach by guessing.
+func (a *App) findVisibleContact(r *fastglue.Request, orgID, userID, contactID uuid.UUID) (*models.Contact, bool) {
+	var contact models.Contact
+	query := a.scopeAssignedContact(
+		a.DB.Where("id = ? AND organization_id = ?", contactID, orgID), userID, orgID)
+	if err := query.First(&contact).Error; err != nil {
+		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
+		return nil, false
+	}
+	return &contact, true
 }
 
 // GetContact returns a single contact
@@ -326,9 +311,12 @@ func (a *App) GetContact(r *fastglue.Request) error {
 // Agents can only access messages for their assigned contacts
 // Supports cursor-based pagination with before_id for loading older messages
 func (a *App) GetMessages(r *fastglue.Request) error {
-	orgID, userID, err := a.getOrgAndUserID(r)
+	// The same gate as GetContact (review SEC-15): reading a thread needs a
+	// permission that reaches contacts at all, and the scope below then
+	// narrows it to the contacts this viewer may open.
+	orgID, userID, err := a.requireAnyPermission(r, perm(models.ResourceContacts, models.ActionRead), perm(models.ResourceChat, models.ActionRead))
 	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Unauthorized", nil, "")
+		return nil
 	}
 	contactID, err := parsePathUUID(r, "id", "contact")
 	if err != nil {
@@ -1254,8 +1242,8 @@ func (a *App) AssignContact(r *fastglue.Request) error {
 	}
 
 	// Get contact
-	contact, err := findByIDAndOrg[models.Contact](a.DB, r, contactID, orgID, "Contact")
-	if err != nil {
+	contact, ok := a.findVisibleContact(r, orgID, userID, contactID)
+	if !ok {
 		return nil
 	}
 
@@ -1407,8 +1395,8 @@ func (a *App) UpdateContactTags(r *fastglue.Request) error {
 	}
 
 	// Get contact
-	contact, err := findByIDAndOrg[models.Contact](a.DB, r, contactID, orgID, "Contact")
-	if err != nil {
+	contact, ok := a.findVisibleContact(r, orgID, userID, contactID)
+	if !ok {
 		return nil
 	}
 
@@ -1658,8 +1646,8 @@ func (a *App) UpdateContact(r *fastglue.Request) error {
 	}
 
 	// Get contact
-	contact, err := findByIDAndOrg[models.Contact](a.DB, r, contactID, orgID, "Contact")
-	if err != nil {
+	contact, ok := a.findVisibleContact(r, orgID, userID, contactID)
+	if !ok {
 		return nil
 	}
 	oldContact := *contact
@@ -1767,8 +1755,8 @@ func (a *App) DeleteContact(r *fastglue.Request) error {
 	}
 
 	// Get contact
-	contact, err := findByIDAndOrg[models.Contact](a.DB, r, contactID, orgID, "Contact")
-	if err != nil {
+	contact, ok := a.findVisibleContact(r, orgID, userID, contactID)
+	if !ok {
 		return nil
 	}
 

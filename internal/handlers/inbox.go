@@ -274,15 +274,16 @@ type conversationActionRequest struct {
 	Reason     string     `json:"reason"`
 }
 
-// contactForAction resolves and authorises the target contact.
-func (a *App) contactForAction(r *fastglue.Request, orgID uuid.UUID, req conversationActionRequest) (uuid.UUID, bool) {
+// contactForAction resolves and authorises the target contact: it must be in
+// the organization and visible to the viewer (review SEC-15), the same rule
+// the bulk path and reopen apply.
+func (a *App) contactForAction(r *fastglue.Request, orgID, userID uuid.UUID, req conversationActionRequest) (uuid.UUID, bool) {
 	contactID, err := uuid.Parse(req.ContactID)
 	if err != nil {
 		_ = r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact id", nil, "")
 		return uuid.Nil, false
 	}
-	var contact models.Contact
-	if err := a.DB.Where("id = ? AND organization_id = ?", contactID, orgID).First(&contact).Error; err != nil {
+	if !a.canSeeContact(orgID, userID, contactID) {
 		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 		return uuid.Nil, false
 	}
@@ -310,7 +311,7 @@ func (a *App) ResolveConversation(r *fastglue.Request) error {
 	if !ok {
 		return nil
 	}
-	contactID, ok := a.contactForAction(r, orgID, req)
+	contactID, ok := a.contactForAction(r, orgID, userID, req)
 	if !ok {
 		return nil
 	}
@@ -349,7 +350,7 @@ func (a *App) SnoozeConversation(r *fastglue.Request) error {
 		// what anyone means by snoozing.
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "The snooze time must be in the future", nil, "")
 	}
-	contactID, ok := a.contactForAction(r, orgID, req)
+	contactID, ok := a.contactForAction(r, orgID, userID, req)
 	if !ok {
 		return nil
 	}
@@ -379,7 +380,7 @@ func (a *App) AssignConversation(r *fastglue.Request) error {
 	if !ok {
 		return nil
 	}
-	contactID, ok := a.contactForAction(r, orgID, req)
+	contactID, ok := a.contactForAction(r, orgID, userID, req)
 	if !ok {
 		return nil
 	}
@@ -480,7 +481,7 @@ func uuidOrEmpty(id *uuid.UUID) string {
 
 // GetConversation returns a contact's active conversation, if any.
 func (a *App) GetConversation(r *fastglue.Request) error {
-	orgID, _, err := a.requireAuth(r, models.ResourceChat, models.ActionRead)
+	orgID, userID, err := a.requireAuth(r, models.ResourceChat, models.ActionRead)
 	if err != nil {
 		return err
 	}
@@ -488,6 +489,9 @@ func (a *App) GetConversation(r *fastglue.Request) error {
 	contactID, err := uuid.Parse(r.RequestCtx.UserValue("id").(string))
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact id", nil, "")
+	}
+	if !a.canSeeContact(orgID, userID, contactID) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 	}
 
 	conv, err := a.Conversations().Active(context.Background(), orgID, contactID)
@@ -521,7 +525,7 @@ func (a *App) MarkConversationPending(r *fastglue.Request) error {
 	if !ok {
 		return nil
 	}
-	contactID, ok := a.contactForAction(r, orgID, req)
+	contactID, ok := a.contactForAction(r, orgID, userID, req)
 	if !ok {
 		return nil
 	}

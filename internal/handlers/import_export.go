@@ -292,6 +292,13 @@ func (a *App) exportData(r *fastglue.Request, orgID, userID uuid.UUID,
 	// Build query
 	query := a.DB.Model(config.Model).Where("organization_id = ?", orgID)
 
+	// A contacts export is scoped to what the viewer may see whether or not a
+	// segment narrows it (review SEC-15). Leaving out segment_id used to
+	// export every contact in the organization.
+	if req.Table == "contacts" {
+		query = a.scopeAssignedContact(query, userID, orgID)
+	}
+
 	if req.SegmentID != "" {
 		if req.Table != "contacts" {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,

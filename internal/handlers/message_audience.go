@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 )
 
@@ -17,63 +18,30 @@ import (
 // realtime layer simply was not consulting them.
 //
 // It takes the candidate list rather than reading the hub so the rule can be
-// tested without a socket, and answers with three queries regardless of how
-// many users are online: per-user checks would put a query per connected client
-// on every inbound message.
+// tested without a socket, and answers with one query regardless of how many
+// users are online.
 func (a *App) FilterUsersWhoCanSeeContact(orgID uuid.UUID, contact *models.Contact, candidates []uuid.UUID) []uuid.UUID {
-	if contact == nil || len(candidates) == 0 {
+	if contact == nil {
 		return nil
 	}
+	return a.UsersWhoCanSeeContact(orgID, contact.ID, candidates)
+}
 
-	allowed := map[uuid.UUID]bool{}
-	if contact.AssignedUserID != nil {
-		allowed[*contact.AssignedUserID] = true
+// UsersWhoCanSeeContact is FilterUsersWhoCanSeeContact keyed by id. It is the
+// same rule the contact list applies (contactquery, review DUP-08), so whoever
+// is told about a contact over the socket can also open it (COR-31).
+//
+// A failed query answers with only the users who can see everything: an
+// unsent update is recoverable, a leaked one is not.
+func (a *App) UsersWhoCanSeeContact(orgID, contactID uuid.UUID, candidates []uuid.UUID) []uuid.UUID {
+	if len(candidates) == 0 {
+		return nil
 	}
-
-	var transferAgents []uuid.UUID
-	a.DB.Model(&models.AgentTransfer{}).
-		Where("organization_id = ? AND contact_id = ? AND status = ? AND agent_id IS NOT NULL",
-			orgID, contact.ID, models.TransferStatusActive).
-		Pluck("agent_id", &transferAgents)
-	for _, id := range transferAgents {
-		allowed[id] = true
-	}
-
-	// The live conversation decides queue visibility: unassigned and not held
-	// by the bot means it is waiting for a human, and any agent who could take
-	// it is entitled to see it arrive.
-	var conv models.Conversation
-	generalQueue := false
-	if err := a.DB.
-		Where("organization_id = ? AND contact_id = ? AND status <> ? AND deleted_at IS NULL",
-			orgID, contact.ID, models.ConversationResolved).
-		Order("opened_at DESC").First(&conv).Error; err == nil {
-		if conv.AssigneeID != nil {
-			allowed[*conv.AssigneeID] = true
-		} else if !conv.IsBotHandled() {
-			if conv.TeamID == nil {
-				generalQueue = true
-			} else {
-				var teamMembers []uuid.UUID
-				a.DB.Model(&models.TeamMember{}).
-					Where("team_id = ? AND deleted_at IS NULL", *conv.TeamID).
-					Pluck("user_id", &teamMembers)
-				for _, id := range teamMembers {
-					allowed[id] = true
-				}
-			}
-		}
-	}
-
-	out := make([]uuid.UUID, 0, len(candidates))
-	for _, userID := range candidates {
-		switch {
-		case allowed[userID], generalQueue:
-			out = append(out, userID)
-		case a.HasPermission(userID, models.ResourceContacts, models.ActionRead, orgID):
-			// Whoever can open every contact can be told about every message.
-			out = append(out, userID)
-		}
+	out, err := contactquery.UsersWhoCanSee(a.DB, orgID, contactID, candidates, func(userID uuid.UUID) bool {
+		return a.HasPermission(userID, models.ResourceContacts, models.ActionRead, orgID)
+	})
+	if err != nil {
+		a.Log.Error("contact audience query failed", "error", err, "contact_id", contactID)
 	}
 	return out
 }

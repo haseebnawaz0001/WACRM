@@ -146,10 +146,11 @@ func (a *App) DownloadAndSaveMedia(ctx context.Context, mediaID string, mimeType
 // ServeMedia serves media files from local storage
 // Only authorized users who have access to the message can view the media
 func (a *App) ServeMedia(r *fastglue.Request) error {
-	// Get auth context
-	orgID, userID, err := a.getOrgAndUserID(r)
+	// Same gate and scope as GetMessages (review SEC-15): a media URL is a
+	// message, and a message is the contact's thread.
+	orgID, userID, err := a.requireAnyPermission(r, perm(models.ResourceContacts, models.ActionRead), perm(models.ResourceChat, models.ActionRead))
 	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Unauthorized", nil, "")
+		return nil
 	}
 
 	// Get the message ID from URL parameter
@@ -165,26 +166,10 @@ func (a *App) ServeMedia(r *fastglue.Request) error {
 		return nil
 	}
 
-	// Users without contacts:read permission can only access media from contacts
-	// assigned to them — the persistent owner or an active transfer assigned
-	// directly to them (via scopeAssignedContact) — or from contacts with an
-	// active team transfer where the user is a team member.
-	if !a.HasPermission(userID, models.ResourceContacts, models.ActionRead, orgID) {
-		var contact models.Contact
-		q := a.scopeAssignedContact(a.DB.Where("id = ? AND organization_id = ?", message.ContactID, orgID), userID, orgID)
-		if err := q.First(&contact).Error; err != nil {
-			// Not owner / not directly assigned — check team membership via active transfer
-			var transfer models.AgentTransfer
-			if err := a.DB.Where("contact_id = ? AND organization_id = ? AND status = ? AND team_id IS NOT NULL",
-				message.ContactID, orgID, models.TransferStatusActive).First(&transfer).Error; err != nil {
-				return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Access denied", nil, "")
-			}
-			var count int64
-			a.DB.Model(&models.TeamMember{}).Where("team_id = ? AND user_id = ?", transfer.TeamID, userID).Count(&count)
-			if count == 0 {
-				return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Access denied", nil, "")
-			}
-		}
+	// The single visibility rule (review DUP-08): owner, active transfer,
+	// conversation assignee or a queue the viewer can pick from.
+	if !a.canSeeContact(orgID, userID, message.ContactID) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Access denied", nil, "")
 	}
 
 	// Check if message has media
