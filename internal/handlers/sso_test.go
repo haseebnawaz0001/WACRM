@@ -112,6 +112,8 @@ func createCustomSSOProvider(t *testing.T, app *handlers.App, orgID uuid.UUID, f
 
 func TestApp_GetPublicSSOProviders_DedupsByType(t *testing.T) {
 	app := newSSOApp(t)
+	// Other SSO tests leave enabled providers behind; start from none.
+	require.NoError(t, app.DB.Exec("DELETE FROM sso_providers").Error)
 	org1 := testutil.CreateTestOrganization(t, app.DB)
 	org2 := testutil.CreateTestOrganization(t, app.DB)
 	// Two different orgs both have google enabled — should appear once.
@@ -347,7 +349,7 @@ func TestApp_InitSSO_StoresStateInRedisAndRedirects(t *testing.T) {
 	createCustomSSOProvider(t, app, org.ID, fake)
 
 	req := testutil.NewGETRequest(t)
-	req.RequestCtx.Request.SetRequestURI("http://example.test/api/auth/sso/custom/init")
+	req.RequestCtx.Request.SetRequestURI("http://example.test/api/auth/sso/custom/init?org=" + org.Slug)
 	req.RequestCtx.Request.SetHost("example.test")
 	testutil.SetPathParam(req, "provider", "custom")
 
@@ -369,6 +371,7 @@ func TestApp_InitSSO_StoresStateInRedisAndRedirects(t *testing.T) {
 	assert.Equal(t, "custom", stored.Provider)
 	assert.Equal(t, org.ID.String(), stored.OrgID)
 	assert.True(t, stored.ExpiresAt.After(time.Now()))
+	assert.Equal(t, state, testutil.GetResponseCookie(req, "whm_sso_state"), "state must be bound to the browser (SEC-25)")
 }
 
 // --- CallbackSSO: state validation ---
@@ -407,6 +410,7 @@ func TestApp_CallbackSSO_UnknownStateNonceFails(t *testing.T) {
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "any")
 	testutil.SetQueryParam(req, "state", "never-stored")
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", "never-stored")
 
 	require.NoError(t, app.CallbackSSO(req))
 	loc := string(req.RequestCtx.Response.Header.Peek("Location"))
@@ -429,6 +433,7 @@ func TestApp_CallbackSSO_StateProviderMismatchRejected(t *testing.T) {
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "x")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	loc := string(req.RequestCtx.Response.Header.Peek("Location"))
@@ -455,6 +460,7 @@ func TestApp_CallbackSSO_StateIsSingleUse(t *testing.T) {
 	testutil.SetPathParam(req1, "provider", "custom")
 	testutil.SetQueryParam(req1, "code", "code-1")
 	testutil.SetQueryParam(req1, "state", nonce)
+	req1.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 	require.NoError(t, app.CallbackSSO(req1))
 
 	// Replay: same nonce should fail with state error.
@@ -462,6 +468,7 @@ func TestApp_CallbackSSO_StateIsSingleUse(t *testing.T) {
 	testutil.SetPathParam(req2, "provider", "custom")
 	testutil.SetQueryParam(req2, "code", "code-1")
 	testutil.SetQueryParam(req2, "state", nonce)
+	req2.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 	require.NoError(t, app.CallbackSSO(req2))
 	loc := string(req2.RequestCtx.Response.Header.Peek("Location"))
 	assert.Contains(t, loc, "Invalid+or+expired+state", "state must be deleted on first use")
@@ -493,6 +500,7 @@ func TestApp_CallbackSSO_CustomProvider_ExistingUser_LoginSuccess(t *testing.T) 
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "auth-code-xyz")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	assert.Equal(t, fasthttp.StatusTemporaryRedirect, testutil.GetResponseStatusCode(req))
@@ -518,7 +526,7 @@ func TestApp_CallbackSSO_CustomProvider_ExistingUser_LoginSuccess(t *testing.T) 
 func TestApp_CallbackSSO_AutoCreateDisabledRejectsNewUser(t *testing.T) {
 	app := newSSOApp(t)
 	fake := newFakeOAuth(t)
-	fake.UserEmail = "newcomer@example.com"
+	fake.UserEmail = testutil.UniqueEmail("newcomer")
 	org := testutil.CreateTestOrganization(t, app.DB)
 	createCustomSSOProvider(t, app, org.ID, fake, func(p *models.SSOProvider) {
 		p.AllowAutoCreate = false
@@ -535,6 +543,7 @@ func TestApp_CallbackSSO_AutoCreateDisabledRejectsNewUser(t *testing.T) {
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "c")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	loc := string(req.RequestCtx.Response.Header.Peek("Location"))
@@ -542,14 +551,14 @@ func TestApp_CallbackSSO_AutoCreateDisabledRejectsNewUser(t *testing.T) {
 
 	// And no user was created.
 	var count int64
-	app.DB.Model(&models.User{}).Where("email = ?", "newcomer@example.com").Count(&count)
+	app.DB.Model(&models.User{}).Where("email = ?", fake.UserEmail).Count(&count)
 	assert.Equal(t, int64(0), count)
 }
 
 func TestApp_CallbackSSO_AutoCreateEnabledCreatesUserWithDefaultRole(t *testing.T) {
 	app := newSSOApp(t)
 	fake := newFakeOAuth(t)
-	fake.UserEmail = "auto@example.com"
+	fake.UserEmail = testutil.UniqueEmail("auto")
 	fake.UserName = "Auto Created"
 	org := testutil.CreateTestOrganization(t, app.DB)
 	role := testutil.CreateTestRoleExact(t, app.DB, org.ID, "agent", true, true, nil)
@@ -566,13 +575,14 @@ func TestApp_CallbackSSO_AutoCreateEnabledCreatesUserWithDefaultRole(t *testing.
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "c")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	require.Equal(t, fasthttp.StatusTemporaryRedirect, testutil.GetResponseStatusCode(req))
 	assert.NotEmpty(t, testutil.GetResponseCookie(req, "whm_access"))
 
 	var created models.User
-	require.NoError(t, app.DB.Where("email = ?", "auto@example.com").First(&created).Error)
+	require.NoError(t, app.DB.Where("email = ?", fake.UserEmail).First(&created).Error)
 	assert.Equal(t, "Auto Created", created.FullName)
 	require.NotNil(t, created.RoleID)
 	assert.Equal(t, role.ID, *created.RoleID)
@@ -604,6 +614,7 @@ func TestApp_CallbackSSO_DomainRestrictionRejectsOutsideEmail(t *testing.T) {
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "c")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	loc := string(req.RequestCtx.Response.Header.Peek("Location"))
@@ -635,6 +646,7 @@ func TestApp_CallbackSSO_DisabledExistingUserRejected(t *testing.T) {
 	testutil.SetPathParam(req, "provider", "custom")
 	testutil.SetQueryParam(req, "code", "c")
 	testutil.SetQueryParam(req, "state", nonce)
+	req.RequestCtx.Request.Header.SetCookie("whm_sso_state", nonce)
 
 	require.NoError(t, app.CallbackSSO(req))
 	loc := string(req.RequestCtx.Response.Header.Peek("Location"))

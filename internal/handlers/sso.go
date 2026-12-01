@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	appcrypto "github.com/shridarpatil/whatomate/internal/crypto"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/safehttp"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"golang.org/x/oauth2"
@@ -106,8 +107,18 @@ var providerDisplayNames = map[string]string{
 // GetPublicSSOProviders returns enabled SSO providers for login page (public, no auth)
 func (a *App) GetPublicSSOProviders(r *fastglue.Request) error {
 	// Get all enabled SSO providers (deduplicated by provider type)
+	// ?org=<slug or id> shows only that organization's providers, matching
+	// what InitSSO will use for the same link.
+	q := a.DB.Where("is_enabled = ?", true)
+	if org := string(r.RequestCtx.QueryArgs().Peek("org")); org != "" {
+		orgID, err := a.resolveOrgRef(org)
+		if err != nil {
+			return r.SendEnvelope([]SSOProviderPublic{})
+		}
+		q = q.Where("organization_id = ?", orgID)
+	}
 	var providers []models.SSOProvider
-	if err := a.DB.Where("is_enabled = ?", true).Find(&providers).Error; err != nil {
+	if err := q.Find(&providers).Error; err != nil {
 		a.Log.Error("Failed to fetch SSO providers", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to fetch providers", nil, "")
 	}
@@ -144,19 +155,28 @@ func (a *App) InitSSO(r *fastglue.Request) error {
 		}
 	}
 
-	// Get first enabled SSO provider config for this provider type
-	var ssoConfig models.SSOProvider
-	if err := a.DB.Where("provider = ? AND is_enabled = ?", provider, true).First(&ssoConfig).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "SSO provider not configured or disabled", nil, "")
+	// Pick the config by org (SEC-02): ?org=<slug or id>, or the only
+	// enabled config of this provider when there is exactly one.
+	found, msg := a.findSSOConfig(provider, string(r.RequestCtx.QueryArgs().Peek("org")))
+	if found == nil {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, msg, nil, "")
+	}
+	ssoConfig := *found
+
+	// Build OAuth config first: it fails when the client secret cannot be
+	// decrypted, and must not be dereferenced as nil below.
+	oauthConfig := a.buildOAuthConfig(provider, &ssoConfig, r)
+	if oauthConfig == nil {
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "SSO provider is misconfigured", nil, "")
 	}
 
-	// Generate state token
+	// Generate state token. The org travels with it to the callback.
 	nonce := generateRandomString(32)
 	state := SSOState{
 		OrgID:     ssoConfig.OrganizationID.String(),
 		Provider:  provider,
 		Nonce:     nonce,
-		ExpiresAt: time.Now().Add(5 * time.Minute),
+		ExpiresAt: time.Now().Add(ssoStateTTL),
 	}
 
 	stateJSON, _ := json.Marshal(state)
@@ -167,13 +187,13 @@ func (a *App) InitSSO(r *fastglue.Request) error {
 	// after the redirect is issued.
 	redisCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := a.Redis.Set(redisCtx, stateKey, stateJSON, 5*time.Minute).Err(); err != nil {
+	if err := a.Redis.Set(redisCtx, stateKey, stateJSON, ssoStateTTL).Err(); err != nil {
 		a.Log.Error("Failed to store SSO state", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to initiate SSO", nil, "")
 	}
 
-	// Build OAuth config
-	oauthConfig := a.buildOAuthConfig(provider, &ssoConfig, r)
+	// Bind the state to this browser (SEC-25).
+	a.setSSOStateCookie(r, nonce, int(ssoStateTTL.Seconds()))
 
 	// Redirect to provider
 	authURL := oauthConfig.AuthCodeURL(nonce, oauth2.AccessTypeOffline)
@@ -197,6 +217,13 @@ func (a *App) CallbackSSO(r *fastglue.Request) error {
 
 	if code == "" || stateNonce == "" {
 		a.redirectWithError(r, "Invalid callback parameters")
+		return nil
+	}
+
+	// The state must be the one this browser was given at the start
+	// (SEC-25); otherwise this is someone else's sign-in.
+	if !a.ssoStateMatchesCookie(r, stateNonce) {
+		a.redirectWithError(r, "Invalid or expired state")
 		return nil
 	}
 
@@ -235,14 +262,21 @@ func (a *App) CallbackSSO(r *fastglue.Request) error {
 
 	// Get SSO provider config
 	var ssoConfig models.SSOProvider
-	if err := a.DB.Where("organization_id = ? AND provider = ?", orgID, provider).First(&ssoConfig).Error; err != nil {
+	if err := a.DB.Where("organization_id = ? AND provider = ? AND is_enabled = ?", orgID, provider, true).First(&ssoConfig).Error; err != nil {
 		a.redirectWithError(r, "SSO provider not configured")
 		return nil
 	}
 
-	// Build OAuth config and exchange code for token
+	// Build OAuth config and exchange code for token, through the safe
+	// client with a deadline (SEC-25).
 	oauthConfig := a.buildOAuthConfig(provider, &ssoConfig, r)
-	token, err := oauthConfig.Exchange(context.Background(), code)
+	if oauthConfig == nil {
+		a.redirectWithError(r, "SSO provider is misconfigured")
+		return nil
+	}
+	exCtx, exCancel := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, a.ssoHTTPClient()), ssoHTTPTimeout)
+	defer exCancel()
+	token, err := oauthConfig.Exchange(exCtx, code)
 	if err != nil {
 		a.Log.Error("Failed to exchange OAuth code", "error", err, "provider", provider)
 		a.redirectWithError(r, "Failed to authenticate with provider")
@@ -279,9 +313,37 @@ func (a *App) CallbackSSO(r *fastglue.Request) error {
 		}
 	}
 
-	// Find user by email (across all orgs, like regular login)
+	// Find user by email. An org's SSO only vouches for its own members
+	// (SEC-02): a user found here must belong to this org, and a super admin
+	// never signs in through an org's identity provider.
 	var user models.User
-	if err := a.DB.Where("email = ?", userInfo.Email).First(&user).Error; err != nil {
+	if err := a.DB.Where("email = ?", userInfo.Email).First(&user).Error; err == nil {
+		if user.IsSuperAdmin {
+			a.Log.Warn("SSO sign-in refused for a super admin", "email", user.Email, "org_id", orgID, "provider", provider)
+			a.redirectWithError(r, "This account must sign in with its password.")
+			return nil
+		}
+		member, roleID := a.ssoMembership(&user, orgID)
+		if !member {
+			a.Log.Warn("SSO sign-in refused: user is not a member of the org", "email", user.Email, "org_id", orgID, "provider", provider)
+			a.redirectWithError(r, "This account is not a member of this organization. Contact your administrator.")
+			return nil
+		}
+		if !user.IsActive {
+			a.redirectWithError(r, "Account is disabled")
+			return nil
+		}
+		// Record the SSO link if not set (columns only, so the org/role
+		// overrides below are never written back).
+		if user.SSOProvider == "" {
+			a.DB.Model(&models.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+				"sso_provider": provider, "sso_provider_id": userInfo.ID,
+			})
+		}
+		// The session is for the org whose SSO ran, with the role held there.
+		user.OrganizationID = orgID
+		user.RoleID = roleID
+	} else {
 		// User doesn't exist - check if auto-create is enabled
 		if !ssoConfig.AllowAutoCreate {
 			a.redirectWithError(r, "User not found. Contact your administrator.")
@@ -332,19 +394,6 @@ func (a *App) CallbackSSO(r *fastglue.Request) error {
 		}
 
 		a.Log.Info("Created SSO user", "user_id", user.ID, "email", user.Email, "provider", provider)
-	} else {
-		// User exists - update SSO info if not set
-		if user.SSOProvider == "" {
-			user.SSOProvider = provider
-			user.SSOProviderID = userInfo.ID
-			a.DB.Save(&user)
-		}
-
-		// Check if user is active
-		if !user.IsActive {
-			a.redirectWithError(r, "Account is disabled")
-			return nil
-		}
 	}
 
 	// Generate JWT tokens
@@ -437,6 +486,13 @@ func (a *App) UpdateSSOProvider(r *fastglue.Request) error {
 	if provider == "custom" {
 		if req.AuthURL == "" || req.TokenURL == "" || req.UserInfoURL == "" {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Custom provider requires auth_url, token_url, and user_info_url", nil, "")
+		}
+		// The server calls the token and user-info URLs itself, so they must
+		// not point into the private network (SEC-25).
+		for _, u := range []string{req.TokenURL, req.UserInfoURL} {
+			if err := safehttp.ValidateURL(u); err != nil {
+				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Token URL and user info URL must be public web addresses", nil, "")
+			}
 		}
 	}
 
@@ -576,7 +632,9 @@ func (a *App) fetchUserInfo(provider string, ssoConfig *models.SSOProvider, toke
 		userInfoURL = oauthProviders[provider].UserInfoURL
 	}
 
-	req, err := http.NewRequest(http.MethodGet, userInfoURL, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), ssoHTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -586,20 +644,19 @@ func (a *App) fetchUserInfo(provider string, ssoConfig *models.SSOProvider, toke
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}
 
-	resp, err := a.HTTPClient.Do(req)
+	resp, err := a.ssoHTTPClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("user info request failed: %s", string(body))
-	}
-
-	body, err := io.ReadAll(resp.Body)
+	// User info is small; cap what a custom provider can make us read.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("user info request failed with status %d", resp.StatusCode)
 	}
 
 	// Parse based on provider
@@ -609,31 +666,36 @@ func (a *App) fetchUserInfo(provider string, ssoConfig *models.SSOProvider, toke
 		return nil, err
 	}
 
+	// Where the provider says whether the email is verified, it must say yes
+	// (SEC-02). Google's v2 endpoint calls it verified_email; OIDC providers
+	// call it email_verified.
+	for _, claim := range []string{"email_verified", "verified_email"} {
+		if present, verified := emailVerifiedClaim(rawData, claim); present && !verified {
+			return nil, fmt.Errorf("email address is not verified by the SSO provider")
+		}
+	}
+
 	switch provider {
 	case "google":
 		userInfo.ID = getString(rawData, "id")
 		userInfo.Email = getString(rawData, "email")
 		userInfo.Name = getString(rawData, "name")
 	case "microsoft":
+		// Only "mail". userPrincipalName is a sign-in name any tenant admin
+		// can set to anything, not a verified email (SEC-02).
 		userInfo.ID = getString(rawData, "id")
 		userInfo.Email = getString(rawData, "mail")
-		if userInfo.Email == "" {
-			userInfo.Email = getString(rawData, "userPrincipalName")
-		}
 		userInfo.Name = getString(rawData, "displayName")
 	case "github":
 		userInfo.ID = fmt.Sprintf("%v", rawData["id"])
-		userInfo.Email = getString(rawData, "email")
 		userInfo.Name = getString(rawData, "name")
 		if userInfo.Name == "" {
 			userInfo.Name = getString(rawData, "login")
 		}
-		// GitHub might not return email in user info, need separate API call
-		if userInfo.Email == "" {
-			email, err := a.fetchGitHubEmail(token)
-			if err == nil {
-				userInfo.Email = email
-			}
+		// The profile email carries no verified flag; take the primary
+		// verified address from /user/emails instead (SEC-02).
+		if email, err := a.fetchGitHubEmail(token); err == nil {
+			userInfo.Email = email
 		}
 	case "facebook":
 		userInfo.ID = getString(rawData, "id")
@@ -659,7 +721,9 @@ func (a *App) fetchUserInfo(provider string, ssoConfig *models.SSOProvider, toke
 }
 
 func (a *App) fetchGitHubEmail(token *oauth2.Token) (string, error) {
-	req, err := http.NewRequest("GET", "https://api.github.com/user/emails", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), ssoHTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
 	if err != nil {
 		return "", err
 	}
@@ -667,7 +731,7 @@ func (a *App) fetchGitHubEmail(token *oauth2.Token) (string, error) {
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
-	resp, err := a.HTTPClient.Do(req)
+	resp, err := a.ssoHTTPClient().Do(req)
 	if err != nil {
 		return "", err
 	}

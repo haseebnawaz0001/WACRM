@@ -383,10 +383,11 @@ func TestApp_RegisterPhoneNumber_Success_WithPIN(t *testing.T) {
 	user := createAdminUser(t, app, org.ID)
 
 	// Create account with pending_registration status
+	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
 		Name:           "Test Account - RegisterPhone WithPIN",
-		PhoneID:        "123456789",
+		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
 		APIVersion:     "v21.0",
@@ -398,7 +399,7 @@ func TestApp_RegisterPhoneNumber_Success_WithPIN(t *testing.T) {
 	metaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/register") {
 			// Registration call
-			assert.Equal(t, "/v21.0/123456789/register", r.URL.Path)
+			assert.Equal(t, "/v21.0/"+phoneID+"/register", r.URL.Path)
 			assert.Equal(t, "Bearer test_token", r.Header.Get("Authorization"))
 
 			var body map[string]string
@@ -411,7 +412,7 @@ func TestApp_RegisterPhoneNumber_Success_WithPIN(t *testing.T) {
 			// GetPhoneNumberInfo call — return non-SMB phone info
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]string{
-				"id":            "123456789",
+				"id":            phoneID,
 				"platform_type": "CLOUD_API",
 			})
 		}
@@ -460,10 +461,11 @@ func TestApp_RegisterPhoneNumber_Success_GeneratedPIN(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	user := createAdminUser(t, app, org.ID)
 
+	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
 		Name:           "Test Account - GeneratedPIN",
-		PhoneID:        "123456789",
+		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
 		APIVersion:     "v21.0",
@@ -484,7 +486,7 @@ func TestApp_RegisterPhoneNumber_Success_GeneratedPIN(t *testing.T) {
 			// GetPhoneNumberInfo call — return non-SMB phone info
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]string{
-				"id":            "123456789",
+				"id":            phoneID,
 				"platform_type": "CLOUD_API",
 			})
 		}
@@ -533,10 +535,11 @@ func TestApp_RegisterPhoneNumber_RegistrationFailed(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	user := createAdminUser(t, app, org.ID)
 
+	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
 		Name:           "Test Account - RegFailed",
-		PhoneID:        "123456789",
+		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
 		APIVersion:     "v21.0",
@@ -632,10 +635,11 @@ func TestApp_RegisterPhoneNumber_CrossOrgIsolation(t *testing.T) {
 	user2 := createAdminUser(t, app, org2.ID)
 
 	// Create account in org1
+	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org1.ID,
 		Name:           "Test Account - CrossOrg Isolation",
-		PhoneID:        "123456789",
+		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
 		APIVersion:     "v21.0",

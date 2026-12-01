@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crypto"
@@ -60,6 +62,10 @@ type AccountResponse struct {
 	UpdatedByName          string     `json:"updated_by_name,omitempty"`
 	CreatedAt              string     `json:"created_at"`
 	UpdatedAt              string     `json:"updated_at"`
+
+	// InboundBlocked is true when neither the account nor the server has an
+	// app secret, so incoming webhooks for this number are refused (SEC-01).
+	InboundBlocked bool `json:"inbound_blocked"`
 }
 
 // ListAccounts returns all WhatsApp accounts for the organization
@@ -78,7 +84,7 @@ func (a *App) ListAccounts(r *fastglue.Request) error {
 	// Convert to response format (hide sensitive data)
 	response := make([]AccountResponse, len(accounts))
 	for i, acc := range accounts {
-		response[i] = accountToResponse(acc)
+		response[i] = a.toAccountResponse(acc)
 	}
 
 	return r.SendEnvelope(map[string]any{
@@ -139,19 +145,28 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
 	}
 
-	// If this is set as default, unset other defaults
-	if req.IsDefaultIncoming {
-		a.DB.Model(&models.WhatsAppAccount{}).
-			Where("organization_id = ? AND is_default_incoming = ?", orgID, true).
-			Update("is_default_incoming", false)
-	}
-	if req.IsDefaultOutgoing {
-		a.DB.Model(&models.WhatsAppAccount{}).
-			Where("organization_id = ? AND is_default_outgoing = ?", orgID, true).
-			Update("is_default_outgoing", false)
+	// Inbound webhooks are routed by phone_id alone, so a number can belong
+	// to one account across every organization (SEC-18).
+	if taken, err := a.phoneIDTaken(a.DB, req.PhoneID, uuid.Nil); err != nil {
+		a.Log.Error("Failed to check phone ID", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
+	} else if taken {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTaken, nil, "")
 	}
 
-	if err := a.DB.Create(&account).Error; err != nil {
+	// Unsetting the old defaults and inserting the new account succeed or
+	// fail together, so a failed insert cannot leave the org with no default
+	// account (SEC-31).
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := unsetDefaultAccounts(tx, orgID, req.IsDefaultIncoming, req.IsDefaultOutgoing); err != nil {
+			return err
+		}
+		return tx.Create(&account).Error
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTakenOrName, nil, "")
+		}
 		a.Log.Error("Failed to create account", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
 	}
@@ -160,7 +175,7 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 	a.logAudit(orgID, userID,
 		"account", account.ID, models.AuditActionCreated, nil, &account)
 
-	return r.SendEnvelope(accountToResponse(account))
+	return r.SendEnvelope(a.toAccountResponse(account))
 }
 
 // GetAccount returns a single WhatsApp account
@@ -181,7 +196,7 @@ func (a *App) GetAccount(r *fastglue.Request) error {
 		return nil
 	}
 
-	return r.SendEnvelope(accountToResponse(*account))
+	return r.SendEnvelope(a.toAccountResponse(*account))
 }
 
 // UpdateAccount updates a WhatsApp account
@@ -215,7 +230,13 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	if req.AppID != "" {
 		account.AppID = req.AppID
 	}
-	if req.PhoneID != "" {
+	if req.PhoneID != "" && req.PhoneID != account.PhoneID {
+		if taken, err := a.phoneIDTaken(a.DB, req.PhoneID, account.ID); err != nil {
+			a.Log.Error("Failed to check phone ID", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update account", nil, "")
+		} else if taken {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTaken, nil, "")
+		}
 		account.PhoneID = req.PhoneID
 	}
 	if req.BusinessID != "" {
@@ -250,17 +271,9 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	account.AutoReadReceipt = req.AutoReadReceipt
 	account.BusinessCallingEnabled = req.BusinessCallingEnabled
 
-	// Handle default flags
-	if req.IsDefaultIncoming && !account.IsDefaultIncoming {
-		a.DB.Model(&models.WhatsAppAccount{}).
-			Where("organization_id = ? AND is_default_incoming = ?", orgID, true).
-			Update("is_default_incoming", false)
-	}
-	if req.IsDefaultOutgoing && !account.IsDefaultOutgoing {
-		a.DB.Model(&models.WhatsAppAccount{}).
-			Where("organization_id = ? AND is_default_outgoing = ?", orgID, true).
-			Update("is_default_outgoing", false)
-	}
+	// Handle default flags (unset inside the save transaction below)
+	unsetIncoming := req.IsDefaultIncoming && !account.IsDefaultIncoming
+	unsetOutgoing := req.IsDefaultOutgoing && !account.IsDefaultOutgoing
 	account.IsDefaultIncoming = req.IsDefaultIncoming
 	account.IsDefaultOutgoing = req.IsDefaultOutgoing
 	account.UpdatedByID = &userID
@@ -270,17 +283,26 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	// resolving their account and the worker's lookup-by-name fails, all
 	// without an error (plan 10, X5/S8).
 	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := unsetDefaultAccounts(tx, orgID, unsetIncoming, unsetOutgoing); err != nil {
+			return err
+		}
 		if err := tx.Save(account).Error; err != nil {
 			return err
 		}
 		return entityrefs.RenameAccount(tx, orgID, oldAccount.Name, account.Name)
 	}); err != nil {
+		if isUniqueViolation(err) {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTakenOrName, nil, "")
+		}
 		a.Log.Error("Failed to update account", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update account", nil, "")
 	}
 
-	// Invalidate cache
+	// Invalidate cache, under the old number too when it changed
 	a.InvalidateWhatsAppAccountCache(account.PhoneID)
+	if oldAccount.PhoneID != account.PhoneID {
+		a.InvalidateWhatsAppAccountCache(oldAccount.PhoneID)
+	}
 	if oldAccount.Name != account.Name {
 		a.Log.Info("WhatsApp account renamed; references cascaded",
 			"account", account.ID, "from", oldAccount.Name, "to", account.Name)
@@ -304,7 +326,7 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	a.logAudit(orgID, userID,
 		"account", account.ID, models.AuditActionUpdated, &oldAccount, account, sensitiveChanges...)
 
-	return r.SendEnvelope(accountToResponse(*account))
+	return r.SendEnvelope(a.toAccountResponse(*account))
 }
 
 // DeleteAccount deletes a WhatsApp account
@@ -468,6 +490,15 @@ func (a *App) fetchMetaJSON(url, accessToken string) (map[string]any, int, error
 }
 
 // Helper functions
+
+// toAccountResponse is accountToResponse plus what depends on server config:
+// whether inbound webhooks for this account will be refused because no app
+// secret is available to check their signature (SEC-01).
+func (a *App) toAccountResponse(acc models.WhatsAppAccount) AccountResponse {
+	resp := accountToResponse(acc)
+	resp.InboundBlocked = acc.AppSecret == "" && (a.Config == nil || a.Config.WhatsApp.AppSecret == "")
+	return resp
+}
 
 func accountToResponse(acc models.WhatsAppAccount) AccountResponse {
 	resp := AccountResponse{
@@ -701,7 +732,7 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 
 	// Construction of response map (reusing accountToResponse)
 	out := map[string]any{
-		"account": accountToResponse(*account),
+		"account": a.toAccountResponse(*account),
 	}
 	if account.Status == "active" && plaintextPin != "" {
 		out["pin"] = plaintextPin
@@ -795,6 +826,17 @@ func (a *App) createOrUpdateAccount(ctx context.Context, orgID uuid.UUID, phoneI
 		existingAccount = true
 		temp := account
 		oldAccount = &temp
+	}
+
+	// A number already connected in another organization stays there (SEC-18).
+	excludeID := uuid.Nil
+	if existingAccount {
+		excludeID = account.ID
+	}
+	if taken, err := a.phoneIDTaken(a.DB, phoneID, excludeID); err != nil {
+		return nil, nil, false, nil, fmt.Errorf("failed to check phone number: %w", err)
+	} else if taken {
+		return nil, nil, false, nil, errors.New(errPhoneIDTaken)
 	}
 
 	// Fetch phone info from Meta using WhatsApp service unconditionally
@@ -995,6 +1037,56 @@ func (a *App) defaultAPIVersion() string {
 		return a.Config.WhatsApp.APIVersion
 	}
 	return "v21.0"
+}
+
+const (
+	errPhoneIDTaken       = "This phone number ID is already connected to another WhatsApp account. A number can only be connected once."
+	errPhoneIDTakenOrName = "Another WhatsApp account already uses this name or phone number ID."
+)
+
+// phoneIDTaken reports whether a live account other than excludeID, in any
+// organization, already holds phoneID.
+func (a *App) phoneIDTaken(db *gorm.DB, phoneID string, excludeID uuid.UUID) (bool, error) {
+	var count int64
+	q := db.Model(&models.WhatsAppAccount{}).Where("phone_id = ?", phoneID)
+	if excludeID != uuid.Nil {
+		q = q.Where("id <> ?", excludeID)
+	}
+	err := q.Count(&count).Error
+	return count > 0, err
+}
+
+// unsetDefaultAccounts clears the org's current default incoming and/or
+// outgoing account, so the caller can make another one the default.
+func unsetDefaultAccounts(tx *gorm.DB, orgID uuid.UUID, incoming, outgoing bool) error {
+	if incoming {
+		if err := tx.Model(&models.WhatsAppAccount{}).
+			Where("organization_id = ? AND is_default_incoming = ?", orgID, true).
+			Update("is_default_incoming", false).Error; err != nil {
+			return err
+		}
+	}
+	if outgoing {
+		if err := tx.Model(&models.WhatsAppAccount{}).
+			Where("organization_id = ? AND is_default_outgoing = ?", orgID, true).
+			Update("is_default_outgoing", false).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isUniqueViolation reports whether err is a Postgres unique-constraint
+// violation (SQLSTATE 23505). The message is matched rather than the pgx
+// error type so this package does not take a direct pgx dependency.
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	return strings.Contains(err.Error(), "SQLSTATE 23505")
 }
 
 func (a *App) encryptAccountSecrets(account *models.WhatsAppAccount) error {

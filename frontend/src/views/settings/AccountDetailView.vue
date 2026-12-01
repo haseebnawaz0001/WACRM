@@ -64,6 +64,9 @@ interface WhatsAppAccount {
   status: string
   has_access_token: boolean
   has_app_secret: boolean
+  // True when neither this account nor the server has an app secret, so the
+  // server refuses this number's incoming webhooks.
+  inbound_blocked?: boolean
   phone_number?: string
   display_name?: string
   created_by_id?: string
@@ -426,6 +429,12 @@ onMounted(async () => {
             <Badge v-if="account?.has_app_secret" variant="outline" class="border-green-600 text-green-600">
               <Check class="h-3 w-3 mr-1" /> {{ $t('accounts.configured', 'Configured') }}
             </Badge>
+            <div v-else-if="account?.inbound_blocked" class="flex items-start gap-2 p-2 rounded-lg bg-amber-950/50 light:bg-amber-50 border border-amber-800 light:border-amber-200">
+              <AlertCircle class="h-4 w-4 text-amber-400 light:text-amber-600 mt-0.5 shrink-0" />
+              <span class="text-sm text-amber-300 light:text-amber-700">
+                {{ $t('accounts.appSecretMissing', 'Incoming messages for this number are being refused. Add the App Secret from your Meta app (App settings, Basic) so WA CRM can confirm messages really come from WhatsApp.') }}
+              </span>
+            </div>
           </div>
         </div>
 

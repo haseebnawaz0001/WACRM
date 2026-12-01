@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // SHA-1 is mandated by the coturn TURN REST API (RFC draft)
 	"encoding/base64"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -225,6 +226,22 @@ func Load(configPath string) (*Config, error) {
 	setDefaults(&cfg)
 
 	return &cfg, nil
+}
+
+// ErrNoEncryptionKey is returned by CheckEncryptionKey in production when no
+// app.encryption_key is set.
+var ErrNoEncryptionKey = errors.New("app.encryption_key must be set in production: without it, " +
+	"WhatsApp access tokens, app secrets and SSO client secrets are stored in plain text. " +
+	"Set it (or WACRM_APP__ENCRYPTION_KEY) to a random string of at least 32 characters")
+
+// CheckEncryptionKey reports whether the configuration may run with its
+// encryption key (SEC-27). Production refuses to start without one; other
+// environments may run without it, and the caller should warn loudly.
+func (c *Config) CheckEncryptionKey() error {
+	if c.App.EncryptionKey == "" && c.App.Environment == "production" {
+		return ErrNoEncryptionKey
+	}
+	return nil
 }
 
 func setDefaults(cfg *Config) {

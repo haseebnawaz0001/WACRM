@@ -31,11 +31,46 @@ import (
 	"time"
 )
 
+// deniedRanges are address blocks that Go counts as global unicast but that
+// still lead into infrastructure rather than the public internet.
+var deniedRanges = func() []*net.IPNet {
+	cidrs := []string{
+		"0.0.0.0/8",      // "this network"; 0.x.x.x reaches local services on some stacks
+		"100.64.0.0/10",  // CGNAT, including Alibaba Cloud metadata at 100.100.100.200
+		"192.0.0.0/24",   // IETF protocol assignments
+		"198.18.0.0/15",  // benchmarking networks, often used internally
+		"240.0.0.0/4",    // reserved, including 255.255.255.255
+		"64:ff9b::/96",   // NAT64: embeds an IPv4 address that may be internal
+		"64:ff9b:1::/48", // local-use NAT64
+		"2002::/16",      // 6to4: embeds an IPv4 address
+		"fec0::/10",      // deprecated site-local
+	}
+	out := make([]*net.IPNet, 0, len(cidrs))
+	for _, c := range cidrs {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic("safehttp: bad CIDR " + c)
+		}
+		out = append(out, n)
+	}
+	return out
+}()
+
 // blocked reports whether an IP is somewhere a user-configured URL has no
-// business reaching.
+// business reaching. Anything that is not global unicast is refused, and so
+// are the special-purpose blocks in deniedRanges.
 func blocked(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() ||
+		!ip.IsGlobalUnicast() {
+		return true
+	}
+	for _, n := range deniedRanges {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateURL performs structural validation of an outbound URL. It blocks

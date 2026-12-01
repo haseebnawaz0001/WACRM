@@ -153,6 +153,15 @@ func runServer(args []string) {
 		lo.Fatal("server.allowed_origins must be set in production (e.g. \"https://app.example.com\")")
 	}
 
+	// Secrets at rest need a key (SEC-27).
+	if err := cfg.CheckEncryptionKey(); err != nil {
+		lo.Fatal(err.Error())
+	}
+	if cfg.App.EncryptionKey == "" {
+		lo.Warn("!!! app.encryption_key is empty: WhatsApp tokens, app secrets and SSO secrets are stored in PLAIN TEXT. " +
+			"Set an encryption key before using real credentials; existing values are encrypted on the next start.")
+	}
+
 	// Set log level based on environment
 	if cfg.App.Environment == "production" {
 		lo = logf.New(logf.Opts{
@@ -180,6 +189,14 @@ func runServer(args []string) {
 			lo.Fatal("Chatbot flow graph backfill failed", "error", err)
 		}
 	}
+
+	// Encrypt secrets saved before a key was set (SEC-27), and report phone
+	// numbers registered twice, which block their unique index (SEC-18).
+	// Both are idempotent; a failure here is logged, not fatal.
+	if err := database.EncryptPlaintextSecrets(db, cfg.App.EncryptionKey, lo); err != nil {
+		lo.Error("Could not encrypt stored secrets", "error", err)
+	}
+	database.ReportDuplicatePhoneIDs(db, lo)
 
 	// Connect to Redis
 	rdb, err := database.NewRedis(&cfg.Redis)

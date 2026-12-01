@@ -1497,6 +1497,7 @@
     "accessTokenHint": "Generate in Business Settings > System Users > Generate Token",
     "accessTokenKeepExisting": "(leave blank to keep existing)",
     "appSecret": "App Secret",
+    "appSecretMissing": "Incoming messages for this number are being refused. Add the App Secret from your Meta app (App settings, Basic) so WA CRM can confirm messages really come from WhatsApp.",
     "appSecretPlaceholder": "Meta App Secret for webhook verification",
     "appSecretHint": "Found in Meta Developer Console > App Settings > Basic > App Secret. Used to verify webhook signatures.",
     "apiVersion": "API Version",

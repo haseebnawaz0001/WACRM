@@ -59,7 +59,7 @@ func TestApp_WebhookVerify_AccountTokenSucceeds(t *testing.T) {
 		BaseModel:          models.BaseModel{ID: uuid.New()},
 		OrganizationID:     org.ID,
 		Name:               "wbk-acc",
-		PhoneID:            "phone-1",
+		PhoneID:            uniquePhoneID("phone-1"),
 		BusinessID:         "biz-1",
 		AccessToken:        "tok",
 		WebhookVerifyToken: "per-account-token",
@@ -128,69 +128,42 @@ func TestApp_WebhookVerify_EmptyTokenWithEmptyConfigRejected(t *testing.T) {
 	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
 }
 
-// --- WebhookHandler signature verification ---
+// --- WebhookHandler signature verification (SEC-01) ---
 
 // makeMessagesPayload returns a minimal but valid messages-event webhook payload
-// for the given phone number ID (no actual messages, just metadata).
-func makeMessagesPayload(phoneNumberID string) []byte {
+// for the given phone number IDs, one change each, all in one entry.
+func makeMessagesPayload(phoneNumberIDs ...string) []byte {
+	changes := make([]map[string]any, 0, len(phoneNumberIDs))
+	for _, id := range phoneNumberIDs {
+		changes = append(changes, map[string]any{
+			"field": "messages",
+			"value": map[string]any{
+				"messaging_product": "whatsapp",
+				"metadata": map[string]any{
+					"display_phone_number": "+1234567890",
+					"phone_number_id":      id,
+				},
+			},
+		})
+	}
 	body := map[string]any{
 		"object": "whatsapp_business_account",
-		"entry": []map[string]any{{
-			"id": "WABA-123",
-			"changes": []map[string]any{{
-				"field": "messages",
-				"value": map[string]any{
-					"messaging_product": "whatsapp",
-					"metadata": map[string]any{
-						"display_phone_number": "+1234567890",
-						"phone_number_id":      phoneNumberID,
-					},
-				},
-			}},
-		}},
+		"entry":  []map[string]any{{"id": "WABA-123", "changes": changes}},
 	}
 	b, _ := json.Marshal(body)
 	return b
 }
 
-func TestApp_WebhookHandler_NoSignatureNoAppSecret_Accepted(t *testing.T) {
-	// When no AppSecret is configured for the matching account, the handler must
-	// not reject — it just skips signature verification.
-	app := newAppForWebhook(t, "")
-	org := testutil.CreateTestOrganization(t, app.DB)
+// createWebhookAccount stores an account with the given app secret (may be
+// empty) and a unique phone ID.
+func createWebhookAccount(t *testing.T, app *handlers.App, orgID uuid.UUID, appSecret, businessID string) *models.WhatsAppAccount {
+	t.Helper()
 	acc := &models.WhatsAppAccount{
 		BaseModel:          models.BaseModel{ID: uuid.New()},
-		OrganizationID:     org.ID,
-		Name:               "wbk-h-1",
-		PhoneID:            "phone-A",
-		BusinessID:         "biz-A",
-		AccessToken:        "tok",
-		WebhookVerifyToken: "vt",
-		APIVersion:         "v18.0",
-		Status:             "active",
-	}
-	require.NoError(t, app.DB.Create(acc).Error)
-
-	body := makeMessagesPayload("phone-A")
-	req := testutil.NewRequest(t)
-	req.RequestCtx.Request.Header.SetMethod("POST")
-	req.RequestCtx.Request.Header.SetContentType("application/json")
-	req.RequestCtx.Request.SetBody(body)
-
-	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
-}
-
-func TestApp_WebhookHandler_ValidSignature_Accepted(t *testing.T) {
-	app := newAppForWebhook(t, "")
-	org := testutil.CreateTestOrganization(t, app.DB)
-	appSecret := "shhh-app-secret-32-bytes-long-xx"
-	acc := &models.WhatsAppAccount{
-		BaseModel:          models.BaseModel{ID: uuid.New()},
-		OrganizationID:     org.ID,
-		Name:               "wbk-h-2",
-		PhoneID:            "phone-B",
-		BusinessID:         "biz-B",
+		OrganizationID:     orgID,
+		Name:               "wbk-" + uuid.NewString()[:8],
+		PhoneID:            uniquePhoneID("wbk"),
+		BusinessID:         businessID,
 		AccessToken:        "tok",
 		AppSecret:          appSecret,
 		WebhookVerifyToken: "vt",
@@ -198,107 +171,168 @@ func TestApp_WebhookHandler_ValidSignature_Accepted(t *testing.T) {
 		Status:             "active",
 	}
 	require.NoError(t, app.DB.Create(acc).Error)
+	return acc
+}
 
-	body := makeMessagesPayload("phone-B")
-	sig := signWebhook(body, appSecret)
-
+func postWebhook(t *testing.T, app *handlers.App, body []byte, signature string) int {
+	t.Helper()
 	req := testutil.NewRequest(t)
 	req.RequestCtx.Request.Header.SetMethod("POST")
 	req.RequestCtx.Request.Header.SetContentType("application/json")
-	req.RequestCtx.Request.Header.Set("X-Hub-Signature-256", sig)
+	if signature != "" {
+		req.RequestCtx.Request.Header.Set("X-Hub-Signature-256", signature)
+	}
 	req.RequestCtx.Request.SetBody(body)
-
 	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	return testutil.GetResponseStatusCode(req)
+}
+
+func TestApp_WebhookHandler_MissingHeader_Rejected(t *testing.T) {
+	app := newAppForWebhook(t, "")
+	org := testutil.CreateTestOrganization(t, app.DB)
+	acc := createWebhookAccount(t, app, org.ID, "real-secret", "biz-"+uuid.NewString()[:8])
+
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, makeMessagesPayload(acc.PhoneID), ""),
+		"a delivery without X-Hub-Signature-256 must be refused")
+}
+
+func TestApp_WebhookHandler_NoSecretAnywhere_Rejected(t *testing.T) {
+	// The account has no app secret and there is no global one: nothing can
+	// prove the delivery came from Meta, so it is refused even when signed.
+	app := newAppForWebhook(t, "")
+	org := testutil.CreateTestOrganization(t, app.DB)
+	acc := createWebhookAccount(t, app, org.ID, "", "biz-"+uuid.NewString()[:8])
+
+	body := makeMessagesPayload(acc.PhoneID)
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, signWebhook(body, "anything")))
+}
+
+func TestApp_WebhookHandler_GlobalSecretFallback(t *testing.T) {
+	app := newAppForWebhook(t, "")
+	app.Config.WhatsApp.AppSecret = "global-app-secret"
+	org := testutil.CreateTestOrganization(t, app.DB)
+	acc := createWebhookAccount(t, app, org.ID, "", "biz-"+uuid.NewString()[:8])
+
+	body := makeMessagesPayload(acc.PhoneID)
+	assert.Equal(t, fasthttp.StatusOK, postWebhook(t, app, body, signWebhook(body, "global-app-secret")))
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, signWebhook(body, "not-the-global")))
+}
+
+func TestApp_WebhookHandler_ValidSignature_Accepted(t *testing.T) {
+	app := newAppForWebhook(t, "")
+	org := testutil.CreateTestOrganization(t, app.DB)
+	appSecret := "shhh-app-secret-32-bytes-long-xx"
+	acc := createWebhookAccount(t, app, org.ID, appSecret, "biz-"+uuid.NewString()[:8])
+
+	body := makeMessagesPayload(acc.PhoneID)
+	assert.Equal(t, fasthttp.StatusOK, postWebhook(t, app, body, signWebhook(body, appSecret)))
 }
 
 func TestApp_WebhookHandler_InvalidSignature_Rejected(t *testing.T) {
 	app := newAppForWebhook(t, "")
 	org := testutil.CreateTestOrganization(t, app.DB)
-	acc := &models.WhatsAppAccount{
-		BaseModel:          models.BaseModel{ID: uuid.New()},
-		OrganizationID:     org.ID,
-		Name:               "wbk-h-3",
-		PhoneID:            "phone-C",
-		BusinessID:         "biz-C",
-		AccessToken:        "tok",
-		AppSecret:          "real-secret",
-		WebhookVerifyToken: "vt",
-		APIVersion:         "v18.0",
-		Status:             "active",
-	}
-	require.NoError(t, app.DB.Create(acc).Error)
+	acc := createWebhookAccount(t, app, org.ID, "real-secret", "biz-"+uuid.NewString()[:8])
 
-	body := makeMessagesPayload("phone-C")
-	sig := signWebhook(body, "WRONG-SECRET")
-
-	req := testutil.NewRequest(t)
-	req.RequestCtx.Request.Header.SetMethod("POST")
-	req.RequestCtx.Request.Header.SetContentType("application/json")
-	req.RequestCtx.Request.Header.Set("X-Hub-Signature-256", sig)
-	req.RequestCtx.Request.SetBody(body)
-
-	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req),
+	body := makeMessagesPayload(acc.PhoneID)
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, signWebhook(body, "WRONG-SECRET")),
 		"invalid signature must be rejected before any processing")
+}
+
+func TestApp_WebhookHandler_SecondChangeOtherAccount_Rejected(t *testing.T) {
+	// The old check stopped after the first verified change. A delivery
+	// signed for account A must not carry a change for account B.
+	app := newAppForWebhook(t, "")
+	orgA := testutil.CreateTestOrganization(t, app.DB)
+	orgB := testutil.CreateTestOrganization(t, app.DB)
+	accA := createWebhookAccount(t, app, orgA.ID, "secret-a", "biz-"+uuid.NewString()[:8])
+	accB := createWebhookAccount(t, app, orgB.ID, "secret-b", "biz-"+uuid.NewString()[:8])
+
+	body := makeMessagesPayload(accA.PhoneID, accB.PhoneID)
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, signWebhook(body, "secret-a")))
+
+	// The same two accounts on one Meta app (same secret) are fine.
+	accC := createWebhookAccount(t, app, orgB.ID, "secret-a", "biz-"+uuid.NewString()[:8])
+	body = makeMessagesPayload(accA.PhoneID, accC.PhoneID)
+	assert.Equal(t, fasthttp.StatusOK, postWebhook(t, app, body, signWebhook(body, "secret-a")))
+}
+
+func templateStatusPayload(wabaID, templateName, language, event string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"object": "whatsapp_business_account",
+		"entry": []map[string]any{{
+			"id": wabaID,
+			"changes": []map[string]any{{
+				"field": "message_template_status_update",
+				"value": map[string]any{
+					"event":                     event,
+					"message_template_id":       123,
+					"message_template_name":     templateName,
+					"message_template_language": language,
+					"reason":                    "NONE",
+				},
+			}},
+		}},
+	})
+	return b
+}
+
+func TestApp_WebhookHandler_TemplateStatus(t *testing.T) {
+	// Template status changes carry no phone number ID; they used to skip
+	// the signature check entirely.
+	app := newAppForWebhook(t, "")
+	orgA := testutil.CreateTestOrganization(t, app.DB)
+	orgB := testutil.CreateTestOrganization(t, app.DB)
+	waba := "waba-" + uuid.NewString()[:8]
+	accA := createWebhookAccount(t, app, orgA.ID, "secret-a", waba)
+	// Org B registered the same WABA ID with its own secret.
+	accB := createWebhookAccount(t, app, orgB.ID, "secret-b", waba)
+	tmplA := testutil.CreateTestTemplate(t, app.DB, orgA.ID, accA.Name)
+	tmplB := testutil.CreateTestTemplate(t, app.DB, orgB.ID, accB.Name)
+	require.NoError(t, app.DB.Model(tmplB).Update("name", tmplA.Name).Error)
+
+	status := func(id uuid.UUID) string {
+		var tm models.Template
+		require.NoError(t, app.DB.First(&tm, "id = ?", id).Error)
+		return tm.Status
+	}
+
+	// Forged: unsigned, then signed with a wrong secret. Nothing changes.
+	body := templateStatusPayload(waba, tmplA.Name, "en", "REJECTED")
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, ""))
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, signWebhook(body, "guess")))
+	app.WaitForBackgroundTasks()
+	assert.Equal(t, string(models.TemplateStatusApproved), status(tmplA.ID))
+
+	// Signed with A's secret: only A's template changes.
+	assert.Equal(t, fasthttp.StatusOK, postWebhook(t, app, body, signWebhook(body, "secret-a")))
+	app.WaitForBackgroundTasks()
+	assert.Equal(t, "REJECTED", status(tmplA.ID))
+	assert.Equal(t, string(models.TemplateStatusApproved), status(tmplB.ID),
+		"a delivery signed by A's app must not change org B's template")
 }
 
 func TestApp_WebhookHandler_MalformedJSONRejected(t *testing.T) {
 	app := newAppForWebhook(t, "")
-
-	req := testutil.NewRequest(t)
-	req.RequestCtx.Request.Header.SetMethod("POST")
-	req.RequestCtx.Request.Header.SetContentType("application/json")
-	req.RequestCtx.Request.SetBody([]byte("{not json"))
-
-	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusBadRequest, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusBadRequest, postWebhook(t, app, []byte("{not json"), "sha256=00"))
 }
 
 func TestApp_WebhookHandler_BadlyFormattedSignatureRejected(t *testing.T) {
 	app := newAppForWebhook(t, "")
 	org := testutil.CreateTestOrganization(t, app.DB)
-	acc := &models.WhatsAppAccount{
-		BaseModel:          models.BaseModel{ID: uuid.New()},
-		OrganizationID:     org.ID,
-		Name:               "wbk-h-4",
-		PhoneID:            "phone-D",
-		BusinessID:         "biz-D",
-		AccessToken:        "tok",
-		AppSecret:          "real-secret",
-		WebhookVerifyToken: "vt",
-		APIVersion:         "v18.0",
-		Status:             "active",
-	}
-	require.NoError(t, app.DB.Create(acc).Error)
+	acc := createWebhookAccount(t, app, org.ID, "real-secret", "biz-"+uuid.NewString()[:8])
 
-	body := makeMessagesPayload("phone-D")
-
-	req := testutil.NewRequest(t)
-	req.RequestCtx.Request.Header.SetMethod("POST")
-	req.RequestCtx.Request.Header.SetContentType("application/json")
 	// Wrong prefix (not "sha256=")
-	req.RequestCtx.Request.Header.Set("X-Hub-Signature-256", "md5=deadbeef")
-	req.RequestCtx.Request.SetBody(body)
-
-	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, makeMessagesPayload(acc.PhoneID), "md5=deadbeef"))
 }
 
-func TestApp_WebhookHandler_EmptyEntryAccepted(t *testing.T) {
-	// A payload with no entries should still 200 (no work to do).
+func TestApp_WebhookHandler_EmptyEntry(t *testing.T) {
+	// A signed payload with no entries has nothing to process: 200.
 	app := newAppForWebhook(t, "")
 
 	body, _ := json.Marshal(map[string]any{
 		"object": "whatsapp_business_account",
 		"entry":  []map[string]any{},
 	})
-
-	req := testutil.NewRequest(t)
-	req.RequestCtx.Request.Header.SetMethod("POST")
-	req.RequestCtx.Request.Header.SetContentType("application/json")
-	req.RequestCtx.Request.SetBody(body)
-
-	require.NoError(t, app.WebhookHandler(req))
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusOK, postWebhook(t, app, body, "sha256=00"))
+	assert.Equal(t, fasthttp.StatusForbidden, postWebhook(t, app, body, ""))
 }

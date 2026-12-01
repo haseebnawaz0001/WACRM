@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -931,23 +930,12 @@ func (a *App) SendTemplateMessage(r *fastglue.Request) error {
 			headerMediaID = req.HeaderMediaID
 		} else if req.HeaderMediaURL != "" {
 			// Option 2: Download from URL, then upload to WhatsApp
-			resp, err := http.Get(req.HeaderMediaURL)
+			// Safe client, size cap and type allowlist (SEC-05).
+			data, mimeType, err := a.fetchTemplateHeaderMedia(template.HeaderType, req.HeaderMediaURL)
 			if err != nil {
-				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Failed to download header media from URL", nil, "")
+				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 			}
-			defer resp.Body.Close() //nolint:errcheck
-			if resp.StatusCode != http.StatusOK {
-				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, fmt.Sprintf("Header media URL returned status %d", resp.StatusCode), nil, "")
-			}
-			headerMediaData, err = io.ReadAll(resp.Body)
-			if err != nil {
-				a.Log.Error("Failed to read header media from URL", "error", err)
-				return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to read header media from URL", nil, "")
-			}
-			headerMimeType = resp.Header.Get("Content-Type")
-			if headerMimeType == "" {
-				headerMimeType = "application/octet-stream"
-			}
+			headerMediaData, headerMimeType = data, mimeType
 		} else if len(headerFileData) > 0 {
 			// Option 3: Multipart file upload
 			headerMediaData = headerFileData
