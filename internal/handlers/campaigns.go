@@ -105,7 +105,7 @@ func (a *App) ListCampaigns(r *fastglue.Request) error {
 
 	var campaigns []models.BulkMessageCampaign
 	if err := pg.Apply(baseQuery.
-		Preload("Template").
+		Preload("Template", "organization_id = ?", orgID).
 		Order("created_at DESC")).
 		Find(&campaigns).Error; err != nil {
 		a.Log.Error("Failed to list campaigns", "error", err)
@@ -228,7 +228,7 @@ func (a *App) GetCampaign(r *fastglue.Request) error {
 
 	var campaign models.BulkMessageCampaign
 	if err := a.DB.Where("id = ? AND organization_id = ?", id, orgID).
-		Preload("Template").
+		Preload("Template", "organization_id = ?", orgID).
 		Preload("Creator").
 		Preload("UpdatedBy").
 		First(&campaign).Error; err != nil {
@@ -304,25 +304,46 @@ func (a *App) UpdateCampaign(r *fastglue.Request) error {
 		"updated_by_id": userID,
 	}
 
+	// The same ownership checks CreateCampaign makes. Without them a campaign
+	// could point at another org's template or account, and GetCampaign would
+	// show that template's name (SEC-17).
 	if req.TemplateID != "" {
 		templateID, err := uuid.Parse(req.TemplateID)
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid template ID", nil, "")
 		}
+		if _, err := findByIDAndOrg[models.Template](a.DB, r, templateID, orgID, "Template"); err != nil {
+			return nil
+		}
 		updates["template_id"] = templateID
 	}
 
 	if req.WhatsAppAccount != "" {
+		if _, err := a.resolveWhatsAppAccount(orgID, req.WhatsAppAccount); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "WhatsApp account not found", nil, "")
+		}
 		updates["whats_app_account"] = req.WhatsAppAccount
 	}
 
-	if err := a.DB.Model(campaign).Updates(updates).Error; err != nil {
+	if err := a.DB.Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND organization_id = ?", id, orgID).
+		Updates(updates).Error; err != nil {
 		a.Log.Error("Failed to update campaign", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
 	}
 
-	// Reload campaign
-	a.DB.Where("id = ?", id).Preload("Template").Preload("Creator").Preload("UpdatedBy").First(campaign)
+	// Reload campaign, scoped to the org, with only this org's template.
+	// Creator and UpdatedBy are not org-filtered: a user who belongs to
+	// several orgs keeps one home organization_id, and both were set from
+	// the authenticated caller anyway.
+	if err := a.DB.Where("id = ? AND organization_id = ?", id, orgID).
+		Preload("Template", "organization_id = ?", orgID).
+		Preload("Creator").
+		Preload("UpdatedBy").
+		First(campaign).Error; err != nil {
+		a.Log.Error("Failed to reload campaign", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
+	}
 
 	a.logAudit(orgID, userID,
 		models.ResourceCampaigns, campaign.ID, models.AuditActionUpdated, &oldCampaign, campaign)
@@ -949,7 +970,7 @@ func (a *App) UploadCampaignMedia(r *fastglue.Request) error {
 	// Get campaign with template
 	var campaign models.BulkMessageCampaign
 	if err := a.DB.Where("id = ? AND organization_id = ?", campaignUUID, orgID).
-		Preload("Template").
+		Preload("Template", "organization_id = ?", orgID).
 		First(&campaign).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Campaign not found", nil, "")
 	}
