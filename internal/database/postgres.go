@@ -305,7 +305,27 @@ func getIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_agent_transfers_agent_active ON agent_transfers(agent_id, status) WHERE status = 'active'`,
 		`CREATE INDEX IF NOT EXISTS idx_agent_transfers_team ON agent_transfers(team_id, status) WHERE team_id IS NOT NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_whatsapp_accounts_org_phone ON whatsapp_accounts(organization_id, phone_id)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_account_name_lang ON templates(whats_app_account, name, language)`,
+		// An account's name is unique within its organization, not across all
+		// of them; the model always said so, but the index was created on the
+		// name alone, so two organizations could not both call an account
+		// "Main". Older installs get the narrower index here. Templates are
+		// keyed by account name, so their index carries the organization too,
+		// or the second organization's "Main" could not hold a template the
+		// first one has. The old indexes were stricter, so existing rows always
+		// satisfy the new ones.
+		`DO $$
+		BEGIN
+			IF EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_wa_org_name'
+				AND indexdef NOT ILIKE '%organization_id%') THEN
+				DROP INDEX idx_wa_org_name;
+			END IF;
+			IF EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_templates_account_name_lang'
+				AND indexdef NOT ILIKE '%organization_id%') THEN
+				DROP INDEX idx_templates_account_name_lang;
+			END IF;
+		END $$`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_org_name ON whatsapp_accounts(organization_id, name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_account_name_lang ON templates(organization_id, whats_app_account, name, language)`,
 		`CREATE INDEX IF NOT EXISTS idx_keyword_rules_account ON keyword_rules(whats_app_account, is_enabled, priority DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_chatbot_flows_account ON chatbot_flows(whats_app_account, is_enabled)`,
 		`CREATE INDEX IF NOT EXISTS idx_ai_contexts_account ON ai_contexts(whats_app_account, is_enabled, priority DESC)`,
