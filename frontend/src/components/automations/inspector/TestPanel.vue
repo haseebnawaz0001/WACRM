@@ -7,11 +7,12 @@
  * say with their name filled in, where it would stop. Nothing is sent and
  * nothing is changed. It tests what is on screen, saved or not.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
-import { Search, Check, X, CircleSlash, Hourglass, FlaskConical, Loader2 } from 'lucide-vue-next'
-import { automationsService, contactsService, type Automation, type AutomationRun } from '@/services/api'
+import { Check, X, CircleSlash, Hourglass, FlaskConical, Loader2 } from 'lucide-vue-next'
+import { automationsService, type Automation, type AutomationRun } from '@/services/api'
+import { ContactPicker, type ContactPickerOption } from '@/components/shared'
 import { unwrapResponse } from '@/lib/api-utils'
 import { toast } from 'vue-sonner'
 import { findStep, CONDITION, WAIT, type FlowStep } from '../flow/tree'
@@ -34,34 +35,19 @@ const lookups = useLookups()
 
 interface ContactHit { id: string; profile_name?: string; phone_number?: string }
 
-const query = ref('')
-const hits = ref<ContactHit[]>([])
+// The picker is the shared one (FED-04), so its searches are sequenced: a slow
+// answer to an earlier query can't replace the newer one.
+const pickedId = ref<string | null>(null)
 const contact = ref<ContactHit | null>(null)
 const run = ref<AutomationRun | null>(null)
 const running = ref(false)
 
-let timer: ReturnType<typeof setTimeout> | undefined
-watch(query, q => {
-  clearTimeout(timer)
-  if (q.trim().length < 2) {
-    hits.value = []
-    return
-  }
-  timer = setTimeout(async () => {
-    try {
-      const response = await contactsService.list({ search: q.trim(), limit: 8 })
-      const data = (response.data as any)?.data ?? response.data
-      hits.value = data?.contacts || []
-    } catch {
-      hits.value = []
-    }
-  }, 220)
-})
+function onPick(picked: ContactPickerOption | null) {
+  if (picked) tryOn(picked)
+}
 
 async function tryOn(target: ContactHit) {
   contact.value = target
-  hits.value = []
-  query.value = ''
   running.value = true
   try {
     const response = await automationsService.test(props.ruleId, target.id, props.draft())
@@ -77,6 +63,7 @@ async function tryOn(target: ContactHit) {
 function clear() {
   run.value = null
   contact.value = null
+  pickedId.value = null
   emit('result', null, '')
 }
 
@@ -139,27 +126,13 @@ const toneClass: Record<string, string> = {
 <template>
   <div>
     <InspectorSection :title="t('automations.test.title')" :hint="t('automations.test.hint')">
-      <div class="relative">
-        <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <input
-          v-model="query"
-          class="h-10 w-full rounded-sm border border-white/[0.1] bg-white/[0.04] pl-9 pr-3 text-sm outline-none placeholder:text-white/40 focus-visible:border-emerald-500/60 focus-visible:ring-2 focus-visible:ring-emerald-500/30 light:border-gray-200 light:bg-white light:placeholder:text-gray-400"
-          :placeholder="t('automations.test.searchPlaceholder')"
-          :aria-label="t('automations.test.searchPlaceholder')"
-        >
-      </div>
-      <ul v-if="hits.length" class="mt-2 max-h-56 overflow-y-auto rounded-md border border-white/[0.08] p-1 light:border-gray-200">
-        <li v-for="hit in hits" :key="hit.id">
-          <button
-            type="button"
-            class="flex w-full items-baseline justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
-            @click="tryOn(hit)"
-          >
-            <span class="truncate">{{ hit.profile_name || hit.phone_number }}</span>
-            <span v-if="hit.profile_name" class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ hit.phone_number }}</span>
-          </button>
-        </li>
-      </ul>
+      <ContactPicker
+        v-model="pickedId"
+        :placeholder="t('automations.test.searchPlaceholder')"
+        :limit="8"
+        :debounce-ms="220"
+        @select="onPick"
+      />
     </InspectorSection>
 
     <InspectorSection v-if="running">
