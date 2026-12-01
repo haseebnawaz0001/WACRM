@@ -129,6 +129,21 @@ func TestLoad_MissingFileReturnsError(t *testing.T) {
 	require.Error(t, err)
 }
 
+// [smtp] is optional: without it mail is off, with it the defaults fill in.
+func TestLoad_SMTPIsOptional(t *testing.T) {
+	cfg, err := config.Load(writeConfig(t, ""))
+	require.NoError(t, err)
+	assert.False(t, cfg.SMTP.Enabled())
+
+	cfg, err = config.Load(writeConfig(t, "[smtp]\nhost = \"smtp.example.com\"\nusername = \"crm@example.com\"\n"))
+	require.NoError(t, err)
+	assert.True(t, cfg.SMTP.Enabled())
+	assert.Equal(t, 587, cfg.SMTP.Port)
+	assert.Equal(t, "starttls", cfg.SMTP.TLS)
+	assert.Equal(t, "crm@example.com", cfg.SMTP.From)
+	assert.Equal(t, "WA CRM", cfg.SMTP.FromName)
+}
+
 func TestLoad_RateLimitDefaults(t *testing.T) {
 	cfg, err := config.Load(writeConfig(t, ""))
 	require.NoError(t, err)

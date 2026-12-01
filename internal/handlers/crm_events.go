@@ -229,10 +229,12 @@ func (a *App) StartCRMEventSubscriber(ctx context.Context) error {
 					continue
 				}
 				payload := crmEventPayload(event)
-				a.WSHub.BroadcastToOrg(event.OrgID, websocket.WSMessage{
-					Type:    websocket.TypeCRMEvent,
-					Payload: payload,
-				})
+				if spec, ok := crmevents.Lookup(event.Type); !ok || !spec.RealtimeOnly {
+					a.WSHub.BroadcastToOrg(event.OrgID, websocket.WSMessage{
+						Type:    websocket.TypeCRMEvent,
+						Payload: payload,
+					})
+				}
 				a.broadcastTypedEvent(event, payload)
 			}
 		}
@@ -449,5 +451,30 @@ func (a *App) broadcastTypedEvent(e crmevents.Event, payload map[string]any) {
 	case "task.created", "task.completed", "task.updated",
 		"task.cancelled", "task.overdue", "task.due":
 		send(websocket.TypeTaskUpdated)
+	case "transfer.created", "transfer.assigned", "transfer.resumed", "transfer.expired":
+		// Ids only, like the rest (DUP-13, SEC-28): the client fetches the
+		// transfer through the scoped transfers endpoint and decides from
+		// that whether it is now theirs. "event" says what happened.
+		withEvent := map[string]any{"event": e.Type}
+		for key, value := range payload {
+			withEvent[key] = value
+		}
+		msg := websocket.WSMessage{Type: websocket.TypeTransferUpdated, Payload: withEvent}
+		a.WSHub.BroadcastToOrg(e.OrgID, msg)
+	case "campaign.progress":
+		// Campaign counts are aggregates, not contact data, and the campaign
+		// page shows them as they arrive; refetching the campaign per send
+		// would put a request per recipient on the API (DUP-13).
+		a.WSHub.BroadcastToOrg(e.OrgID, websocket.WSMessage{
+			Type: websocket.TypeCampaignStatsUpdate,
+			Payload: map[string]any{
+				"campaign_id":     e.Data["campaign_id"],
+				"status":          e.Data["status"],
+				"sent_count":      e.Data["sent_count"],
+				"delivered_count": e.Data["delivered_count"],
+				"read_count":      e.Data["read_count"],
+				"failed_count":    e.Data["failed_count"],
+			},
+		})
 	}
 }

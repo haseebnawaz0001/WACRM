@@ -20,6 +20,8 @@ var routesWithoutPermissionCheck = map[string]string{
 	"Login":                 "public: authentication",
 	"Register":              "public: authentication",
 	"GetInvitePreview":      "public: needs the invite's secret token; shows only the org name and role",
+	"ResetPassword":         "public: needs a one-time reset link's secret token (SEC-10)",
+	"ConfirmEmailChange":    "public: needs a one-time email-change link's secret token (SEC-10)",
 	"Logout":                "clears the caller's own session",
 	"RefreshToken":          "public: token refresh via cookie",
 	"GetWSToken":            "issues a websocket token for the caller's own session",

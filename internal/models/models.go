@@ -237,6 +237,9 @@ type SSOProvider struct {
 	AllowAutoCreate bool      `gorm:"default:false" json:"allow_auto_create"`      // Auto-create new users on SSO login
 	DefaultRoleName string    `gorm:"size:50;default:'agent'" json:"default_role"` // Role name for auto-created users (references CustomRole.Name)
 	AllowedDomains  string    `gorm:"type:text" json:"allowed_domains,omitempty"`  // Comma-separated email domains
+	// TenantID limits Microsoft sign-in to one Entra ID (Azure AD) tenant.
+	// Empty means the multi-tenant "common" endpoint.
+	TenantID string `gorm:"size:64" json:"tenant_id,omitempty"`
 
 	// Custom OIDC provider fields (only used when Provider = "custom")
 	AuthURL     string `gorm:"size:500" json:"auth_url,omitempty"`

@@ -22,6 +22,18 @@ export interface User {
   organization_id: string
   created_at: string
   updated_at: string
+  /** Set on an update that asked to change someone else's email: the change
+   *  waits for the link sent to the new address (review SEC-10). */
+  pending_email_change?: UserLinkResult & { email: string }
+}
+
+/** What happened to a one-time account link an admin created (SEC-10).
+ *  `link` is present only when it was not emailed; it is shown once. */
+export interface UserLinkResult {
+  emailed: boolean
+  sent_to?: string
+  link?: string
+  expires_at: string
 }
 
 export interface CreateUserData {

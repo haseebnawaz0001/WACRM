@@ -1507,18 +1507,17 @@ func (a *App) CreateContact(r *fastglue.Request) error {
 				return err
 			}
 		}
-		return nil
+		// The audit row records the contact as created, details included,
+		// and commits with them (SEC-34).
+		if err := tx.First(contact, contact.ID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceContacts, contact.ID, models.AuditActionCreated, nil, contact)
 	}); err != nil {
 		a.Log.Error("Failed to apply contact details", "error", err, "contact_id", contact.ID)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	if err := a.DB.First(contact, contact.ID).Error; err != nil {
-		a.Log.Error("Failed to reload contact", "error", err, "contact_id", contact.ID)
-	}
-
-	a.logAudit(orgID, userID,
-		models.ResourceContacts, contact.ID, models.AuditActionCreated, nil, contact)
 
 	return r.SendEnvelope(a.buildContactResponse(contact, orgID))
 }

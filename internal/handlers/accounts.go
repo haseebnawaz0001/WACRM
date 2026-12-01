@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crypto"
@@ -154,6 +155,12 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTaken, nil, "")
 	}
 
+	// The account is created active, so Meta has to confirm the token can
+	// use this number first (SEC-18).
+	if err := a.verifyPhoneWithMeta(req.PhoneID, req.AccessToken, apiVersion); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+	}
+
 	// Unsetting the old defaults and inserting the new account succeed or
 	// fail together, so a failed insert cannot leave the org with no default
 	// account (SEC-31).
@@ -161,7 +168,10 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 		if err := unsetDefaultAccounts(tx, orgID, req.IsDefaultIncoming, req.IsDefaultOutgoing); err != nil {
 			return err
 		}
-		return tx.Create(&account).Error
+		if err := tx.Create(&account).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "account", account.ID, models.AuditActionCreated, nil, &account)
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -172,8 +182,6 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 	}
 
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(&account, "id = ?", account.ID)
-	a.logAudit(orgID, userID,
-		"account", account.ID, models.AuditActionCreated, nil, &account)
 
 	return r.SendEnvelope(a.toAccountResponse(account))
 }
@@ -221,6 +229,27 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	var req AccountRequest
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
+	}
+
+	// A new number, token or API version is checked with Meta before it is
+	// saved: the account stays active, and inbound messages for the number
+	// would start arriving here (SEC-18). account holds decrypted secrets.
+	if (req.PhoneID != "" && req.PhoneID != account.PhoneID) ||
+		(req.AccessToken != "" && req.AccessToken != account.AccessToken) ||
+		(req.APIVersion != "" && req.APIVersion != account.APIVersion) {
+		phoneID, token, version := account.PhoneID, account.AccessToken, account.APIVersion
+		if req.PhoneID != "" {
+			phoneID = req.PhoneID
+		}
+		if req.AccessToken != "" {
+			token = req.AccessToken
+		}
+		if req.APIVersion != "" {
+			version = req.APIVersion
+		}
+		if err := a.verifyPhoneWithMeta(phoneID, token, version); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+		}
 	}
 
 	// Update fields if provided
@@ -282,6 +311,18 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	// them with the account row or the history detaches from it: campaigns stop
 	// resolving their account and the worker's lookup-by-name fails, all
 	// without an error (plan 10, X5/S8).
+	var sensitiveChanges []map[string]any
+	if tokenChanged {
+		sensitiveChanges = append(sensitiveChanges, map[string]any{
+			"field": "access_token", "old_value": "********", "new_value": "********",
+		})
+	}
+	if secretChanged {
+		sensitiveChanges = append(sensitiveChanges, map[string]any{
+			"field": "app_secret", "old_value": "********", "new_value": "********",
+		})
+	}
+
 	if err := a.DB.Transaction(func(tx *gorm.DB) error {
 		if err := unsetDefaultAccounts(tx, orgID, unsetIncoming, unsetOutgoing); err != nil {
 			return err
@@ -289,7 +330,11 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 		if err := tx.Save(account).Error; err != nil {
 			return err
 		}
-		return entityrefs.RenameAccount(tx, orgID, oldAccount.Name, account.Name)
+		if err := entityrefs.RenameAccount(tx, orgID, oldAccount.Name, account.Name); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"account", account.ID, models.AuditActionUpdated, &oldAccount, account, sensitiveChanges...)
 	}); err != nil {
 		if isUniqueViolation(err) {
 			return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTakenOrName, nil, "")
@@ -311,20 +356,6 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	}
 
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
-
-	var sensitiveChanges []map[string]any
-	if tokenChanged {
-		sensitiveChanges = append(sensitiveChanges, map[string]any{
-			"field": "access_token", "old_value": "********", "new_value": "********",
-		})
-	}
-	if secretChanged {
-		sensitiveChanges = append(sensitiveChanges, map[string]any{
-			"field": "app_secret", "old_value": "********", "new_value": "********",
-		})
-	}
-	a.logAudit(orgID, userID,
-		"account", account.ID, models.AuditActionUpdated, &oldAccount, account, sensitiveChanges...)
 
 	return r.SendEnvelope(a.toAccountResponse(*account))
 }
@@ -667,6 +698,9 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 	// 3. We can now create/update the account
 	account, phoneInfo, existingAccount, oldAccount, err := a.createOrUpdateAccount(ctx, orgID, phoneID, wabaID, name, req.WebhookVerifyToken, accessToken, appSecret)
 	if err != nil {
+		if errors.Is(err, errPhoneUnverified) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, err.Error(), nil, "")
 	}
 
@@ -696,11 +730,20 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 	if oldAccount != nil {
 		priorName = oldAccount.Name
 	}
+	auditAction := models.AuditActionCreated
+	var auditOld any = nil
+	if existingAccount {
+		auditAction = models.AuditActionUpdated
+		auditOld = oldAccount
+	}
 	if err := a.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(account).Error; err != nil {
 			return err
 		}
-		return entityrefs.RenameAccount(tx, orgID, priorName, account.Name)
+		if err := entityrefs.RenameAccount(tx, orgID, priorName, account.Name); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "account", account.ID, auditAction, auditOld, account)
 	}); err != nil {
 		a.Log.Error("Failed to save account", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save account", nil, "")
@@ -719,16 +762,7 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 		"phone_id", account.PhoneID,
 		"status", account.Status)
 
-	// Audit Logging
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
-	auditAction := models.AuditActionCreated
-	var auditOld any = nil
-	if existingAccount {
-		auditAction = models.AuditActionUpdated
-		auditOld = oldAccount
-	}
-	a.logAudit(orgID, userID,
-		"account", account.ID, auditAction, auditOld, account)
 
 	// Construction of response map (reusing accountToResponse)
 	out := map[string]any{
@@ -837,6 +871,12 @@ func (a *App) createOrUpdateAccount(ctx context.Context, orgID uuid.UUID, phoneI
 		return nil, nil, false, nil, fmt.Errorf("failed to check phone number: %w", err)
 	} else if taken {
 		return nil, nil, false, nil, errors.New(errPhoneIDTaken)
+	}
+
+	// Registration can make the account active, so Meta has to confirm the
+	// exchanged token can use this number first (SEC-18).
+	if err := a.verifyPhoneWithMeta(phoneID, accessToken, a.Config.WhatsApp.APIVersion); err != nil {
+		return nil, nil, false, nil, err
 	}
 
 	// Fetch phone info from Meta using WhatsApp service unconditionally
@@ -1042,7 +1082,37 @@ func (a *App) defaultAPIVersion() string {
 const (
 	errPhoneIDTaken       = "This phone number ID is already connected to another WhatsApp account. A number can only be connected once."
 	errPhoneIDTakenOrName = "Another WhatsApp account already uses this name or phone number ID."
+	errPhoneNotVerified   = "Meta did not confirm that this access token can use this phone number ID. Check the phone number ID and the token's permissions, then try again."
 )
+
+// errPhoneUnverified is returned by the embedded-signup path when Meta does
+// not confirm the number, so the handler can answer 400 with the plain text.
+var errPhoneUnverified = errors.New(errPhoneNotVerified)
+
+// verifyPhoneWithMeta asks Meta whether accessToken can read phoneID before
+// an account using them is activated (SEC-18). Inbound webhooks are routed by
+// phone_id, so activating a number the token cannot read would let one tenant
+// claim another's number. The request goes through the app's outbound client
+// (safehttp in production).
+//
+// A server with no WhatsApp client configured cannot ask, and logs that it
+// skipped the check; every real deployment builds one at startup.
+func (a *App) verifyPhoneWithMeta(phoneID, accessToken, apiVersion string) error {
+	if a.WhatsApp == nil {
+		a.Log.Warn("No WhatsApp client configured; phone number not verified with Meta", "phone_id", phoneID)
+		return nil
+	}
+	if apiVersion == "" {
+		apiVersion = a.defaultAPIVersion()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.WhatsApp.WithHTTPClient(a.HTTPClient).VerifyPhoneAccess(ctx, phoneID, accessToken, apiVersion); err != nil {
+		a.Log.Warn("Meta did not confirm phone number access", "phone_id", phoneID, "error", err)
+		return errPhoneUnverified
+	}
+	return nil
+}
 
 // phoneIDTaken reports whether a live account other than excludeID, in any
 // organization, already holds phoneID.

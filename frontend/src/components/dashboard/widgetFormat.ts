@@ -10,6 +10,7 @@ import {
   MessageSquare, Users, Briefcase, ListTodo, Zap, Phone, Send, Bot, Link2, BarChart3
 } from 'lucide-vue-next'
 import type { WidgetData } from '@/services/api'
+import { formatMoney } from '@/composables/useFormatters'
 
 type T = (key: string, ...args: any[]) => string
 
@@ -35,23 +36,22 @@ export function formatMinutes(minutes: number): string {
   return restHours ? `${days}d ${restHours}h` : `${days}d`
 }
 
-export function formatMoney(value: number, currency = 'USD'): string {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency,
-      notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
-      maximumFractionDigits: Math.abs(value) >= 10_000 ? 1 : 0
-    }).format(value)
-  } catch {
-    return `${formatCount(value)} ${currency}`
-  }
+/**
+ * Money on a card: the app's one money formatter (useFormatters, in the
+ * user's locale), compact past ten thousand so "€12.4K" fits a tile.
+ */
+function formatCardMoney(value: number, currency = 'USD'): string {
+  const compact = Math.abs(value) >= 10_000
+  return formatMoney(value, currency, {
+    notation: compact ? 'compact' : 'standard',
+    maximumFractionDigits: compact ? 1 : 0
+  })
 }
 
 /** A widget's number, the way its measure means it. */
 export function formatValue(value: number, data?: Pick<WidgetData, 'unit' | 'currency'> | null): string {
   switch (data?.unit) {
-    case 'money': return formatMoney(value, data.currency)
+    case 'money': return formatCardMoney(value, data.currency)
     // An average of nothing is not zero minutes — "0m" would read as instant
     // replies in a period with no replies at all.
     case 'minutes': return value > 0 ? formatMinutes(value) : '—'

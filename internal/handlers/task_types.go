@@ -230,14 +230,13 @@ func (a *App) ReorderTaskTypes(r *fastglue.Request) error {
 				return err
 			}
 		}
-		return nil
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, uuid.Nil,
+			models.AuditActionUpdated, nil, map[string]any{"order": req.IDs})
 	}); err != nil {
 		a.Log.Error("Failed to reorder task types", "error", err, "org_id", orgID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to reorder task types", nil, "")
 	}
 
-	a.logAudit(orgID, userID, models.ResourceTasks, uuid.Nil,
-		models.AuditActionUpdated, nil, map[string]any{"order": req.IDs})
 	return r.SendEnvelope(map[string]any{"message": "Task types reordered"})
 }
 

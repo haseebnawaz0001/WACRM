@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -107,11 +108,30 @@ func findByIDAndOrg[T any](db *gorm.DB, r *fastglue.Request, id, orgID uuid.UUID
 	return &model, nil
 }
 
-// logAudit records an audit-log entry for a resource mutation, resolving the
-// actor's display name automatically. It wraps audit.LogAudit to remove the
-// repeated a.DB + GetUserName boilerplate at call sites.
+// logAudit records an audit-log entry for a change that is already committed,
+// resolving the actor's display name automatically.
+//
+// The write is synchronous, but it cannot be undone with the change, so a
+// failure is logged at error level with the resource it describes: a change
+// with no audit row has to be findable in the logs (SEC-34). A handler that
+// makes its change in a transaction uses logAuditTx instead.
 func (a *App) logAudit(orgID, userID uuid.UUID, resourceType string, resourceID uuid.UUID, action models.AuditAction, oldData, newData any, extraChanges ...map[string]any) {
-	audit.LogAudit(a.DB, orgID, userID, audit.GetUserName(a.DB, userID), resourceType, resourceID, action, oldData, newData, extraChanges...)
+	if err := audit.Write(a.DB, orgID, userID, audit.GetUserName(a.DB, userID), resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
+		a.Log.Error("Audit log write failed; the change was made without an audit row",
+			"error", err, "organization_id", orgID, "user_id", userID,
+			"resource_type", resourceType, "resource_id", resourceID, "action", action)
+	}
+}
+
+// logAuditTx records an audit-log entry in the transaction that makes the
+// change, so the two commit or roll back together (SEC-34). Its error should
+// be returned from the transaction: a change that cannot be audited is not
+// made.
+func (a *App) logAuditTx(tx *gorm.DB, orgID, userID uuid.UUID, resourceType string, resourceID uuid.UUID, action models.AuditAction, oldData, newData any, extraChanges ...map[string]any) error {
+	if err := audit.Write(tx, orgID, userID, audit.GetUserName(tx, userID), resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
+		return fmt.Errorf("audit log for %s %s: %w", resourceType, resourceID, err)
+	}
+	return nil
 }
 
 // listEnvelope builds the standard paginated list response payload used across

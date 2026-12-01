@@ -182,6 +182,8 @@ func runMigrations(db *gorm.DB) error {
 		&models.CRMEventDelivery{},
 		// batch A (code review)
 		&models.OrganizationInvite{},
+		// batch N (code review)
+		&models.UserToken{},
 	)
 }
 
@@ -192,6 +194,7 @@ func cleanupTables(db *gorm.DB) {
 		// CRM event outbox and webhook delivery log
 		"crm_event_outbox",
 		"organization_invites",
+		"user_tokens",
 		"crm_event_deliveries",
 		"webhook_deliveries",
 		"contact_activities",
@@ -268,6 +271,7 @@ func TruncateTables(db *gorm.DB) {
 		// CRM event outbox and webhook delivery log
 		"crm_event_outbox",
 		"organization_invites",
+		"user_tokens",
 		"crm_event_deliveries",
 		"webhook_deliveries",
 		"contact_activities",

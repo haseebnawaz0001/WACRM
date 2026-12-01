@@ -6,6 +6,13 @@ import { useNotesStore } from '@/stores/notes'
 import { contactsService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import router from '@/router'
+import { i18n } from '@/i18n'
+import { formatTime } from '@/composables/useFormatters'
+
+// Toasts are raised outside any component, so they read the global i18n
+// instance rather than useI18n().
+const t = (key: string, params?: Record<string, unknown>) =>
+  params ? i18n.global.t(key, params) : i18n.global.t(key)
 
 // Notification sound
 let notificationSound: HTMLAudioElement | null = null
@@ -27,7 +34,7 @@ function showNotification(title: string, body: string, contactId: string) {
     description: body,
     duration: 5000,
     action: {
-      label: 'View',
+      label: t('realtime.view'),
       onClick: () => {
         router.push(`/inbox/${contactId}`)
       },
@@ -63,9 +70,10 @@ const WS_TYPE_PONG = 'pong'
 const WS_TYPE_REACTION_UPDATE = 'reaction_update'
 
 // Agent transfer types
-const WS_TYPE_AGENT_TRANSFER = 'agent_transfer'
-const WS_TYPE_AGENT_TRANSFER_RESUME = 'agent_transfer_resume'
-const WS_TYPE_AGENT_TRANSFER_ASSIGN = 'agent_transfer_assign'
+// Every transfer change arrives as one ids-only event from the outbox relay
+// (review DUP-13); `event` says which (transfer.created, .assigned, .resumed,
+// .expired) and the client fetches the transfer itself.
+const WS_TYPE_TRANSFER_UPDATED = 'transfer_updated'
 const WS_TYPE_TRANSFER_ESCALATION = 'transfer_escalation'
 
 // Campaign types
@@ -253,14 +261,8 @@ class WebSocketService {
         case WS_TYPE_STATUS_UPDATE:
           this.handleStatusUpdate(store, message.payload)
           break
-        case WS_TYPE_AGENT_TRANSFER:
-          this.handleAgentTransfer(message.payload)
-          break
-        case WS_TYPE_AGENT_TRANSFER_RESUME:
-          this.handleAgentTransferResume(message.payload)
-          break
-        case WS_TYPE_AGENT_TRANSFER_ASSIGN:
-          this.handleAgentTransferAssign(message.payload)
+        case WS_TYPE_TRANSFER_UPDATED:
+          this.handleTransferUpdated(message.payload)
           break
         case WS_TYPE_TRANSFER_ESCALATION:
           this.handleTransferEscalation(message.payload)
@@ -405,8 +407,8 @@ class WebSocketService {
       const alertsEnabled = settings.new_message_alerts !== false
 
       if (isAssignedToUser && alertsEnabled) {
-        const senderName = payload.profile_name || 'Unknown'
-        const messagePreview = payload.content?.body || 'New message'
+        const senderName = payload.profile_name || t('common.unknown')
+        const messagePreview = payload.content?.body || t('realtime.newMessage')
         const preview = messagePreview.length > 50
           ? messagePreview.substring(0, 50) + '...'
           : messagePreview
@@ -461,73 +463,36 @@ class WebSocketService {
     }
   }
 
-  // Transfer broadcasts carry ids only (no name, phone or notes), and the
-  // server sends them only to users who can see the contact. Details come
-  // from the scoped transfers endpoint.
-  private async handleAgentTransfer(payload: any) {
+  // Transfer updates carry ids only (no name, phone or notes) and come from the
+  // outbox relay; the server sends them only to users who can see the contact.
+  // The transfer itself, including who it now belongs to, comes from the
+  // scoped transfers endpoint.
+  private async handleTransferUpdated(payload: any) {
     const transfersStore = useTransfersStore()
     const authStore = useAuthStore()
 
     await transfersStore.fetchTransfers({ status: 'active' })
 
-    // Toast only the assigned agent — managers/admins get notification noise
-    // for every transfer in the org otherwise. They can keep the Transfers
-    // page open if they want live updates.
+    // Toast only the agent it now belongs to: managers and admins would get
+    // a toast for every transfer in the org otherwise. They can keep the
+    // Transfers page open for live updates.
+    const created = payload.event === 'transfer.created'
+    if (!created && payload.event !== 'transfer.assigned') return
     const currentUserId = authStore.user?.id
-    if (!currentUserId || payload.agent_id !== currentUserId) return
+    const transfer = transfersStore.transfers.find(tr => tr.id === payload.subject_id)
+    if (!currentUserId || !transfer || transfer.agent_id !== currentUserId) return
 
-    const transfer = transfersStore.transfers.find(t => t.id === payload.id)
-    const contactName = transfer?.contact_name || transfer?.phone_number || 'A contact'
-    toast.info('New Transfer', {
-      description: `${contactName} has been transferred to you`,
+    const name = transfer.contact_name || transfer.phone_number || t('realtime.aContact')
+    toast.info(created ? t('realtime.newTransfer') : t('realtime.transferAssigned'), {
+      description: created
+        ? t('realtime.newTransferDesc', { name })
+        : t('realtime.transferAssignedDesc', { name }),
       duration: 5000,
       action: {
-        label: 'View',
+        label: t('realtime.view'),
         onClick: () => router.push('/chatbot/transfers')
       }
     })
-  }
-
-  private handleAgentTransferResume(payload: any) {
-    const transfersStore = useTransfersStore()
-
-    const updated = transfersStore.updateTransfer(payload.id, {
-      status: payload.status,
-      resumed_at: payload.resumed_at,
-      resumed_by: payload.resumed_by
-    })
-
-    // If transfer wasn't found in store, refresh to get latest data
-    if (!updated) {
-      transfersStore.fetchTransfers()
-    }
-  }
-
-  private handleAgentTransferAssign(payload: any) {
-    const transfersStore = useTransfersStore()
-    const authStore = useAuthStore()
-
-    // Try to update existing transfer
-    transfersStore.updateTransfer(payload.id, {
-      agent_id: payload.agent_id,
-      team_id: payload.team_id
-    })
-
-    // Always refresh to ensure UI is in sync (queue counts, etc.)
-    transfersStore.fetchTransfers()
-
-    // Notify if assigned to current user
-    const currentUserId = authStore.user?.id
-    if (payload.agent_id === currentUserId) {
-      toast.info('Transfer Assigned', {
-        description: 'A transfer has been assigned to you',
-        duration: 5000,
-        action: {
-          label: 'View',
-          onClick: () => router.push('/chatbot/transfers')
-        }
-      })
-    }
   }
 
   private async handleTransferEscalation(payload: any) {
@@ -542,23 +507,25 @@ class WebSocketService {
     // the right people per the escalation rules. Don't broadcast to every
     // manager too; that's just noise and risks burying real alerts.
     if (shouldNotify) {
-      const levelName = payload.level_name === 'critical' ? 'Critical' : 'Warning'
+      const levelName = payload.level_name === 'critical'
+        ? t('realtime.slaLevelCritical')
+        : t('realtime.slaLevelWarning')
       // The payload carries ids only; the name comes from the scoped
       // transfers endpoint.
       const transfersStore = useTransfersStore()
       await transfersStore.fetchTransfers({ status: 'active' })
       const transfer = transfersStore.transfers.find(t => t.id === payload.id)
-      const contactName = transfer?.contact_name || transfer?.phone_number || 'A contact'
+      const contactName = transfer?.contact_name || transfer?.phone_number || t('realtime.aContact')
 
       // Play notification sound
       playNotificationSound()
 
       // Show urgent toast
-      toast.warning(`SLA Escalation: ${levelName}`, {
-        description: `${contactName} has been waiting since ${new Date(payload.waiting_since).toLocaleTimeString()}`,
+      toast.warning(t('realtime.slaEscalation', { level: levelName }), {
+        description: t('realtime.slaWaitingSince', { name: contactName, time: formatTime(payload.waiting_since) }),
         duration: 10000,
         action: {
-          label: 'View',
+          label: t('realtime.view'),
           onClick: () => router.push('/chatbot/transfers')
         }
       })
@@ -569,13 +536,13 @@ class WebSocketService {
     const callingStore = useCallingStore()
     callingStore.handleCallEvent('call_incoming', payload)
 
-    const contactName = payload.caller_phone || 'Unknown'
+    const contactName = payload.caller_phone || t('common.unknown')
     playNotificationSound()
-    toast.info('Incoming Call', {
-      description: `Call from ${contactName}`,
+    toast.info(t('realtime.incomingCall'), {
+      description: t('realtime.callFrom', { name: contactName }),
       duration: 5000,
       action: {
-        label: 'View',
+        label: t('realtime.view'),
         onClick: () => router.push('/calling/logs')
       }
     })
@@ -585,13 +552,13 @@ class WebSocketService {
     const callingStore = useCallingStore()
     callingStore.handleCallEvent('call_transfer_waiting', payload)
 
-    const contactName = payload.caller_phone || 'Unknown'
+    const contactName = payload.caller_phone || t('common.unknown')
     playNotificationSound()
-    toast.info('Incoming Call Transfer', {
-      description: `Call from ${contactName} waiting for an agent`,
+    toast.info(t('realtime.incomingCallTransfer'), {
+      description: t('realtime.callTransferWaiting', { name: contactName }),
       duration: 10000,
       action: {
-        label: 'Accept',
+        label: t('realtime.accept'),
         onClick: () => {
           router.push('/calling/transfers')
         }
@@ -611,8 +578,8 @@ class WebSocketService {
     const success = await authStore.refreshUserData()
 
     if (success) {
-      toast.info('Permissions Updated', {
-        description: 'Your permissions have been updated. The page will refresh.',
+      toast.info(t('realtime.permissionsUpdated'), {
+        description: t('realtime.permissionsUpdatedDesc'),
         duration: 3000
       })
 
@@ -876,8 +843,8 @@ class WebSocketService {
     transfersStore.fetchTransfers()
 
     // Show subtle notification
-    toast.info('Connection restored', {
-      description: 'Data has been refreshed',
+    toast.info(t('realtime.connectionRestored'), {
+      description: t('realtime.dataRefreshed'),
       duration: 3000
     })
   }

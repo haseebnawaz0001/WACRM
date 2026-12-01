@@ -45,14 +45,13 @@ func (a *App) ReorderContactFields(r *fastglue.Request) error {
 				return err
 			}
 		}
-		return nil
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContactFields, uuid.Nil,
+			models.AuditActionUpdated, nil, map[string]any{"order": req.IDs})
 	}); err != nil {
 		a.Log.Error("Failed to reorder contact fields", "error", err, "org_id", orgID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to reorder fields", nil, "")
 	}
 
-	a.logAudit(orgID, userID, models.ResourceContactFields, uuid.Nil,
-		models.AuditActionUpdated, nil, map[string]any{"order": req.IDs})
 	return r.SendEnvelope(map[string]any{"message": "Fields reordered"})
 }
 
@@ -174,14 +173,12 @@ func (a *App) PromoteMetadata(r *fastglue.Request) error {
 			}
 			promoted++
 		}
-		return nil
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionCreated, nil,
+			map[string]any{"promoted_from": req.MetadataKey, "promoted": promoted, "skipped": skipped})
 	}); err != nil {
 		a.Log.Error("Failed to promote metadata", "error", err, "key", req.MetadataKey)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to promote metadata", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionCreated, nil,
-		map[string]any{"promoted_from": req.MetadataKey, "promoted": promoted, "skipped": skipped})
 
 	return r.SendEnvelope(map[string]any{
 		"field":    toContactFieldResponse(*def),

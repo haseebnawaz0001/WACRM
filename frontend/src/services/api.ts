@@ -178,6 +178,9 @@ api.interceptors.response.use(
 // API service methods
 export const authService = {
   getWSToken: () => api.get('/auth/ws-token'),
+  // One-time account links (review SEC-10). Public: the token is the proof.
+  resetPassword: (data: { token: string; password: string }) => api.post('/auth/password-reset', data),
+  confirmEmail: (data: { token: string }) => api.post('/auth/confirm-email', data),
 }
 
 export const usersService = {
@@ -189,6 +192,8 @@ export const usersService = {
   update: (id: string, data: { email?: string; password?: string; full_name?: string; role_id?: string; is_active?: boolean }) =>
     api.put(`/users/${id}`, data),
   delete: (id: string) => api.delete(`/users/${id}`),
+  /** Creates a one-time password reset link: emailed when SMTP is configured, otherwise returned once. */
+  createPasswordResetLink: (id: string) => api.post(`/users/${id}/password-reset-link`),
   me: () => api.get('/me'),
   updateSettings: (data: {
     email_notifications: boolean
@@ -711,6 +716,8 @@ export interface BoardFilters {
   search?: string
   status?: string
   limit?: number
+  /** A JSON contact filter (the segment filter tree): deals whose contact matches. */
+  contact_filter?: string
 }
 
 export const pipelinesService = {

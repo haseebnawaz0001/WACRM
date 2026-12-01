@@ -132,6 +132,20 @@ udp_port_max = 10100          # WebRTC UDP port range end
 # secret = "your-coturn-static-auth-secret"
 # credential_ttl = 86400
 
+# Outgoing mail (optional). Used only for account mail: password reset links
+# and email-change confirmations that an admin creates for someone else.
+# Without a host nothing is emailed, and the admin is shown each link once to
+# hand over themselves. Every field is optional.
+[smtp]
+# host = "smtp.example.com"
+# port = 587                       # default 587
+# username = "crm@example.com"     # empty = no authentication
+# password = ""
+# from = "crm@example.com"         # default: username
+# from_name = "WA CRM"             # default: app.name
+# tls = "starttls"                 # starttls (default) | tls (implicit, usually port 465) | none
+# link_base_url = "https://crm.example.com"  # start of emailed links; default: the address the admin used
+
 # Default admin credentials (only used during initial setup when no users exist)
 [default_admin]
 email = "admin@admin.com"

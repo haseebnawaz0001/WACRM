@@ -16,7 +16,6 @@ import (
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
 	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/shridarpatil/whatomate/internal/utils"
-	"github.com/shridarpatil/whatomate/internal/websocket"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"gorm.io/gorm"
@@ -526,7 +525,6 @@ func (a *App) CreateAgentTransfer(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create transfer", nil, "")
 	}
 
-	a.broadcastTransferCreated(&transfer)
 
 	// Load relations for response
 	a.DB.Preload("Agent").Preload("Team").Preload("TransferredByUser").First(&transfer, transfer.ID)
@@ -631,8 +629,6 @@ func (a *App) ResumeFromTransfer(r *fastglue.Request) error {
 	// Handing back means the bot is driving again (plan 10, S5).
 	a.setConversationHandling(transfer.OrganizationID, transfer.ContactID, models.HandlingBot)
 
-	// Broadcast WebSocket notification
-	a.broadcastTransferResumed(transfer)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Transfer resumed, chatbot is now active for this contact",
@@ -701,7 +697,7 @@ func (a *App) AssignAgentTransfer(r *fastglue.Request) error {
 		in.AssignContactOwner = settings.AgentAssignment.AssignToSameAgent
 	}
 
-	transfer, err := transfers.New(a.DB).Assign(context.Background(), in)
+	_, err = transfers.New(a.DB).Assign(context.Background(), in)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Transfer not found", nil, "")
@@ -715,8 +711,6 @@ func (a *App) AssignAgentTransfer(r *fastglue.Request) error {
 		a.Log.Error("Failed to assign transfer", "error", err, "transfer_id", transferID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to assign transfer", nil, "")
 	}
-
-	a.broadcastTransferAssigned(transfer)
 
 	return r.SendEnvelope(map[string]any{
 		"message":  "Transfer assigned successfully",
@@ -841,8 +835,6 @@ func (a *App) PickNextTransfer(r *fastglue.Request) error {
 	var agent models.User
 	a.DB.First(&agent, userID)
 
-	// Broadcast WebSocket notification
-	a.broadcastTransferAssigned(&transfer)
 
 	// Apply phone masking if enabled
 	shouldMask := a.ShouldMaskPhoneNumbers(orgID)
@@ -975,93 +967,11 @@ func isExcludedNumber(list models.JSONBArray, phone string) bool {
 	return false
 }
 
-// WebSocket broadcast helpers
-//
-// Payloads carry ids only (review SEC-28, DUP-13): no contact name, phone
-// number or notes. The hub delivers anything naming a contact only to the
-// users who can see that contact, and the client fetches details through the
-// scoped transfers endpoint.
-
-func (a *App) broadcastTransferCreated(transfer *models.AgentTransfer) {
-	if a.WSHub == nil {
-		return
-	}
-
-	payload := map[string]any{
-		"id":               transfer.ID.String(),
-		"contact_id":       transfer.ContactID.String(),
-		"whatsapp_account": transfer.WhatsAppAccount,
-		"status":           transfer.Status,
-		"source":           transfer.Source,
-		"transferred_at":   transfer.TransferredAt.Format(time.RFC3339),
-	}
-
-	if transfer.AgentID != nil {
-		payload["agent_id"] = transfer.AgentID.String()
-	}
-
-	if transfer.TeamID != nil {
-		payload["team_id"] = transfer.TeamID.String()
-	}
-
-	a.WSHub.BroadcastToOrg(transfer.OrganizationID, websocket.WSMessage{
-		Type:    websocket.TypeAgentTransfer,
-		Payload: payload,
-	})
-}
-
-func (a *App) broadcastTransferResumed(transfer *models.AgentTransfer) {
-	if a.WSHub == nil {
-		return
-	}
-
-	payload := map[string]any{
-		"id":         transfer.ID.String(),
-		"contact_id": transfer.ContactID.String(),
-		"status":     transfer.Status,
-	}
-
-	if transfer.ResumedAt != nil {
-		payload["resumed_at"] = transfer.ResumedAt.Format(time.RFC3339)
-	}
-	if transfer.ResumedBy != nil {
-		payload["resumed_by"] = transfer.ResumedBy.String()
-	}
-
-	a.WSHub.BroadcastToOrg(transfer.OrganizationID, websocket.WSMessage{
-		Type:    websocket.TypeAgentTransferResume,
-		Payload: payload,
-	})
-}
-
-func (a *App) broadcastTransferAssigned(transfer *models.AgentTransfer) {
-	if a.WSHub == nil {
-		return
-	}
-
-	payload := map[string]any{
-		"id":         transfer.ID.String(),
-		"contact_id": transfer.ContactID.String(),
-		"status":     transfer.Status,
-	}
-
-	if transfer.AgentID != nil {
-		payload["agent_id"] = transfer.AgentID.String()
-	} else {
-		payload["agent_id"] = nil
-	}
-
-	if transfer.TeamID != nil {
-		payload["team_id"] = transfer.TeamID.String()
-	} else {
-		payload["team_id"] = nil
-	}
-
-	a.WSHub.BroadcastToOrg(transfer.OrganizationID, websocket.WSMessage{
-		Type:    websocket.TypeAgentTransferAssign,
-		Payload: payload,
-	})
-}
+// Transfer changes reach browsers only through the outbox relay, as a
+// transfer_updated message carrying ids (DUP-13, SEC-28): every transfer
+// path goes through transfers.Service, which publishes in its transaction.
+// The hub delivers anything naming a contact only to the users who can see
+// it, and the client fetches details through the scoped transfers endpoint.
 
 // saveAndFinalizeTransfer creates a bot, keyword or automation transfer
 // through the transfer service (review DUP-12, COR-29), so it takes the
@@ -1087,7 +997,6 @@ func (a *App) saveAndFinalizeTransfer(ctx context.Context, transfer *models.Agen
 		return err
 	}
 
-	a.broadcastTransferCreated(transfer)
 	return nil
 }
 
@@ -1287,15 +1196,10 @@ func (a *App) ReturnAgentTransfersToQueue(userID, orgID uuid.UUID) int {
 		return 0
 	}
 
-	for i := range returned {
-		transfer := &returned[i]
-		// The contact owner is intentionally left untouched (plan 10, S5): an
-		// agent going unavailable returns their conversations to the queue,
-		// but does not stop being the contact's relationship manager.
-		a.DB.Where("id = ?", transfer.ContactID).First(&transfer.Contact)
-		a.broadcastTransferAssigned(transfer)
-	}
-
+	// The contact owner is intentionally left untouched (plan 10, S5): an
+	// agent going unavailable returns their conversations to the queue, but
+	// does not stop being the contact's relationship manager. ReturnToQueue
+	// published transfer.assigned for each one, which is what tells browsers.
 	a.Log.Info("Returned agent transfers to queue",
 		"user_id", userID,
 		"count", len(returned),

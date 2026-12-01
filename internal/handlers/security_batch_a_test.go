@@ -383,10 +383,18 @@ func TestSEC10_CannotResetPasswordOfMemberOfAnotherOrg(t *testing.T) {
 	otherAdmin := adminRoleFor(t, app, other.ID)
 	require.NoError(t, app.DB.Create(&models.UserOrganization{UserID: target.ID, OrganizationID: other.ID, RoleID: &otherAdmin.ID}).Error)
 
+	// Setting the password directly is refused for everyone now (batch N);
+	// the reset link is refused for someone who belongs to another org.
 	req := testutil.NewJSONRequest(t, map[string]any{"password": "attacker-chosen-pass"})
 	testutil.SetAuthContext(req, org.ID, admin.ID)
 	testutil.SetPathParam(req, "id", target.ID.String())
 	require.NoError(t, app.UpdateUser(req))
+	assert.Equal(t, fasthttp.StatusBadRequest, testutil.GetResponseStatusCode(req))
+
+	req = testutil.NewJSONRequest(t, map[string]any{})
+	testutil.SetAuthContext(req, org.ID, admin.ID)
+	testutil.SetPathParam(req, "id", target.ID.String())
+	require.NoError(t, app.CreatePasswordResetLink(req))
 	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/entityrefs"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"golang.org/x/crypto/bcrypt"
@@ -66,6 +67,9 @@ type UserResponse struct {
 	OrgDateFormat string `json:"org_date_format,omitempty"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
+	// PendingEmail is set on an update that asked to change someone else's
+	// email: the change waits for the link sent to the new address (SEC-10).
+	PendingEmail *PendingEmailChange `json:"pending_email_change,omitempty"`
 }
 
 // PermissionInfo represents permission info in role response
@@ -487,8 +491,7 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		// current one; your email needs the current password too. Otherwise
 		// a borrowed session is enough to take the account over (SEC-12).
 		if passwordChanging {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-				"To change your own password, use Change password on your profile page.", nil, "")
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msgOwnPasswordViaPage, nil, "")
 		}
 		if emailChanging {
 			if req.CurrentPassword == "" ||
@@ -502,6 +505,11 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		// never someone with access you lack (SEC-10, SEC-12).
 		if !a.checkCanManage(r, currentUserID, orgID, &user, currentRoleID) {
 			return nil
+		}
+		// Nobody sets someone else's password: they get a one-time reset
+		// link instead, so the owner always chooses it (SEC-10).
+		if passwordChanging {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msgOthersPassword, nil, "")
 		}
 		// Someone who also belongs to another org would carry this org's
 		// password reset into that one, so only a super admin may change their
@@ -540,9 +548,16 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 					return err
 				}
 			}
-			return tx.Model(&models.UserOrganization{}).
+			if err := tx.Model(&models.UserOrganization{}).
 				Where("user_id = ? AND organization_id = ?", id, orgID).
-				Update("role_id", req.RoleID).Error
+				Update("role_id", req.RoleID).Error; err != nil {
+				return err
+			}
+			after := user
+			after.RoleID = req.RoleID
+			after.Role = newRole
+			return a.logAuditTx(tx, orgID, currentUserID,
+				"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&after))
 		})
 		if err != nil {
 			return a.sendLastAdminOr(r, err, "Failed to update member role", "Failed to update member role")
@@ -553,35 +568,32 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		user.RoleID = req.RoleID
 		user.Role = newRole
 
-		a.logAudit(orgID, currentUserID,
-			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user))
-
 		resp := userToResponse(user)
 		resp.IsMember = true
 		return r.SendEnvelope(resp)
 	}
 
 	// Native user: full update
+	pendingEmail := ""
 	if emailChanging {
 		if _, err := mail.ParseAddress(req.Email); err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid email format", nil, "")
 		}
 		var existingUser models.User
-		if err := a.DB.Where("email = ? AND id != ?", req.Email, id).First(&existingUser).Error; err == nil {
-			return r.SendErrorEnvelope(fasthttp.StatusConflict, "Email already exists", nil, "")
+		if err := a.DB.Where("LOWER(email) = LOWER(?) AND id != ?", req.Email, id).First(&existingUser).Error; err == nil {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, msgEmailTaken, nil, "")
 		}
-		user.Email = req.Email
+		if isSelf {
+			// Confirmed above with the current password.
+			user.Email = req.Email
+		} else {
+			// Someone else's address changes only when the link sent to the
+			// new address is opened (SEC-10).
+			pendingEmail = req.Email
+		}
 	}
 	if req.FullName != "" {
 		user.FullName = req.FullName
-	}
-	if passwordChanging {
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			a.Log.Error("Failed to hash password", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update user", nil, "")
-		}
-		user.PasswordHash = string(hashedPassword)
 	}
 
 	// Handle role update
@@ -618,6 +630,15 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		user.IsSuperAdmin = *saField
 	}
 
+	var auditExtras []map[string]any
+	if pendingEmail != "" {
+		auditExtras = append(auditExtras, map[string]any{
+			"field": "email_change_requested", "old_value": nil, "new_value": pendingEmail,
+		})
+	}
+	var emailToken string
+	var emailTokenRow *models.UserToken
+
 	losesAdmin := deactivated || (roleChanged && isAdminRole(a.DB, orgID, currentRoleID) && !isAdminRole(a.DB, orgID, req.RoleID))
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
 		if losesAdmin {
@@ -630,11 +651,26 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		}
 		if roleChanged {
 			// Keep the membership row, which is what permissions read, in step.
-			return tx.Model(&models.UserOrganization{}).
+			if err := tx.Model(&models.UserOrganization{}).
 				Where("user_id = ? AND organization_id = ?", user.ID, orgID).
-				Update("role_id", user.RoleID).Error
+				Update("role_id", user.RoleID).Error; err != nil {
+				return err
+			}
 		}
-		return nil
+		// Load the role so the audit row names it, then record the change in
+		// the same transaction (SEC-34).
+		if err := tx.Preload("Role").First(&user, user.ID).Error; err != nil {
+			return err
+		}
+		if pendingEmail != "" {
+			var err error
+			emailToken, emailTokenRow, err = issueUserToken(tx, orgID, user.ID, currentUserID, models.UserTokenEmailChange, pendingEmail)
+			if err != nil {
+				return err
+			}
+		}
+		return a.logAuditTx(tx, orgID, currentUserID,
+			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user), auditExtras...)
 	})
 	if err != nil {
 		return a.sendLastAdminOr(r, err, "Failed to update user", "Failed to update user")
@@ -654,19 +690,27 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	if roleChanged || activeChanged || superAdminChanged {
 		a.InvalidateUserPermissionsCache(user.ID)
 	}
-	// A deactivated account, or one whose password someone else reset, must
-	// sign in again everywhere (SEC-04, SEC-10).
-	if deactivated || (passwordChanging && !isSelf) {
+	// A deactivated account must sign in again everywhere (SEC-04).
+	if deactivated {
 		a.revokeUserSessions(user.ID)
 	}
 
-	// Load role for response
-	a.DB.Preload("Role").First(&user, user.ID)
+	resp := userToResponse(user)
+	if emailTokenRow != nil {
+		result, err := a.deliverEmailChange(r, &user, pendingEmail, emailToken, emailTokenRow.ExpiresAt)
+		if err != nil {
+			a.Log.Error("Failed to email the email-change link", "error", err, "user_id", user.ID)
+			return r.SendErrorEnvelope(fasthttp.StatusBadGateway, msgLinkEmailFailed, nil, "")
+		}
+		resp.PendingEmail = &PendingEmailChange{Email: pendingEmail, UserLinkResult: result}
+	}
+	return r.SendEnvelope(resp)
+}
 
-	a.logAudit(orgID, currentUserID,
-		"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user))
-
-	return r.SendEnvelope(userToResponse(user))
+// PendingEmailChange reports an email change waiting for confirmation.
+type PendingEmailChange struct {
+	Email string `json:"email"`
+	UserLinkResult
 }
 
 // DeleteUser deletes a user or removes a member from the organization
@@ -720,16 +764,17 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 			if err := guardLastAdmin(tx, orgID, id); err != nil {
 				return err
 			}
-			return tx.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{}).Error
+			if err := tx.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{}).Error; err != nil {
+				return err
+			}
+			return a.logAuditTx(tx, orgID, currentUserID,
+				"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 		})
 		if err != nil {
 			return a.sendLastAdminOr(r, err, "Failed to remove member", "Failed to remove member")
 		}
 		a.InvalidateUserPermissionsCache(id)
 		cleanup := a.releaseUserWork(orgID, id, currentUserID)
-
-		a.logAudit(orgID, currentUserID,
-			"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 
 		return r.SendEnvelope(map[string]any{
 			"message": "Member removed from organization",
@@ -780,7 +825,14 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 			return res.Error
 		}
 		rowsAffected = res.RowsAffected
-		return tx.Where("user_id = ?", id).Delete(&models.UserOrganization{}).Error
+		if err := tx.Where("user_id = ?", id).Delete(&models.UserOrganization{}).Error; err != nil {
+			return err
+		}
+		if rowsAffected == 0 {
+			return nil
+		}
+		return a.logAuditTx(tx, orgID, currentUserID,
+			"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 	})
 	if err != nil {
 		if errors.Is(err, errLastAdmin) {
@@ -795,9 +847,6 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 
 	a.InvalidateUserPermissionsCache(id)
 	a.revokeUserSessions(id)
-
-	a.logAudit(orgID, currentUserID,
-		"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "User deleted successfully",
@@ -816,18 +865,25 @@ func (a *App) releaseUserWork(orgID, userID, actingUserID uuid.UUID) entityrefs.
 	err := a.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
 		cleanup, err = entityrefs.ReleaseUser(tx, orgID, userID, actingUserID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Each returned transfer is announced in the same transaction, which
+		// is also how open transfer lists hear about it (DUP-13).
+		for _, transferID := range cleanup.TransferIDs {
+			var transfer models.AgentTransfer
+			if err := tx.Where("id = ?", transferID).First(&transfer).Error; err != nil {
+				return err
+			}
+			if err := transfers.PublishAssignedTx(tx, &transfer, crmActorForUser(actingUserID)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		a.Log.Error("Failed to release user work", "error", err, "user_id", userID)
 		return entityrefs.UserCleanup{}
-	}
-
-	for _, transferID := range cleanup.TransferIDs {
-		var transfer models.AgentTransfer
-		if err := a.DB.Preload("Contact").Where("id = ?", transferID).First(&transfer).Error; err == nil {
-			a.broadcastTransferAssigned(&transfer)
-		}
 	}
 
 	if cleanup.TransfersReturned > 0 || cleanup.ConversationsUnassigned > 0 {

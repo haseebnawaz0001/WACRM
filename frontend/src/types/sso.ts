@@ -13,6 +13,8 @@ export interface SSOProvider {
   allow_auto_create?: boolean
   default_role?: string
   allowed_domains?: string
+  /** Microsoft only: the Entra ID tenant sign-in is limited to. */
+  tenant_id?: string
   auth_url?: string
   token_url?: string
   user_info_url?: string

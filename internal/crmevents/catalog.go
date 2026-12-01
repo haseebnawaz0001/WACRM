@@ -29,6 +29,11 @@ type Spec struct {
 	// Trigger makes the event an automation trigger and says which settings
 	// narrow it (DUP-14). Nil means no rule can start on this event.
 	Trigger *Trigger
+
+	// RealtimeOnly events exist to update open screens. They reach browsers
+	// only as their typed message, not also as a generic crm_event, which
+	// every tab answers by refreshing its sidebar badges.
+	RealtimeOnly bool
 }
 
 // Trigger is what the automation builder needs to offer an event as the
@@ -186,6 +191,10 @@ var catalog = map[string]Spec{
 	// Per-recipient sends are recorded against the campaign, not the timeline:
 	// a timeline row per recipient would bury the contact's own history.
 	"campaign.sent_to_contact": {Type: "campaign.sent_to_contact", Webhook: false},
+	// A campaign's counts changed (DUP-13). It carries the counts so an open
+	// campaign page updates without a request per send; it is not a webhook,
+	// a timeline entry or a trigger.
+	"campaign.progress": {Type: "campaign.progress", RealtimeOnly: true},
 
 	// SLA (plan 03). A breach is a promise the organization made and missed,
 	// so it is both a webhook and something rules escalate on.

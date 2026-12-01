@@ -120,3 +120,37 @@ func TestAttachAgentPC_RefusesTransferThatMovedOn(t *testing.T) {
 	s.TransferStatus = models.CallTransferStatusConnected
 	assert.True(t, attachAgentPC(s, transferID, pc, nil))
 }
+
+// An agent who connected but whose microphone never arrived used to end the
+// whole transfer, hanging up on the caller. The transfer is offered again
+// instead, and the agent's peer connection is closed (batch N, item 8).
+func TestCompleteTransferConnection_MissingAgentTrackReoffers(t *testing.T) {
+	prev := agentTrackTimeout
+	agentTrackTimeout = 50 * time.Millisecond
+	defer func() { agentTrackTimeout = prev }()
+
+	m := lifecycleManager()
+	m.config.TransferTimeoutSecs = 60
+	s, transferID, _ := waitingTransferSession(m, "call-no-mic")
+	s.TransferStatus = models.CallTransferStatusConnected // claimed by the agent
+
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	require.NoError(t, err)
+	require.True(t, attachAgentPC(s, transferID, pc, nil))
+
+	m.completeTransferConnection(s, transferID, uuid.New(), make(chan *webrtc.TrackRemote))
+
+	s.mu.Lock()
+	status := s.TransferStatus
+	agentPC := s.AgentPC
+	cancel := s.TransferCancel
+	closed := s.closed
+	s.mu.Unlock()
+
+	assert.Equal(t, models.CallTransferStatusWaiting, status, "the transfer is offered again")
+	assert.Nil(t, agentPC, "the silent agent's connection is released")
+	assert.False(t, closed, "the caller's call is not ended")
+	require.NotNil(t, cancel, "a timeout is re-armed")
+	assert.Equal(t, webrtc.PeerConnectionStateClosed, pc.ConnectionState())
+	cancel()
+}

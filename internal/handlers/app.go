@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/assignment"
 	"github.com/shridarpatil/whatomate/internal/calling"
 	"github.com/shridarpatil/whatomate/internal/config"
+	"github.com/shridarpatil/whatomate/internal/mailer"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/storage"
@@ -25,14 +25,13 @@ import (
 
 // App holds all dependencies for handlers
 type App struct {
-	Config            *config.Config
-	DB                *gorm.DB
-	Redis             *redis.Client
-	Log               logf.Logger
-	WhatsApp          *whatsapp.Client
-	WSHub             *websocket.Hub
-	Queue             queue.Queue
-	CampaignSubCancel context.CancelFunc
+	Config   *config.Config
+	DB       *gorm.DB
+	Redis    *redis.Client
+	Log      logf.Logger
+	WhatsApp *whatsapp.Client
+	WSHub    *websocket.Hub
+	Queue    queue.Queue
 	// HTTPClient is a shared HTTP client with connection pooling for external API calls
 	HTTPClient *http.Client
 	// Assigner provides shared team-based agent assignment (used by both chat and call transfers)
@@ -43,6 +42,9 @@ type App struct {
 	TTS *tts.PiperTTS
 	// S3Client for serving call recording presigned URLs (nil when not configured)
 	S3Client *storage.S3Client
+	// Mailer sends account mail (reset and email-change links); nil or not
+	// Enabled means links are shown to the admin instead (SEC-10).
+	Mailer mailer.Sender
 	// wg tracks background goroutines for graceful shutdown
 	wg sync.WaitGroup
 	// webhookPool runs inbound webhook work on a fixed set of workers
@@ -171,56 +173,6 @@ func (a *App) GetEmbeddedSignupConfig(r *fastglue.Request) error {
 	}
 
 	return r.SendEnvelope(config)
-}
-
-// StartCampaignStatsSubscriber starts listening for campaign stats updates from Redis pub/sub
-// and broadcasts them via WebSocket
-func (a *App) StartCampaignStatsSubscriber() error {
-	if a.WSHub == nil {
-		a.Log.Warn("WebSocket hub not initialized, skipping campaign stats subscriber")
-		return nil
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	a.CampaignSubCancel = cancel
-
-	subscriber := queue.NewSubscriber(a.Redis, a.Log)
-
-	err := subscriber.SubscribeCampaignStats(ctx, func(update *queue.CampaignStatsUpdate) {
-		a.Log.Debug("Received campaign stats update from Redis",
-			"campaign_id", update.CampaignID,
-			"status", update.Status,
-			"sent", update.SentCount,
-		)
-
-		// Broadcast to organization via WebSocket
-		a.WSHub.BroadcastToOrg(update.OrganizationID, websocket.WSMessage{
-			Type: websocket.TypeCampaignStatsUpdate,
-			Payload: map[string]any{
-				"campaign_id":     update.CampaignID,
-				"status":          update.Status,
-				"sent_count":      update.SentCount,
-				"delivered_count": update.DeliveredCount,
-				"read_count":      update.ReadCount,
-				"failed_count":    update.FailedCount,
-			},
-		})
-	})
-
-	if err != nil {
-		cancel()
-		return err
-	}
-
-	a.Log.Info("Campaign stats subscriber started")
-	return nil
-}
-
-// StopCampaignStatsSubscriber stops the campaign stats subscriber
-func (a *App) StopCampaignStatsSubscriber() {
-	if a.CampaignSubCancel != nil {
-		a.CampaignSubCancel()
-	}
 }
 
 // getOrgAndUserID extracts both organization ID and user ID from the request context.

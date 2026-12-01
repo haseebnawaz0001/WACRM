@@ -208,6 +208,10 @@ func (e Event) toRow() *models.CRMEventOutbox {
 	}
 }
 
+// EventFromOutbox rebuilds an event from its outbox row, for code (and tests)
+// that hand one event to a sink without running the whole relay.
+func EventFromOutbox(row models.CRMEventOutbox) Event { return eventFromRow(row) }
+
 // eventFromRow rebuilds an event from its outbox row, for the relay.
 func eventFromRow(row models.CRMEventOutbox) Event {
 	return Event{

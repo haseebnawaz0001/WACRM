@@ -233,13 +233,15 @@ func (a *App) UpdateContactField(r *fastglue.Request) error {
 		if err := tx.Save(&def).Error; err != nil {
 			return err
 		}
-		return applyOptionRenames(tx, orgID, def, renames)
+		if err := applyOptionRenames(tx, orgID, def, renames); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionUpdated, before, contactFieldAuditSnapshot(&def))
 	}); err != nil {
 		a.Log.Error("Failed to update contact field", "error", err, "field_id", id)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update contact field", nil, "")
 	}
 
-	a.logAudit(orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionUpdated, before, contactFieldAuditSnapshot(&def))
 	return r.SendEnvelope(map[string]any{
 		"field":           toContactFieldResponse(def),
 		"options_renamed": len(renames),
@@ -303,13 +305,15 @@ func (a *App) DeleteContactField(r *fastglue.Request) error {
 			Delete(&models.CustomFieldValue{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&models.CustomFieldDefinition{}, "id = ?", def.ID).Error
+		if err := tx.Delete(&models.CustomFieldDefinition{}, "id = ?", def.ID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionDeleted, contactFieldAuditSnapshot(&def), nil)
 	}); err != nil {
 		a.Log.Error("Failed to delete contact field", "error", err, "field_id", id)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete contact field", nil, "")
 	}
 
-	a.logAudit(orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionDeleted, contactFieldAuditSnapshot(&def), nil)
 	return r.SendEnvelope(map[string]any{"message": "Contact field deleted"})
 }
 

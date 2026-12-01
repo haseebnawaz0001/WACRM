@@ -116,6 +116,16 @@ udp_port_max = 10100
 # secret = "your-coturn-static-auth-secret"
 # credential_ttl = 86400        # Generated-credential lifetime in seconds (default 86400 = 24h)
 
+[smtp]                          # optional; account mail only
+# host = "smtp.example.com"
+# port = 587
+# username = "crm@example.com"
+# password = ""
+# from = "crm@example.com"
+# from_name = "WA CRM"
+# tls = "starttls"              # starttls | tls | none
+# link_base_url = "https://crm.example.com"
+
 [default_admin]
 email = "admin@admin.com"
 password = "admin"
@@ -251,6 +261,29 @@ Required only if you use WhatsApp voice calling / IVR.
 | `[[calling.ice_servers]]` | One block per STUN/TURN server. STUN-only works in permissive networks; configure TURN for guaranteed connectivity behind strict NAT or corporate firewalls. Each block takes `urls` plus either a static `username`/`credential`, or a `secret` (+ optional `credential_ttl`) for coturn `use-auth-secret` / TURN REST mode — see below. |
 
 For a TURN server running coturn's `use-auth-secret` (TURN REST API) mode, set `secret` to coturn's `static-auth-secret` instead of a static `username`/`credential`. WA CRM then generates short-lived credentials per request (username = expiry timestamp, credential = base64 HMAC-SHA1 of the username keyed by the secret). `credential_ttl` (seconds) sets their lifetime and defaults to `86400` (24h). If both `secret` and a static `username`/`credential` are set, `secret` takes priority.
+
+### `[smtp]`
+
+Optional. WA CRM sends email for one purpose only: one-time account links that an admin creates for someone else. An admin cannot set another person's password or move them to a new email address directly. Instead:
+
+- **Send password reset link** (on the user's page) creates a link that works once and expires after 24 hours. Opening it lets the person choose a new password, and signs them out everywhere.
+- **Changing someone else's email** sends a confirmation link to the **new** address. The address changes only when that link is opened.
+
+With `host` set, these links are emailed. Without it, nothing is emailed and the admin is shown each link once, to hand over themselves. Every field is optional:
+
+| Field | Notes |
+|---|---|
+| `host` | SMTP server. Empty turns email off. |
+| `port` | Default `587`. |
+| `username`, `password` | Leave `username` empty for a server that needs no authentication. |
+| `from` | Sender address. Defaults to `username`. |
+| `from_name` | Sender name. Defaults to `app.name`. |
+| `tls` | `starttls` (default; the server must offer STARTTLS), `tls` (implicit TLS, usually port 465), or `none` (only for a relay on a trusted network). |
+| `link_base_url` | Where links start, e.g. `https://crm.example.com` (include `server.base_path` if you use one). Defaults to the address the admin was using, so set it if admins reach the app by a different address than users do. |
+
+The public endpoints that use these links (`POST /api/auth/password-reset`, `POST /api/auth/confirm-email`) are always rate limited per IP, with `rate_limit.login_max_attempts` per `rate_limit.window_seconds` (10 per minute when unset), even when `rate_limit.enabled` is off.
+
+Environment variables follow the usual pattern, e.g. `WACRM_SMTP__HOST`, `WACRM_SMTP__PASSWORD`, `WACRM_SMTP__LINK_BASE_URL`.
 
 ### `[default_admin]`
 

@@ -3,6 +3,7 @@ package calling
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/shridarpatil/whatomate/internal/websocket"
+	"gorm.io/gorm"
 )
 
 // initiateTransfer starts the transfer flow: puts caller on hold, notifies agents via WebSocket.
@@ -708,16 +710,46 @@ func (m *Manager) lateCallerTrack(session *CallSession) *webrtc.TrackRemote {
 	return session.CallerRemoteTrack
 }
 
+// agentTrackTimeout is how long a connected agent's microphone track may take
+// to arrive. A variable so tests can shorten it.
+var agentTrackTimeout = 10 * time.Second
+
+// detachAgentPC takes the agent's peer connection off the session, if the
+// session still holds this transfer as connected, so the claim can be rolled
+// back. It returns the connection for the caller to close.
+func detachAgentPC(session *CallSession, transferID uuid.UUID) *webrtc.PeerConnection {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.closed ||
+		session.TransferID != transferID ||
+		session.TransferStatus != models.CallTransferStatusConnected {
+		return nil
+	}
+	pc := session.AgentPC
+	session.AgentPC = nil
+	session.AgentAudioTrack = nil
+	return pc
+}
+
 // completeTransferConnection waits for the agent's audio track and starts the audio bridge.
 func (m *Manager) completeTransferConnection(session *CallSession, transferID, agentID uuid.UUID, agentTrackReady chan *webrtc.TrackRemote) {
-	// Wait for agent's mic track (up to 10 seconds)
+	// Wait for agent's mic track
 	var agentRemoteTrack *webrtc.TrackRemote
 	select {
 	case track := <-agentTrackReady:
 		agentRemoteTrack = track
-	case <-time.After(10 * time.Second):
-		m.log.Error("Timeout waiting for agent audio track", "transfer_id", transferID)
-		m.EndTransfer(transferID)
+	case <-time.After(agentTrackTimeout):
+		// The agent connected but their microphone never arrived. Ending the
+		// transfer hung up on a caller nobody had spoken to; offer it to
+		// agents again instead, the same way a failed connect is rolled back.
+		m.log.Error("Timeout waiting for agent audio track, offering the transfer again",
+			"transfer_id", transferID, "agent_id", agentID)
+		if pc := detachAgentPC(session, transferID); pc != nil {
+			// Detach the state handler first so closing cannot end the transfer.
+			pc.OnConnectionStateChange(func(webrtc.PeerConnectionState) {})
+			_ = pc.Close()
+		}
+		m.rollbackTransferClaim(session, transferID, errors.New("agent audio track did not arrive"))
 		return
 	}
 
@@ -1178,18 +1210,39 @@ func (m *Manager) handleTransferNoAnswer(session *CallSession, transferID uuid.U
 	session.TransferStatus = models.CallTransferStatusNoAnswer
 	session.mu.Unlock()
 
+	// The transfer's outcome, the call's disconnect reason and the no-answer
+	// event commit together, so a crash cannot leave the transfer closed
+	// with nobody told (DUP-04). A transfer nobody accepted is a customer
+	// left holding (plan 10, §4.4).
 	now := time.Now()
-	m.db.Model(&models.CallTransfer{}).
-		Where("id = ?", transferID).
-		Updates(map[string]any{
-			"status":       models.CallTransferStatusNoAnswer,
-			"completed_at": now,
-		})
-
-	// Mark call as disconnected by system (transfer timeout)
-	m.db.Model(&models.CallLog{}).
-		Where("id = ?", session.CallLogID).
-		Update("disconnected_by", models.DisconnectedBySystem)
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.CallTransfer{}).
+			Where("id = ?", transferID).
+			Updates(map[string]any{
+				"status":       models.CallTransferStatusNoAnswer,
+				"completed_at": now,
+			}).Error; err != nil {
+			return err
+		}
+		// Mark call as disconnected by system (transfer timeout)
+		if err := tx.Model(&models.CallLog{}).
+			Where("id = ?", session.CallLogID).
+			Update("disconnected_by", models.DisconnectedBySystem).Error; err != nil {
+			return err
+		}
+		var transfer models.CallTransfer
+		res := tx.Where("id = ?", transferID).Limit(1).Find(&transfer)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil // no transfer row, nothing to report on
+		}
+		return m.publishTransferNoAnswer(tx, session.OrganizationID, session.CallLogID,
+			transfer.ContactID, transfer.TeamID)
+	}); err != nil {
+		m.log.Error("Failed to record transfer no-answer", "error", err, "transfer_id", transferID)
+	}
 
 	// Stop hold music and save RTP seq for post-transfer IVR player
 	session.mu.Lock()
@@ -1206,13 +1259,6 @@ func (m *Manager) handleTransferNoAnswer(session *CallSession, transferID uuid.U
 		"id":           transferID.String(),
 		"completed_at": now.Format(time.RFC3339),
 	})
-
-	// A transfer nobody accepted is a customer left holding (plan 10, §4.4).
-	var transfer models.CallTransfer
-	if err := m.db.Where("id = ?", transferID).First(&transfer).Error; err == nil {
-		m.publishTransferNoAnswer(session.OrganizationID, session.CallLogID,
-			transfer.ContactID, transfer.TeamID)
-	}
 
 	m.log.Info("Call transfer timed out", "transfer_id", transferID)
 

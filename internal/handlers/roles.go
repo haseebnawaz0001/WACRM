@@ -194,29 +194,25 @@ func (a *App) CreateRole(r *fastglue.Request) error {
 		Permissions:    permissions,
 	}
 
-	// If setting as default, unset other defaults (in a transaction)
-	if req.IsDefault {
-		if err := a.DB.Transaction(func(tx *gorm.DB) error {
-			tx.Model(&models.CustomRole{}).
+	// If setting as default, unset other defaults. The role and its audit row
+	// commit together (SEC-34).
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if req.IsDefault {
+			if err := tx.Model(&models.CustomRole{}).
 				Where("organization_id = ? AND is_default = ?", orgID, true).
-				Update("is_default", false)
-			return tx.Create(&role).Error
-		}); err != nil {
-			a.Log.Error("Failed to create role", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create role", nil, "")
+				Update("is_default", false).Error; err != nil {
+				return err
+			}
 		}
-		a.logAudit(orgID, userID,
+		if err := tx.Create(&role).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
 			"role", role.ID, models.AuditActionCreated, nil, roleAuditSnapshot(&role))
-		return r.SendEnvelope(roleToResponse(role, 0))
-	}
-
-	if err := a.DB.Create(&role).Error; err != nil {
+	}); err != nil {
 		a.Log.Error("Failed to create role", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create role", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"role", role.ID, models.AuditActionCreated, nil, roleAuditSnapshot(&role))
 
 	return r.SendEnvelope(roleToResponse(role, 0))
 }
@@ -299,16 +295,19 @@ func (a *App) UpdateRole(r *fastglue.Request) error {
 			role.Permissions = permissions
 		}
 
-		if err := a.DB.Save(&role).Error; err != nil {
+		if err := a.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Save(&role).Error; err != nil {
+				return err
+			}
+			return a.logAuditTx(tx, orgID, userID,
+				"role", role.ID, models.AuditActionUpdated, oldSnap, roleAuditSnapshot(&role))
+		}); err != nil {
 			a.Log.Error("Failed to update role", "error", err)
 			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update role", nil, "")
 		}
 
 		// Invalidate permissions cache for all users with this role
 		a.InvalidateRolePermissionsCache(role.ID)
-
-		a.logAudit(orgID, userID,
-			"role", role.ID, models.AuditActionUpdated, oldSnap, roleAuditSnapshot(&role))
 
 		var userCount int64
 		a.DB.Model(&models.User{}).Where("role_id = ?", role.ID).Count(&userCount)
@@ -344,33 +343,34 @@ func (a *App) UpdateRole(r *fastglue.Request) error {
 		role.Permissions = permissions
 	}
 
-	// Handle default flag (in a transaction to prevent race conditions)
-	if req.IsDefault && !role.IsDefault {
+	// Handle the default flag in the same transaction as the save, to prevent
+	// races, with the audit row committing alongside (SEC-34).
+	becomesDefault := req.IsDefault && !role.IsDefault
+	if becomesDefault {
 		role.IsDefault = true
-		if err := a.DB.Transaction(func(tx *gorm.DB) error {
-			tx.Model(&models.CustomRole{}).
+	} else if !req.IsDefault && role.IsDefault {
+		role.IsDefault = false
+	}
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if becomesDefault {
+			if err := tx.Model(&models.CustomRole{}).
 				Where("organization_id = ? AND is_default = ? AND id != ?", orgID, true, role.ID).
-				Update("is_default", false)
-			return tx.Save(&role).Error
-		}); err != nil {
-			a.Log.Error("Failed to update role", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update role", nil, "")
+				Update("is_default", false).Error; err != nil {
+				return err
+			}
 		}
-	} else {
-		if !req.IsDefault && role.IsDefault {
-			role.IsDefault = false
+		if err := tx.Save(&role).Error; err != nil {
+			return err
 		}
-		if err := a.DB.Save(&role).Error; err != nil {
-			a.Log.Error("Failed to update role", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update role", nil, "")
-		}
+		return a.logAuditTx(tx, orgID, userID,
+			"role", role.ID, models.AuditActionUpdated, oldSnap, roleAuditSnapshot(&role))
+	}); err != nil {
+		a.Log.Error("Failed to update role", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update role", nil, "")
 	}
 
 	// Invalidate permissions cache for all users with this role
 	a.InvalidateRolePermissionsCache(role.ID)
-
-	a.logAudit(orgID, userID,
-		"role", role.ID, models.AuditActionUpdated, oldSnap, roleAuditSnapshot(&role))
 
 	var userCount int64
 	a.DB.Model(&models.User{}).Where("role_id = ?", role.ID).Count(&userCount)

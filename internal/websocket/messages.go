@@ -146,4 +146,9 @@ const (
 	TypeTaskUpdated         = "task_updated"
 	TypeCustomFieldsUpdated = "custom_fields_updated"
 	TypeSegmentCountUpdated = "segment_count_updated"
+	// TypeTransferUpdated replaces agent_transfer, agent_transfer_resume and
+	// agent_transfer_assign (DUP-13). It comes from the outbox relay and
+	// carries ids plus "event" (transfer.created, .assigned, .resumed or
+	// .expired); the client fetches the transfer itself.
+	TypeTransferUpdated = "transfer_updated"
 )

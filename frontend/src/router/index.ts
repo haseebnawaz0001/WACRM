@@ -35,6 +35,20 @@ const router = createRouter({
       component: () => import('@/views/auth/SSOCallbackView.vue'),
       meta: { requiresAuth: false }
     },
+    // One-time account links an administrator creates (review SEC-10).
+    // Public: the token in the link is the proof.
+    {
+      path: '/reset-password',
+      name: 'reset-password',
+      component: () => import('@/views/auth/ResetPasswordView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/confirm-email',
+      name: 'confirm-email',
+      component: () => import('@/views/auth/ConfirmEmailView.vue'),
+      meta: { requiresAuth: false }
+    },
     {
       path: '/',
       component: () => import('@/components/layout/AppLayout.vue'),
