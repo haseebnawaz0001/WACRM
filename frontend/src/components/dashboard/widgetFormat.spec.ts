@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest'
 import { changeTone, formatMinutes, formatValue, splitLabel, valueLabel } from './widgetFormat'
+import { formatMoney } from '@/composables/useFormatters'
 
 const t = (key: string) => (key === 'dashboard.notSet' ? 'Not set' : key === 'dashboard.values.status.open' ? 'Open' : key)
 const te = (key: string) => key === 'dashboard.values.status.open'
@@ -17,6 +19,13 @@ describe('formatMinutes', () => {
 describe('formatValue', () => {
   it('says money as money', () => {
     expect(formatValue(1250, { unit: 'money', currency: 'EUR' })).toMatch(/1,250|1\.250|1 250/)
+  })
+  it('formats money through the shared formatter, compact on large amounts', () => {
+    const value = 12_400
+    expect(formatValue(value, { unit: 'money', currency: 'USD' })).toBe(
+      formatMoney(value, 'USD', { notation: 'compact', maximumFractionDigits: 1 })
+    )
+    expect(formatValue(value, { unit: 'money', currency: 'USD' })).toMatch(/12\.4\s?K/)
   })
   it('does not call an average of nothing zero minutes', () => {
     expect(formatValue(0, { unit: 'minutes' })).toBe('—')
