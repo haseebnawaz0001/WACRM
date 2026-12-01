@@ -184,7 +184,6 @@ func (a *App) DeliverWebhook(ctx context.Context, e crmevents.Event, webhookID u
 	return sendErr
 }
 
-
 // StartCRMEventSubscriber subscribes this replica to the CRM event fan-out
 // channel and relays what arrives to its local WebSocket hub.
 //
@@ -292,6 +291,12 @@ func (a *App) Contacts() *contacts.Service {
 	svc.Conversations = a.Conversations()
 	svc.Log = func(format string, args ...any) {
 		a.Log.Error(fmt.Sprintf(format, args...))
+	}
+	// Every resolution expands local numbers with the org's country code
+	// (COR-32), read from the settings cache rather than a query per message.
+	svc.CountryCodeFor = func(orgID uuid.UUID) string {
+		code, _ := a.getOrgSettingsCached(orgID)["default_country_code"].(string)
+		return code
 	}
 	return svc
 }

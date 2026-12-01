@@ -131,17 +131,9 @@ var importConfigs = map[string]ImportConfig{
 		OptionalColumns: []string{"profile_name", "whats_app_account", "tags", "assigned_user_id"},
 		UniqueColumn:    "phone_number",
 		ColumnTransform: map[string]func(string) (any, error){
-			"phone_number": func(s string) (any, error) {
-				// Normalize phone number - remove + prefix
-				phone := strings.TrimSpace(s)
-				if len(phone) > 0 && phone[0] == '+' {
-					phone = phone[1:]
-				}
-				if phone == "" {
-					return nil, fmt.Errorf("phone number is required")
-				}
-				return phone, nil
-			},
+			// No phone_number transform: contact rows go to importContacts,
+			// which normalises through the lifecycle service with the org's
+			// country code. A "+"-stripping transform here never ran (DUP-03).
 			"assigned_user_id": func(s string) (any, error) {
 				s = strings.TrimSpace(s)
 				if s == "" {

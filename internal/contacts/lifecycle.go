@@ -2,7 +2,7 @@
 // created, deleted and restored (plan 10, S2).
 //
 // Before this package, every code path that touched a phone number called
-// contactutil.GetOrCreateContact, which restored soft-deleted contacts
+// a GetOrCreateContact helper (since deleted), which restored soft-deleted contacts
 // unconditionally. That made deletion meaningless: a campaign send, a reaction,
 // a message echo or an inbound call would silently resurrect a contact an admin
 // had deleted, and — once merging exists — resurrect one that had been merged
@@ -127,6 +127,62 @@ type Service struct {
 	// Log records cascade problems. Nil discards them, which keeps the
 	// zero value usable in tests and short-lived callers.
 	Log func(format string, args ...any)
+
+	// CountryCodeFor returns an organization's default calling code. Nil
+	// reads it from organizations.settings; the HTTP layer supplies its
+	// settings cache instead, because the inbound path resolves a contact
+	// for every message.
+	CountryCodeFor func(orgID uuid.UUID) string
+}
+
+// countryCode returns the code to expand local numbers with: the caller's,
+// or the organization's default (COR-32). Every path that turns a phone
+// number into a contact used to decide for itself whether to pass it, and
+// most did not, so "0321…" from a campaign CSV or a call created a second
+// contact beside the imported "92321…".
+func (s *Service) countryCode(db *gorm.DB, orgID uuid.UUID, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if s.CountryCodeFor != nil {
+		return s.CountryCodeFor(orgID)
+	}
+	return OrgCountryCode(db, orgID)
+}
+
+// OrgCountryCode reads an organization's default calling code from its
+// settings, or "" when it has none.
+func OrgCountryCode(db *gorm.DB, orgID uuid.UUID) string {
+	var org models.Organization
+	if err := db.Select("settings").Where("id = ?", orgID).First(&org).Error; err != nil {
+		return ""
+	}
+	code, _ := org.Settings["default_country_code"].(string)
+	return code
+}
+
+// Lookup returns the live contact for an identity, or ErrNotFound.
+//
+// It uses the same chain as Resolve — phone variants, the normalised number
+// with the organization's country code, BSUID — and never creates, restores
+// or follows a merge: a caller that is about to act on "this number's
+// contact" (an address-book removal) must not act on some other record.
+func (s *Service) Lookup(ctx context.Context, orgID uuid.UUID, id Identity) (*models.Contact, error) {
+	db := s.DB.WithContext(ctx)
+	if strings.TrimSpace(id.Phone) == "" && id.BSUID == "" {
+		return nil, ErrNotFound
+	}
+	contact, err := s.lookup(db, orgID, id, s.countryCode(db, orgID, ""))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if contact.DeletedAt.Valid || contact.MergedIntoID != nil {
+		return nil, ErrNotFound
+	}
+	return contact, nil
 }
 
 // New builds a Service.
@@ -157,6 +213,8 @@ func (s *Service) Resolve(ctx context.Context, orgID uuid.UUID, id Identity, opt
 	if phone == "" && id.BSUID == "" {
 		return nil, "", fmt.Errorf("contacts: identity has neither phone nor BSUID")
 	}
+
+	opts.DefaultCountryCode = s.countryCode(db, orgID, opts.DefaultCountryCode)
 
 	if opts.ForceCreate {
 		return s.create(db, orgID, id, opts)
@@ -277,7 +335,10 @@ func (s *Service) touchName(db *gorm.DB, contact *models.Contact, opts ResolveOp
 }
 
 func (s *Service) create(db *gorm.DB, orgID uuid.UUID, id Identity, opts ResolveOpts) (*models.Contact, Outcome, error) {
-	phone := phoneutil.Normalize(id.Phone)
+	// Stored in international form when the organization has a country
+	// code: "0321…" is not a number WhatsApp can deliver to, and storing it
+	// as typed made every later send to the contact fail.
+	phone := phoneutil.NormalizeWithCountry(id.Phone, opts.DefaultCountryCode)
 	if phone == "" {
 		phone = strings.TrimSpace(id.Phone)
 	}
