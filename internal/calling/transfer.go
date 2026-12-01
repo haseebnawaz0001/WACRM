@@ -239,8 +239,8 @@ func (m *Manager) initiateTransfer(session *CallSession, waAccount string, teamT
 // InitiateAgentTransfer allows a connected agent to transfer their active call
 // to another team/agent. It tears down the current agent's bridge, puts the
 // caller on hold, and creates a new CallTransfer record.
-func (m *Manager) InitiateAgentTransfer(callLogID, initiatingAgentID uuid.UUID, teamID *uuid.UUID, targetAgentID *uuid.UUID) error {
-	session := m.GetSessionByCallLogID(callLogID)
+func (m *Manager) InitiateAgentTransfer(orgID, callLogID, initiatingAgentID uuid.UUID, teamID *uuid.UUID, targetAgentID *uuid.UUID) error {
+	session := m.GetSessionByCallLogID(orgID, callLogID)
 	if session == nil {
 		return fmt.Errorf("no active session for call log %s", callLogID)
 	}
@@ -1432,8 +1432,8 @@ func (m *Manager) addAgentVars(vars map[string]string, agentID uuid.UUID) {
 
 // HoldCall puts an active call on hold by stopping the audio bridge and
 // playing hold music to the caller. The agent's WebRTC connection stays alive.
-func (m *Manager) HoldCall(callLogID uuid.UUID) error {
-	session := m.GetSessionByCallLogID(callLogID)
+func (m *Manager) HoldCall(orgID, callLogID uuid.UUID) error {
+	session := m.GetSessionByCallLogID(orgID, callLogID)
 	if session == nil {
 		return fmt.Errorf("no active session for call log %s", callLogID)
 	}
@@ -1526,8 +1526,8 @@ func (m *Manager) HoldCall(callLogID uuid.UUID) error {
 
 // ResumeCall takes a call off hold by stopping hold music and restarting the
 // audio bridge between agent and caller.
-func (m *Manager) ResumeCall(callLogID uuid.UUID) error {
-	session := m.GetSessionByCallLogID(callLogID)
+func (m *Manager) ResumeCall(orgID, callLogID uuid.UUID) error {
+	session := m.GetSessionByCallLogID(orgID, callLogID)
 	if session == nil {
 		return fmt.Errorf("no active session for call log %s", callLogID)
 	}

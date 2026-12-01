@@ -370,12 +370,17 @@ func (m *Manager) GetSession(callID string) *CallSession {
 	return m.sessions[callID]
 }
 
-// GetSessionByCallLogID returns a call session by its CallLog ID
-func (m *Manager) GetSessionByCallLogID(callLogID uuid.UUID) *CallSession {
+// GetSessionByCallLogID returns the call session for a CallLog ID, but only
+// if it belongs to orgID. Call controls take IDs from the URL, so a session
+// from another organization is reported as not found (SEC-14).
+func (m *Manager) GetSessionByCallLogID(orgID, callLogID uuid.UUID) *CallSession {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, s := range m.sessions {
 		if s.CallLogID == callLogID {
+			if s.OrganizationID != orgID {
+				return nil
+			}
 			return s
 		}
 	}

@@ -211,7 +211,7 @@ func (a *App) HangupCallTransfer(r *fastglue.Request) error {
 
 // HoldCall puts an active call on hold and plays hold music to the caller.
 func (a *App) HoldCall(r *fastglue.Request) error {
-	_, _, err := a.requireAuth(r, models.ResourceCallTransfers, models.ActionWrite)
+	orgID, _, err := a.requireAuth(r, models.ResourceCallTransfers, models.ActionWrite)
 	if err != nil {
 		return nil
 	}
@@ -225,7 +225,11 @@ func (a *App) HoldCall(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "Calling is not enabled", nil, "")
 	}
 
-	if err := a.CallManager.HoldCall(callLogID); err != nil {
+	if !a.callLogInOrg(callLogID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
+	}
+
+	if err := a.CallManager.HoldCall(orgID, callLogID); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
@@ -234,7 +238,7 @@ func (a *App) HoldCall(r *fastglue.Request) error {
 
 // ResumeCall takes an active call off hold and restores the audio bridge.
 func (a *App) ResumeCall(r *fastglue.Request) error {
-	_, _, err := a.requireAuth(r, models.ResourceCallTransfers, models.ActionWrite)
+	orgID, _, err := a.requireAuth(r, models.ResourceCallTransfers, models.ActionWrite)
 	if err != nil {
 		return nil
 	}
@@ -248,7 +252,11 @@ func (a *App) ResumeCall(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "Calling is not enabled", nil, "")
 	}
 
-	if err := a.CallManager.ResumeCall(callLogID); err != nil {
+	if !a.callLogInOrg(callLogID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
+	}
+
+	if err := a.CallManager.ResumeCall(orgID, callLogID); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
@@ -316,7 +324,11 @@ func (a *App) InitiateAgentTransfer(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "Calling is not enabled", nil, "")
 	}
 
-	if err := a.CallManager.InitiateAgentTransfer(callLogID, userID, &teamID, targetAgentID); err != nil {
+	if !a.callLogInOrg(callLogID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
+	}
+
+	if err := a.CallManager.InitiateAgentTransfer(orgID, callLogID, userID, &teamID, targetAgentID); err != nil {
 		a.Log.Error("Failed to initiate agent transfer", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to initiate transfer: "+err.Error(), nil, "")
 	}

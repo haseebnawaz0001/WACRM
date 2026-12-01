@@ -411,8 +411,8 @@ func (m *Manager) HandleOutgoingCallWebhook(callID, event, sdpAnswer string) {
 // If a post-call IVR flow (is_outgoing_end) is configured for the session's
 // WhatsApp account, the agent side is torn down but the WhatsApp leg stays
 // open so the contact can hear the IVR.
-func (m *Manager) HangupOutgoingCall(callLogID, agentID uuid.UUID) error {
-	session := m.GetSessionByCallLogID(callLogID)
+func (m *Manager) HangupOutgoingCall(orgID, callLogID, agentID uuid.UUID) error {
+	session := m.GetSessionByCallLogID(orgID, callLogID)
 	if session == nil {
 		return fmt.Errorf("session not found for call log %s", callLogID)
 	}
@@ -435,7 +435,7 @@ func (m *Manager) HangupOutgoingCall(callLogID, agentID uuid.UUID) error {
 
 		now := time.Now()
 		var callLog models.CallLog
-		if err := m.db.Where("id = ?", callLogID).First(&callLog).Error; err == nil {
+		if err := m.db.Where("id = ? AND organization_id = ?", callLogID, orgID).First(&callLog).Error; err == nil {
 			m.db.Model(&callLog).Updates(map[string]any{
 				"status":          models.CallStatusCompleted,
 				"ended_at":        now,
@@ -515,7 +515,7 @@ func (m *Manager) HangupOutgoingCall(callLogID, agentID uuid.UUID) error {
 
 	// 5. Update call log
 	m.db.Model(&models.CallLog{}).
-		Where("id = ?", callLogID).
+		Where("id = ? AND organization_id = ?", callLogID, orgID).
 		Updates(map[string]any{
 			"disconnected_by": models.DisconnectedByAgent,
 			"ivr_flow_id":     ivrFlow.ID,
