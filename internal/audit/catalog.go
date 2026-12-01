@@ -38,6 +38,7 @@ var resourceLabels = map[string]ResourceType{
 	"contact_fields":            {"contact_fields", "Contact Field", "CRM"},
 	"contacts":                  {"contacts", "Contact", "CRM"},
 	"deals":                     {"deals", "Deal", "CRM"},
+	"invite":                    {"invite", "Invite", "Administration"},
 	"ivr_flow":                  {"ivr_flow", "IVR Flow", "Calling"},
 	"keyword_rule":              {"keyword_rule", "Keyword Rule", "Automation"},
 	"organization":              {"organization", "Organization", "Administration"},
