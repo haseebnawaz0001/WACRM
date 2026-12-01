@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/reports"
 	"github.com/valyala/fasthttp"
@@ -264,6 +265,9 @@ func (a *App) CreateWidget(r *fastglue.Request) error {
 		if msg := normalizeMeasureWidget(&req); msg != "" {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
 		}
+		if msg := a.checkWidgetContactFilter(orgID, userID, req.Config); msg != "" {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
+		}
 		displayType = req.DisplayType
 	}
 
@@ -431,6 +435,9 @@ func (a *App) UpdateWidget(r *fastglue.Request) error {
 
 	if measureKey(req.Config) != "" {
 		if msg := normalizeMeasureWidget(&req); msg != "" {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
+		}
+		if msg := a.checkWidgetContactFilter(orgID, userID, req.Config); msg != "" {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
 		}
 		if req.Name != "" {
@@ -832,22 +839,18 @@ func (a *App) GetAllWidgetsData(r *fastglue.Request) error {
 // viewerID is who is looking: a shared widget filtered on "me" resolves against
 // them, not against whoever saved it.
 func (a *App) executeWidgetQuery(orgID, viewerID uuid.UUID, widget models.Widget, fromStr, toStr string) (WidgetDataResponse, error) {
-	now := time.Now()
+	loc := a.OrgLocation(orgID)
+	now := time.Now().In(loc)
 
-	var periodStart, periodEnd time.Time
-
+	// The current month by default, and on a date that cannot be read — the
+	// organization's month, not UTC's, or a New York dashboard on the 1st at
+	// 8pm would still be showing last month (review COR-12).
+	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
+	periodEnd := now
 	if fromStr != "" && toStr != "" {
-		var errMsg string
-		periodStart, periodEnd, errMsg = parseDateRange(fromStr, toStr, a.OrgLocation(orgID))
-		if errMsg != "" {
-			// Fall back to current month on parse error
-			periodStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-			periodEnd = now
+		if start, end, errMsg := requiredDateRange(fromStr, toStr, loc); errMsg == "" {
+			periodStart, periodEnd = start, end
 		}
-	} else {
-		// Default to current month
-		periodStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-		periodEnd = now
 	}
 
 	// Calculate previous period for comparison
@@ -1250,12 +1253,12 @@ func resolveDataSourceTable(dataSource string) (tableName, dateField string, ok 
 // they would otherwise be a SQL injection vector since column names interpolate raw.
 func appendFilterSQL(dataSource string, query string, args []any, filters []FilterInput) (string, []any) {
 	for _, f := range filters {
-		condition, value, ok := buildFilterSQL(dataSource, f)
+		condition, values, ok := buildFilterSQL(dataSource, f)
 		if !ok {
 			continue
 		}
 		query += " AND " + condition
-		args = append(args, value)
+		args = append(args, values...)
 	}
 	return query, args
 }
@@ -1570,11 +1573,11 @@ func (a *App) getCampaignMessageStatusTimeSeries(orgID uuid.UUID, filters []Filt
 // filters whose field isn't in the data-source whitelist — that's the SQL
 // injection guard. The query is unchanged in that case.
 func applyFilter(dataSource string, query *gorm.DB, filter FilterInput) *gorm.DB {
-	condition, value, ok := buildFilterSQL(dataSource, filter)
+	condition, values, ok := buildFilterSQL(dataSource, filter)
 	if !ok {
 		return query
 	}
-	return query.Where(condition, value)
+	return query.Where(condition, values...)
 }
 
 // buildFilterSQL turns a user-supplied filter into a parameterized SQL
@@ -1582,7 +1585,12 @@ func applyFilter(dataSource string, query *gorm.DB, filter FilterInput) *gorm.DB
 // interpolated raw, which is why we whitelist the field against
 // allowedFilterFields[dataSource]. Returns ok=false (no condition, nil
 // value) for any field that isn't in the whitelist for this data source.
-func buildFilterSQL(dataSource string, filter FilterInput) (string, any, bool) {
+func buildFilterSQL(dataSource string, filter FilterInput) (string, []any, bool) {
+	if dataSource == "contacts" {
+		if compiled, ok := legacyContactFilter(filter); ok {
+			return compiled.SQL, compiled.Args, true
+		}
+	}
 	if !allowedFilterFields[dataSource][filter.Field] {
 		return "", nil, false
 	}
@@ -1591,22 +1599,65 @@ func buildFilterSQL(dataSource string, filter FilterInput) (string, any, bool) {
 
 	switch filter.Operator {
 	case "equals":
-		return fmt.Sprintf("%s = ?", field), value, true
+		return fmt.Sprintf("%s = ?", field), []any{value}, true
 	case "not_equals":
-		return fmt.Sprintf("%s != ?", field), value, true
+		return fmt.Sprintf("%s != ?", field), []any{value}, true
 	case "contains":
-		return fmt.Sprintf("%s ILIKE ?", field), "%" + value + "%", true
+		return fmt.Sprintf("%s ILIKE ?", field), []any{"%" + value + "%"}, true
 	case "gt":
-		return fmt.Sprintf("%s > ?", field), value, true
+		return fmt.Sprintf("%s > ?", field), []any{value}, true
 	case "lt":
-		return fmt.Sprintf("%s < ?", field), value, true
+		return fmt.Sprintf("%s < ?", field), []any{value}, true
 	case "gte":
-		return fmt.Sprintf("%s >= ?", field), value, true
+		return fmt.Sprintf("%s >= ?", field), []any{value}, true
 	case "lte":
-		return fmt.Sprintf("%s <= ?", field), value, true
+		return fmt.Sprintf("%s <= ?", field), []any{value}, true
 	default:
-		return fmt.Sprintf("%s = ?", field), value, true
+		return fmt.Sprintf("%s = ?", field), []any{value}, true
 	}
+}
+
+// coreContactRegistry holds the built-in contact fields, which are the same
+// for every organization; a saved legacy filter only ever names those.
+var coreContactRegistry = contactquery.NewRegistry()
+
+// legacyContactFilter compiles a filter saved by the original widget builder
+// on the contacts source through contactquery, the language segments use
+// (review DUP-09).
+//
+// The old builder wrote {field, operator, value} rows and interpolated the
+// field as a column. "whatsapp_account" is not a column on contacts (GORM
+// names it whats_app_account), so that filter failed and the widget read
+// zero. Going through the registry fixes the column and keeps the operator
+// semantics identical to a segment's. Fields the registry does not know, such
+// as is_read, keep the column-allowlist path.
+func legacyContactFilter(f FilterInput) (contactquery.Compiled, bool) {
+	var node contactquery.Node
+	negate := f.Operator == "not_equals"
+	if f.Operator != "equals" && f.Operator != "not_equals" && f.Operator != "" {
+		return contactquery.Compiled{}, false
+	}
+	switch f.Field {
+	case "whatsapp_account":
+		op := contactquery.OpIn
+		if negate {
+			op = contactquery.OpNotIn
+		}
+		node = contactquery.Node{Field: "whatsapp_account", Operator: op, Value: []any{f.Value}}
+	case "assigned_user_id":
+		op := contactquery.OpIs
+		if negate {
+			op = contactquery.OpIsNot
+		}
+		node = contactquery.Node{Field: "assigned_user_id", Operator: op, Value: f.Value}
+	default:
+		return contactquery.Compiled{}, false
+	}
+	compiled, err := contactquery.Compile(coreContactRegistry, contactquery.Viewer{Location: time.UTC}, node)
+	if err != nil || compiled.SQL == "" {
+		return contactquery.Compiled{}, false
+	}
+	return compiled, true
 }
 
 // tableQuerySQL maps each data source to its SELECT + WHERE clause and ORDER BY suffix.

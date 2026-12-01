@@ -34,9 +34,14 @@ func (a *App) reportContext(r *fastglue.Request, orgID, userID uuid.UUID) (repor
 		SeesEveryone: a.HasPermission(userID, models.ResourceReports, models.ActionRead, orgID),
 	}
 
+	// Read in the organization's zone: a UTC midnight is the evening before
+	// in New York, which made a report for "Dec 1" cover Nov 30 (COR-12). An
+	// unreadable date falls back to the default range, as it always has.
+	from, to, _ := a.dateRange(r, orgID, "from", "to")
+
 	return viewer, reports.NewRange(
-		optionalDateArg(args, "from"),
-		optionalDateArg(args, "to"),
+		from,
+		to,
 		string(args.Peek("interval")),
 		a.OrgLocation(orgID),
 	)

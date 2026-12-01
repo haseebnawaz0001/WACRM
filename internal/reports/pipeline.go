@@ -164,6 +164,10 @@ func (s *Service) PipelineForecast(ctx context.Context, v Viewer, pipelineID uui
 
 	now := time.Now().In(loc)
 	horizon := now.AddDate(0, months, 0)
+	// expected_close_date is a calendar date: compare it with today's date
+	// in the organization's zone, not with an instant Postgres would read
+	// back in UTC and so call a deal due today in New York overdue.
+	today := now.Format("2006-01-02")
 
 	type row struct {
 		Month    time.Time
@@ -181,8 +185,8 @@ func (s *Service) PipelineForecast(ctx context.Context, v Viewer, pipelineID uui
 		Joins("JOIN pipeline_stages ps ON ps.id = d.stage_id").
 		Where("d.organization_id = ? AND d.pipeline_id = ? AND d.status = ? AND d.deleted_at IS NULL",
 			v.OrgID, pipelineID, models.DealOpen).
-		Where("d.expected_close_date IS NOT NULL AND d.expected_close_date >= ? AND d.expected_close_date < ?",
-			startOfDay(now, loc), horizon).
+		Where("d.expected_close_date IS NOT NULL AND d.expected_close_date >= ?::date AND d.expected_close_date < ?",
+			today, horizon).
 		Group("month").Order("month").Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -209,7 +213,7 @@ func (s *Service) PipelineForecast(ctx context.Context, v Viewer, pipelineID uui
 
 	if err := base.Session(&gorm.Session{}).
 		Select("count(*) AS deals, COALESCE(sum(value),0) AS value").
-		Where("expected_close_date IS NOT NULL AND expected_close_date < ?", startOfDay(now, loc)).
+		Where("expected_close_date IS NOT NULL AND expected_close_date < ?::date", today).
 		Scan(&overdue).Error; err != nil {
 		return nil, err
 	}

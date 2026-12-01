@@ -489,16 +489,3 @@ func optionalIntArg(args *fasthttp.Args, key string) (int, bool) {
 	}
 	return n, true
 }
-
-// optionalDateArg reads a YYYY-MM-DD query argument.
-func optionalDateArg(args *fasthttp.Args, key string) *time.Time {
-	raw := strings.TrimSpace(string(args.Peek(key)))
-	if raw == "" {
-		return nil
-	}
-	parsed, err := time.Parse("2006-01-02", raw)
-	if err != nil {
-		return nil
-	}
-	return &parsed
-}

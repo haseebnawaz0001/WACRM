@@ -11,6 +11,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/customfields"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/reports"
+	"github.com/shridarpatil/whatomate/internal/schedule"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,22 @@ func TestNewRange_StartsTheDayInTheOrganizationsTimezone(t *testing.T) {
 
 	assert.Equal(t, 0, r.From.In(karachi).Hour())
 	assert.Equal(t, karachi.String(), r.Location.String())
+}
+
+// Review COR-12: the handler used to parse "2026-12-01" as UTC midnight, which
+// New York reads as the evening of Nov 30, so the report covered the wrong day.
+func TestNewRange_KeepsTheDayAnOrganizationWestOfUTCPicked(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+
+	from, to, err := schedule.DateRange("2026-12-01", "2026-12-01", ny)
+	require.NoError(t, err)
+	r := reports.NewRange(from, to, "day", ny)
+
+	assert.True(t, time.Date(2026, 12, 1, 0, 0, 0, 0, ny).Equal(r.From))
+	assert.Equal(t, 1, r.To.In(ny).Day())
+	assert.Equal(t, 23, r.To.In(ny).Hour())
+	assert.Equal(t, 24*time.Hour, r.To.Sub(r.From)+time.Nanosecond)
 }
 
 func TestNewRange_FallsBackToADayInterval(t *testing.T) {

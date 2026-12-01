@@ -1709,6 +1709,8 @@
       "stepOnly": "Only include",
       "optional": "(optional)",
       "onlyHint": "Leave this empty to count everything.",
+      "contactsMatching": "Contacts who match",
+      "contactsHint": "Narrow by the contact's tags, fields or lifecycle stage, the same way a segment does.",
       "addCondition": "Add a Condition",
       "conditionField": "What to check",
       "conditionOperator": "Is or is not",

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
 )
@@ -19,9 +20,18 @@ const DefaultColumnPage = 50
 // the whole pipeline.
 type BoardFilter struct {
 	OwnerID   *uuid.UUID
+	// CloseFrom and CloseTo are compared as calendar dates in their own
+	// location: expected_close_date is a date, and an instant would be read
+	// back in the database zone, moving the edge by a day west of UTC.
 	CloseFrom *time.Time
 	CloseTo   *time.Time
 	Search    string
+	// Contacts narrows the board to deals whose contact matches a segment-
+	// style filter — tags, custom fields, lifecycle stage. It is compiled by
+	// contactquery.MatchingContacts over deals.contact_id, so the board and
+	// segments share one contact filter language (review DUP-09). Deal fields
+	// keep their own filters above.
+	Contacts contactquery.Compiled
 	// Status defaults to open. "all" includes won and lost.
 	Status string
 	Limit  int
@@ -137,13 +147,16 @@ func (s *Service) filtered(ctx context.Context, orgID, pipelineID uuid.UUID, f B
 		q = q.Where("deals.owner_id = ?", *f.OwnerID)
 	}
 	if f.CloseFrom != nil {
-		q = q.Where("deals.expected_close_date >= ?", *f.CloseFrom)
+		q = q.Where("deals.expected_close_date >= ?::date", f.CloseFrom.Format("2006-01-02"))
 	}
 	if f.CloseTo != nil {
-		q = q.Where("deals.expected_close_date <= ?", *f.CloseTo)
+		q = q.Where("deals.expected_close_date <= ?::date", f.CloseTo.Format("2006-01-02"))
 	}
 	if search := strings.TrimSpace(f.Search); search != "" {
 		q = q.Where("deals.title ILIKE ?", "%"+search+"%")
+	}
+	if f.Contacts.SQL != "" {
+		q = q.Where(f.Contacts.SQL, f.Contacts.Args...)
 	}
 	if f.Scope != nil {
 		q = f.Scope(q)
