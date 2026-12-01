@@ -97,7 +97,7 @@ function isCurrent(path: string) {
     <div
       v-if="open"
       ref="panel"
-      class="fixed inset-y-0 left-0 z-50 flex w-full max-w-[min(38rem,100vw)] flex-col border-r border-white/[0.08] bg-[#0d0d0e] shadow-2xl shadow-black/50 light:border-gray-200 light:bg-white"
+      class="fixed inset-y-0 start-0 z-50 flex w-full max-w-[min(38rem,100vw)] flex-col border-e border-white/[0.08] bg-[#0d0d0e] shadow-2xl shadow-black/50 light:border-gray-200 light:bg-white"
       role="dialog"
       aria-modal="true"
       :aria-label="t('nav.manage')"

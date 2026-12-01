@@ -215,11 +215,11 @@ onMounted(() => { loadResponse() })
             size="sm"
             @click="deleteDialogOpen = true"
           >
-            <Trash2 class="h-4 w-4 mr-1" />
+            <Trash2 class="h-4 w-4 me-1" />
             {{ $t('common.delete') }}
           </Button>
           <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving || !canSave">
-            <Save class="h-4 w-4 mr-1" />
+            <Save class="h-4 w-4 me-1" />
             {{ isSaving ? $t('common.saving', 'Saving...') : $t('common.save') }}
           </Button>
         </div>
@@ -244,8 +244,8 @@ onMounted(() => { loadResponse() })
             <div class="space-y-1.5">
               <Label class="text-xs">{{ $t('cannedResponses.shortcut') }}</Label>
               <div class="relative">
-                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">/</span>
-                <Input v-model="form.shortcut" :placeholder="$t('cannedResponses.shortcutPlaceholder')" class="pl-7" :disabled="!canWrite" />
+                <span class="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground">/</span>
+                <Input v-model="form.shortcut" :placeholder="$t('cannedResponses.shortcutPlaceholder')" class="ps-7" :disabled="!canWrite" />
               </div>
               <p class="text-[11px] text-muted-foreground">{{ $t('cannedResponses.shortcutHint') }}</p>
             </div>

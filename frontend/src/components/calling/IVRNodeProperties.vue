@@ -307,10 +307,10 @@ const greetingTab = computed(() =>
       <Tabs :default-value="greetingTab">
         <TabsList class="h-8">
           <TabsTrigger value="audio" class="text-xs h-7 px-2">
-            <Upload class="h-3 w-3 mr-1" /> {{ t('calling.uploadAudio') }}
+            <Upload class="h-3 w-3 me-1" /> {{ t('calling.uploadAudio') }}
           </TabsTrigger>
           <TabsTrigger value="text" class="text-xs h-7 px-2">
-            <Type class="h-3 w-3 mr-1" /> {{ t('calling.props.tts') }}
+            <Type class="h-3 w-3 me-1" /> {{ t('calling.props.tts') }}
           </TabsTrigger>
         </TabsList>
         <TabsContent value="audio" class="mt-2">
@@ -321,13 +321,13 @@ const greetingTab = computed(() =>
                 <Play v-else class="h-3 w-3" />
               </Button>
               <span class="text-xs truncate">{{ config.audio_file }}</span>
-              <Button variant="ghost" size="icon" class="h-5 w-5 shrink-0 ml-auto" @click="removeAudio">
+              <Button variant="ghost" size="icon" class="h-5 w-5 shrink-0 ms-auto" @click="removeAudio">
                 <X class="h-3 w-3 text-destructive" />
               </Button>
             </div>
             <Button v-else variant="outline" size="sm" class="h-7 text-xs w-full" @click="triggerFileUpload" :disabled="isUploading">
-              <Loader2 v-if="isUploading" class="h-3 w-3 mr-1 animate-spin" />
-              <Upload v-else class="h-3 w-3 mr-1" />
+              <Loader2 v-if="isUploading" class="h-3 w-3 me-1 animate-spin" />
+              <Upload v-else class="h-3 w-3 me-1" />
               {{ t('calling.uploadAudioTab') }}
             </Button>
             <input ref="audioFileInput" type="file" accept="audio/*" class="hidden" @change="handleFileSelect" />
@@ -365,7 +365,7 @@ const greetingTab = computed(() =>
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ t('calling.props.menuOptions') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addMenuOption">
-            <Plus class="h-3 w-3 mr-1" /> {{ t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ t('common.add') }}
           </Button>
         </div>
         <div v-for="(opt, digit) in (config.options || {})" :key="String(digit)" class="flex items-center gap-1.5">
@@ -422,7 +422,7 @@ const greetingTab = computed(() =>
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ t('flowBuilder.headers') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addHeader">
-            <Plus class="h-3 w-3 mr-1" /> {{ t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ t('common.add') }}
           </Button>
         </div>
         <div v-for="(val, key) in (config.headers || {})" :key="String(key)" class="flex items-center gap-1">
@@ -492,7 +492,7 @@ const greetingTab = computed(() =>
               <div class="flex items-center justify-between">
                 <Label class="text-[10px]">{{ t('flowBuilder.headers') }}</Label>
                 <Button variant="outline" size="sm" class="h-5 text-[10px] px-1.5" @click="addCallbackHeader(event)">
-                  <Plus class="h-2.5 w-2.5 mr-0.5" /> {{ t('common.add') }}
+                  <Plus class="h-2.5 w-2.5 me-0.5" /> {{ t('common.add') }}
                 </Button>
               </div>
               <div v-for="(val, key) in (getCallbackConfig(event).headers || {})" :key="String(key)" class="flex items-center gap-1">

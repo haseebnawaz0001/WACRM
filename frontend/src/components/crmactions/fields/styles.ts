@@ -15,6 +15,6 @@ export const FIELD_SHELL =
 
 /** A field that is a button (a picker's face). */
 export const FIELD_BUTTON =
-  'flex min-h-10 w-full items-center gap-2 rounded-sm border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-left text-sm text-white transition-colors duration-150 hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 focus-visible:border-emerald-500/60 disabled:cursor-not-allowed light:bg-white light:border-gray-200 light:text-gray-900 light:hover:border-gray-300'
+  'flex min-h-10 w-full items-center gap-2 rounded-sm border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-start text-sm text-white transition-colors duration-150 hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 focus-visible:border-emerald-500/60 disabled:cursor-not-allowed light:bg-white light:border-gray-200 light:text-gray-900 light:hover:border-gray-300'
 
 export const PLACEHOLDER = 'text-white/40 light:text-gray-400'

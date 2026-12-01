@@ -416,12 +416,12 @@ function onSelection() {
     <span
       v-if="isEmpty && placeholder"
       :class="[
-        'pointer-events-none absolute left-3 top-2 max-w-[calc(100%-3.5rem)] truncate text-white/40 light:text-gray-400',
+        'pointer-events-none absolute start-3 top-2 max-w-[calc(100%-3.5rem)] truncate text-white/40 light:text-gray-400',
         multiline ? 'leading-relaxed' : 'leading-6'
       ]"
       aria-hidden="true"
     >{{ placeholder }}</span>
-    <div v-if="!disabled" :class="multiline ? 'px-1.5 pb-1.5' : 'mr-1.5 shrink-0'">
+    <div v-if="!disabled" :class="multiline ? 'px-1.5 pb-1.5' : 'me-1.5 shrink-0'">
       <Popover v-model:open="open">
         <PopoverTrigger as-child>
           <button
@@ -453,7 +453,7 @@ function onSelection() {
                 v-for="v in rows"
                 :key="v.path"
                 type="button"
-                class="flex w-full items-baseline gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+                class="flex w-full items-baseline gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-accent"
                 @click="insert(v.path)"
               >
                 <span class="min-w-0 flex-1 truncate">{{ v.label }}</span>

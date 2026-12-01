@@ -386,7 +386,7 @@ onUnmounted(() => {
     >
       <template v-if="contact" #actions>
         <Button size="sm" @click="router.push(`/inbox/${contactId}`)">
-          <MessageSquare class="mr-1.5 h-4 w-4" />
+          <MessageSquare class="me-1.5 h-4 w-4" />
           {{ t('contactProfile.openChat') }}
         </Button>
       </template>
@@ -428,7 +428,7 @@ onUnmounted(() => {
                 <dl v-if="fields.length" class="space-y-1.5 text-sm">
                   <div v-for="field in fields" :key="field.key" class="flex justify-between gap-2">
                     <dt class="text-muted-foreground">{{ field.label }}</dt>
-                    <dd class="truncate text-right">{{ field.value }}</dd>
+                    <dd class="truncate text-end">{{ field.value }}</dd>
                   </div>
                 </dl>
                 <p v-else class="text-sm text-muted-foreground">{{ t('contactProfile.noFields') }}</p>
@@ -441,7 +441,7 @@ onUnmounted(() => {
                 <button
                   v-for="deal in deals"
                   :key="deal.id"
-                  class="flex w-full items-center justify-between gap-2 rounded-md border p-2 text-left text-sm hover:bg-accent"
+                  class="flex w-full items-center justify-between gap-2 rounded-md border p-2 text-start text-sm hover:bg-accent"
                   @click="router.push('/pipeline')"
                 >
                   <span class="min-w-0">
@@ -536,7 +536,7 @@ onUnmounted(() => {
                     >
                       <span
                         v-if="index < group.items.length - 1"
-                        class="absolute left-[15px] top-[30px] h-[calc(100%-22px)] w-px bg-white/[0.09] light:bg-gray-200"
+                        class="absolute start-[15px] top-[30px] h-[calc(100%-22px)] w-px bg-white/[0.09] light:bg-gray-200"
                         aria-hidden="true"
                       />
                       <span

@@ -131,21 +131,21 @@ const resumesAt = computed(() => {
     <InspectorSection v-if="!disabled">
       <div class="flex items-center gap-0.5">
         <Button variant="ghost" size="sm" class="h-8 px-2 text-xs" :disabled="!canUp" @click="emit('move', -1)">
-          <ArrowUp class="mr-1 h-3.5 w-3.5" />{{ t('automations.inspector.moveUp') }}
+          <ArrowUp class="me-1 h-3.5 w-3.5" />{{ t('automations.inspector.moveUp') }}
         </Button>
         <Button variant="ghost" size="sm" class="h-8 px-2 text-xs" :disabled="!canDown" @click="emit('move', 1)">
-          <ArrowDown class="mr-1 h-3.5 w-3.5" />{{ t('automations.inspector.moveDown') }}
+          <ArrowDown class="me-1 h-3.5 w-3.5" />{{ t('automations.inspector.moveDown') }}
         </Button>
         <Button variant="ghost" size="sm" class="h-8 px-2 text-xs" @click="emit('duplicate')">
-          <Copy class="mr-1 h-3.5 w-3.5" />{{ t('automations.canvas.duplicate') }}
+          <Copy class="me-1 h-3.5 w-3.5" />{{ t('automations.canvas.duplicate') }}
         </Button>
         <Button
           variant="ghost"
           size="sm"
-          class="ml-auto h-8 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          class="ms-auto h-8 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           @click="emit('remove')"
         >
-          <Trash2 class="mr-1 h-3.5 w-3.5" />{{ t('automations.canvas.remove') }}
+          <Trash2 class="me-1 h-3.5 w-3.5" />{{ t('automations.canvas.remove') }}
         </Button>
       </div>
     </InspectorSection>

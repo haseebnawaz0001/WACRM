@@ -98,7 +98,7 @@ function getCategoryLabel(category: string): string {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('cannedResponses.title')" :icon="MessageSquareText" :description="$t('cannedResponses.subtitle')">
       <template #actions>
-        <Button size="sm" @click="openCreate"><Plus class="h-4 w-4 mr-2" />{{ $t('cannedResponses.addResponse') }}</Button>
+        <Button size="sm" @click="openCreate"><Plus class="h-4 w-4 me-2" />{{ $t('cannedResponses.addResponse') }}</Button>
       </template>
     </PageHeader>
 
@@ -199,7 +199,7 @@ function getCategoryLabel(category: string): string {
                 </template>
                 <template #empty-action>
                   <Button variant="outline" size="sm" @click="openCreate">
-                    <Plus class="h-4 w-4 mr-2" />{{ $t('cannedResponses.addResponse') }}
+                    <Plus class="h-4 w-4 me-2" />{{ $t('cannedResponses.addResponse') }}
                   </Button>
                 </template>
               </DataTable>

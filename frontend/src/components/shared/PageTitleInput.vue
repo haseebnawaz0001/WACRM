@@ -23,7 +23,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
     :placeholder="placeholder"
     :aria-label="ariaLabel"
     :disabled="disabled"
-    class="page-title-input -ml-1.5 h-7 min-w-0 max-w-full truncate rounded-sm border border-transparent bg-transparent px-1.5 text-lg font-semibold leading-6 text-white outline-none transition-colors placeholder:text-white/35 hover:border-white/10 focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-default disabled:hover:border-transparent light:text-gray-900 light:placeholder:text-gray-400 light:hover:border-gray-200"
+    class="page-title-input -ms-1.5 h-7 min-w-0 max-w-full truncate rounded-sm border border-transparent bg-transparent px-1.5 text-lg font-semibold leading-6 text-white outline-none transition-colors placeholder:text-white/35 hover:border-white/10 focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-default disabled:hover:border-transparent light:text-gray-900 light:placeholder:text-gray-400 light:hover:border-gray-200"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
   >
 </template>

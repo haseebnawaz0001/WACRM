@@ -213,7 +213,7 @@ onMounted(fetchPipelines)
     <PageHeader :title="t('pipelines.title')" :description="t('pipelines.description')" :icon="KanbanSquare">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="showCreate = true">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('pipelines.newPipeline') }}
         </Button>
       </template>
@@ -265,7 +265,7 @@ onMounted(fetchPipelines)
               {{ t('pipelines.archive') }}
             </Button>
             <Button v-if="canDelete" size="sm" variant="ghost" class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="deletePipeline">
-              <Trash2 class="mr-1.5 h-4 w-4" />
+              <Trash2 class="me-1.5 h-4 w-4" />
               {{ t('common.delete') }}
             </Button>
           </div>
@@ -276,7 +276,7 @@ onMounted(fetchPipelines)
         <CardHeader class="flex-row items-center justify-between space-y-0">
           <CardTitle class="text-base">{{ t('pipelines.stages') }}</CardTitle>
           <Button v-if="canWrite" size="sm" variant="outline" @click="addStage">
-            <Plus class="mr-1.5 h-4 w-4" />
+            <Plus class="me-1.5 h-4 w-4" />
             {{ t('pipelines.addStage') }}
           </Button>
         </CardHeader>

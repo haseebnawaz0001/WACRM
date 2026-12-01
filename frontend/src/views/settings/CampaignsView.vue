@@ -243,7 +243,7 @@ function getProgressPercentage(campaign: Campaign): number {
       <template #actions>
         <RouterLink to="/campaigns/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('campaigns.createCampaign') }}
           </Button>
         </RouterLink>
@@ -319,7 +319,7 @@ function getProgressPercentage(campaign: Campaign): number {
                 </template>
                 <template #cell-status="{ item: campaign }">
                   <Badge :variant="getStatusVariant(campaign.status)" class="text-xs">
-                    <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 mr-1" />
+                    <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 me-1" />
                     {{ statusLabel(campaign.status) }}
                   </Badge>
                 </template>
@@ -342,19 +342,19 @@ function getProgressPercentage(campaign: Campaign): number {
                     <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs">
                       <span class="whitespace-nowrap">
                         <span class="font-medium tabular-nums">{{ campaign.total_recipients }}</span>
-                        <span class="ml-1 text-muted-foreground">{{ $t('campaigns.recipients').toLowerCase() }}</span>
+                        <span class="ms-1 text-muted-foreground">{{ $t('campaigns.recipients').toLowerCase() }}</span>
                       </span>
                       <span v-if="campaign.delivered_count > 0" class="whitespace-nowrap">
                         <span class="font-medium tabular-nums">{{ campaign.delivered_count }}</span>
-                        <span class="ml-1 text-muted-foreground">{{ $t('campaigns.delivered').toLowerCase() }}</span>
+                        <span class="ms-1 text-muted-foreground">{{ $t('campaigns.delivered').toLowerCase() }}</span>
                       </span>
                       <span v-if="campaign.read_count > 0" class="whitespace-nowrap">
                         <span class="font-medium tabular-nums">{{ campaign.read_count }}</span>
-                        <span class="ml-1 text-muted-foreground">{{ $t('campaigns.read').toLowerCase() }}</span>
+                        <span class="ms-1 text-muted-foreground">{{ $t('campaigns.read').toLowerCase() }}</span>
                       </span>
                       <span v-if="campaign.failed_count > 0" class="whitespace-nowrap text-destructive">
                         <span class="font-medium tabular-nums">{{ campaign.failed_count }}</span>
-                        <span class="ml-1">{{ $t('campaigns.failed').toLowerCase() }}</span>
+                        <span class="ms-1">{{ $t('campaigns.failed').toLowerCase() }}</span>
                       </span>
                     </div>
                   </div>
@@ -377,7 +377,7 @@ function getProgressPercentage(campaign: Campaign): number {
                 <template #empty-action>
                   <RouterLink v-if="!searchQuery" to="/campaigns/new">
                     <Button variant="outline" size="sm">
-                      <Plus class="h-4 w-4 mr-2" />
+                      <Plus class="h-4 w-4 me-2" />
                       {{ $t('campaigns.createCampaign') }}
                     </Button>
                   </RouterLink>

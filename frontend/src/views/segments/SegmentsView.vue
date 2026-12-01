@@ -187,7 +187,7 @@ onMounted(async () => {
     <PageHeader :title="t('segments.title')" :description="t('segments.description')" :icon="Users">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="startNew">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('segments.new') }}
         </Button>
       </template>
@@ -229,7 +229,7 @@ onMounted(async () => {
             <!-- Opening the members is the thing people come here to do, and
                  nothing said the name did it: a bare button inside a card looks
                  exactly like a heading. -->
-            <button class="group min-w-0 flex-1 text-left" @click="openMembers(segment)">
+            <button class="group min-w-0 flex-1 text-start" @click="openMembers(segment)">
               <div class="flex items-center gap-2">
                 <span class="truncate font-medium underline-offset-4 group-hover:underline">{{ segment.name }}</span>
                 <Badge v-if="segment.visibility === 'private'" variant="secondary" class="px-1.5 py-0 text-[11px]">
@@ -243,7 +243,7 @@ onMounted(async () => {
 
             <!-- The count carries its age: a number with no age is a number
                  people quote long after it was true. -->
-            <div class="text-right text-xs text-muted-foreground">
+            <div class="text-end text-xs text-muted-foreground">
               <p class="tabular-nums">
                 {{ segment.contact_count ?? '—' }} {{ t('segments.contacts') }}
               </p>
@@ -334,7 +334,7 @@ onMounted(async () => {
         <ul class="divide-y">
           <li v-for="contact in members" :key="contact.id" class="py-1.5 text-sm">
             {{ contact.profile_name || contact.phone_number }}
-            <span class="ml-2 text-xs text-muted-foreground">{{ contact.phone_number }}</span>
+            <span class="ms-2 text-xs text-muted-foreground">{{ contact.phone_number }}</span>
           </li>
         </ul>
         <p v-if="!members.length" class="text-sm text-muted-foreground">{{ t('segments.noMembers') }}</p>

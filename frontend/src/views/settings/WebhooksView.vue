@@ -128,7 +128,7 @@ watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
     <PageHeader :title="$t('webhooks.title')" :description="$t('webhooks.subtitle')" :icon="WebhookIcon">
       <template #actions>
         <RouterLink v-if="canWrite" to="/settings/webhooks/new">
-          <Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('webhooks.addWebhook') }}</Button>
+          <Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('webhooks.addWebhook') }}</Button>
         </RouterLink>
       </template>
     </PageHeader>
@@ -181,7 +181,7 @@ watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
                 </template>
                 <template #empty-action>
                   <RouterLink v-if="canWrite" to="/settings/webhooks/new">
-                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('webhooks.addWebhook') }}</Button>
+                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('webhooks.addWebhook') }}</Button>
                   </RouterLink>
                 </template>
               </DataTable>

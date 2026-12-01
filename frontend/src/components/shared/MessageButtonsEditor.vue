@@ -149,7 +149,7 @@ function typeIcon(type?: string) {
           :disabled="!canAdd('reply')"
           @click="addButton('reply')"
         >
-          <Reply class="h-3 w-3 mr-1" />
+          <Reply class="h-3 w-3 me-1" />
           {{ $t('flowBuilder.replyButton', 'Reply') }}
         </Button>
         <Button
@@ -160,7 +160,7 @@ function typeIcon(type?: string) {
           :disabled="!canAdd('url')"
           @click="addButton('url')"
         >
-          <ExternalLink class="h-3 w-3 mr-1" />
+          <ExternalLink class="h-3 w-3 me-1" />
           {{ $t('flowBuilder.urlButton', 'URL') }}
         </Button>
         <Button
@@ -171,7 +171,7 @@ function typeIcon(type?: string) {
           :disabled="!canAdd('phone')"
           @click="addButton('phone')"
         >
-          <Phone class="h-3 w-3 mr-1" />
+          <Phone class="h-3 w-3 me-1" />
           {{ $t('flowBuilder.phoneButton', 'Phone') }}
         </Button>
         <Button
@@ -182,7 +182,7 @@ function typeIcon(type?: string) {
           :disabled="!canAdd('voice_call')"
           @click="addButton('voice_call')"
         >
-          <PhoneCall class="h-3 w-3 mr-1" />
+          <PhoneCall class="h-3 w-3 me-1" />
           {{ $t('flowBuilder.voiceCallButton', 'Call') }}
         </Button>
         <Button
@@ -193,7 +193,7 @@ function typeIcon(type?: string) {
           :disabled="!canAdd('flow')"
           @click="addButton('flow')"
         >
-          <Workflow class="h-3 w-3 mr-1" />
+          <Workflow class="h-3 w-3 me-1" />
           {{ $t('flowBuilder.flowButton', 'Flow') }}
         </Button>
       </div>
@@ -207,7 +207,7 @@ function typeIcon(type?: string) {
       >
         <div class="flex items-center gap-2">
           <Badge variant="outline" class="text-[10px] px-1.5">
-            <component :is="typeIcon(btn.type)" class="h-2.5 w-2.5 mr-1" />
+            <component :is="typeIcon(btn.type)" class="h-2.5 w-2.5 me-1" />
             {{ typeLabel(btn.type) }}
           </Badge>
           <Input

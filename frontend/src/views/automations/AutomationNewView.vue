@@ -98,7 +98,7 @@ function startFrom(type: string) {
               <li v-for="recipe in group.items" :key="recipe.key">
                 <button
                   type="button"
-                  class="group flex w-full items-start gap-4 px-4 py-4 text-left transition-colors duration-150 hover:bg-white/[0.03] focus-visible:bg-white/[0.03] focus-visible:outline-none light:hover:bg-gray-50 light:focus-visible:bg-gray-50"
+                  class="group flex w-full items-start gap-4 px-4 py-4 text-start transition-colors duration-150 hover:bg-white/[0.03] focus-visible:bg-white/[0.03] focus-visible:outline-none light:hover:bg-gray-50 light:focus-visible:bg-gray-50"
                   :disabled="!!creating"
                   @click="useRecipe(recipe)"
                 >
@@ -120,7 +120,7 @@ function startFrom(type: string) {
                     </span>
                   </span>
                   <Loader2 v-if="creating === recipe.key" class="mt-1 h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
-                  <ArrowRight v-else class="mt-1 h-4 w-4 shrink-0 text-white/25 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-white/70 light:text-gray-300 light:group-hover:text-gray-600" />
+                  <ArrowRight v-else class="mt-1 h-4 w-4 shrink-0 text-white/25 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-white/70 light:text-gray-300 light:group-hover:text-gray-600 rtl:rotate-180" />
                 </button>
               </li>
             </ul>

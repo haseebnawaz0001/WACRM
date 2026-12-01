@@ -102,21 +102,21 @@ const itemCount = computed(() => props.section.items.length)
            to, because you can see. -->
       <span
         v-if="!isOpen"
-        class="ml-auto shrink-0 text-[11px] tabular-nums text-white/55 light:text-gray-500"
+        class="ms-auto shrink-0 text-[11px] tabular-nums text-white/55 light:text-gray-500"
       >{{ itemCount }}</span>
       <ChevronRight
         :class="[
           'h-3.5 w-3.5 shrink-0 text-white/50 transition-transform duration-200 light:text-gray-400',
-          // The count takes ml-auto when closed, so the chevron only needs a
+          // The count takes ms-auto when closed, so the chevron only needs a
           // gap from it; open, there is no count and the chevron does the
           // pushing itself.
-          isOpen ? 'ml-auto rotate-90' : 'ml-1.5'
+          isOpen ? 'ms-auto rotate-90' : 'ms-1.5'
         ]"
         aria-hidden="true"
-      />
+       class="rtl:rotate-180"/>
     </button>
 
-    <div v-show="isOpen" class="mt-px space-y-px pl-3">
+    <div v-show="isOpen" class="mt-px space-y-px ps-3">
       <SidebarNavItem
         v-for="item in section.items"
         :key="item.path"

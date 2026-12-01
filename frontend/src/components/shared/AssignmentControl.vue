@@ -83,7 +83,7 @@ function choose(action: () => void) {
       <Button variant="outline" size="sm" class="max-w-[14rem] justify-start gap-1.5">
         <UserCheck class="h-3.5 w-3.5 shrink-0" />
         <span class="truncate">{{ label }}</span>
-        <ChevronDown v-if="canAssign" class="ml-auto h-3 w-3 shrink-0 opacity-60" />
+        <ChevronDown v-if="canAssign" class="ms-auto h-3 w-3 shrink-0 opacity-60" />
       </Button>
     </DropdownMenuTrigger>
 

@@ -253,7 +253,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
     <slot name="bulk-bar" :selected="selected" :clear="clearSelection" />
     <button
       type="button"
-      class="ml-auto text-sm text-muted-foreground underline-offset-2 hover:underline"
+      class="ms-auto text-sm text-muted-foreground underline-offset-2 hover:underline"
       @click="clearSelection"
     >
       &times;
@@ -278,7 +278,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
           :key="col.key"
           :class="[
             col.width,
-            col.align === 'right' && 'text-right',
+            col.align === 'right' && 'text-end',
             col.align === 'center' && 'text-center',
             col.sortable && 'cursor-pointer select-none hover:text-foreground transition-colors',
           ]"
@@ -376,7 +376,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
           v-for="col in visibleColumns"
           :key="col.key"
           :class="[
-            col.align === 'right' && 'text-right',
+            col.align === 'right' && 'text-end',
             col.align === 'center' && 'text-center',
           ]"
         >

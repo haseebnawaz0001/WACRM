@@ -94,7 +94,7 @@ function editTooltip(role: Role): string {
     <PageHeader :title="$t('roles.title')" :description="$t('roles.subtitle')" :icon="Shield">
       <template #actions>
         <RouterLink v-if="canWrite" to="/settings/roles/new">
-          <Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('roles.addRole') }}</Button>
+          <Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('roles.addRole') }}</Button>
         </RouterLink>
       </template>
     </PageHeader>
@@ -122,8 +122,8 @@ function editTooltip(role: Role): string {
                 <template #cell-role="{ item: role }">
                   <RouterLink :to="`/settings/roles/${role.id}`" class="flex items-center gap-2 hover:opacity-80">
                     <span class="font-medium">{{ role.name }}</span>
-                    <Badge v-if="role.is_system" variant="secondary"><Lock class="h-3 w-3 mr-1" />{{ $t('roles.system') }}</Badge>
-                    <Badge v-if="role.is_default" variant="outline"><Star class="h-3 w-3 mr-1" />{{ $t('roles.default') }}</Badge>
+                    <Badge v-if="role.is_system" variant="secondary"><Lock class="h-3 w-3 me-1" />{{ $t('roles.system') }}</Badge>
+                    <Badge v-if="role.is_default" variant="outline"><Star class="h-3 w-3 me-1" />{{ $t('roles.default') }}</Badge>
                   </RouterLink>
                 </template>
                 <template #cell-description="{ item: role }">
@@ -156,7 +156,7 @@ function editTooltip(role: Role): string {
                 </template>
                 <template #empty-action>
                   <RouterLink v-if="canWrite" to="/settings/roles/new">
-                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('roles.addRole') }}</Button>
+                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('roles.addRole') }}</Button>
                   </RouterLink>
                 </template>
               </DataTable>

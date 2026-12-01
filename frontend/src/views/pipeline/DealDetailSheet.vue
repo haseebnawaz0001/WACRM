@@ -149,7 +149,7 @@ onMounted(() => {
   <Sheet :open="true" @update:open="open => !open && emit('close')">
     <SheetContent class="w-full overflow-y-auto sm:max-w-md">
       <SheetHeader>
-        <SheetTitle class="pr-6">{{ draft.title }}</SheetTitle>
+        <SheetTitle class="pe-6">{{ draft.title }}</SheetTitle>
       </SheetHeader>
 
       <div class="mt-4 space-y-4">
@@ -226,7 +226,7 @@ onMounted(() => {
             v-if="canDelete"
             variant="ghost"
             size="icon"
-            class="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            class="ms-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             :aria-label="t('common.delete')"
             @click="remove"
           >

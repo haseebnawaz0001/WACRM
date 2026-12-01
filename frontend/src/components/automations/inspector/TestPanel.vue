@@ -160,7 +160,7 @@ const toneClass: Record<string, string> = {
                 <button
                   v-if="line.fixable"
                   type="button"
-                  class="ml-1 font-medium text-white underline decoration-white/30 underline-offset-2 hover:decoration-white light:text-gray-900 light:decoration-gray-400 light:hover:decoration-gray-900"
+                  class="ms-1 font-medium text-white underline decoration-white/30 underline-offset-2 hover:decoration-white light:text-gray-900 light:decoration-gray-400 light:hover:decoration-gray-900"
                   @click="emit('select', line.id)"
                 >{{ t('automations.test.openStep') }}</button>
               </p>

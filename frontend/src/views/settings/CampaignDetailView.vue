@@ -947,7 +947,7 @@ onUnmounted(() => {
         variant="outline"
         :class="[getStatusClass(campaign.status), 'text-xs']"
       >
-        <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 mr-1" />
+        <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 me-1" />
         {{ campaign.status }}
       </Badge>
     </template>
@@ -959,7 +959,7 @@ onUnmounted(() => {
           size="sm"
           @click="deleteDialogOpen = true"
         >
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
 
         <!-- Start/Resume -->
@@ -969,7 +969,7 @@ onUnmounted(() => {
           size="sm"
           @click="startDialogOpen = true"
         >
-          <Play class="h-4 w-4 mr-1" />
+          <Play class="h-4 w-4 me-1" />
           {{ campaign.status === 'paused' ? $t('campaigns.resume', 'Resume') : $t('campaigns.start', 'Start') }}
         </Button>
 
@@ -980,7 +980,7 @@ onUnmounted(() => {
           size="sm"
           @click="pauseDialogOpen = true"
         >
-          <Pause class="h-4 w-4 mr-1" />
+          <Pause class="h-4 w-4 me-1" />
           {{ $t('campaigns.pause', 'Pause') }}
         </Button>
 
@@ -991,7 +991,7 @@ onUnmounted(() => {
           size="sm"
           @click="cancelDialogOpen = true"
         >
-          <XCircle class="h-4 w-4 mr-1" />
+          <XCircle class="h-4 w-4 me-1" />
           {{ $t('campaigns.cancel', 'Cancel') }}
         </Button>
 
@@ -1002,7 +1002,7 @@ onUnmounted(() => {
           size="sm"
           @click="retryFailed"
         >
-          <RefreshCw class="h-4 w-4 mr-1" />
+          <RefreshCw class="h-4 w-4 me-1" />
           {{ $t('campaigns.retryFailed', 'Retry Failed') }}
         </Button>
 
@@ -1012,7 +1012,7 @@ onUnmounted(() => {
           @click="save"
           :disabled="isSaving"
         >
-          <Save class="h-4 w-4 mr-1" />
+          <Save class="h-4 w-4 me-1" />
           {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
@@ -1104,7 +1104,7 @@ onUnmounted(() => {
           <Label class="text-xs">{{ $t('campaigns.status', 'Status') }}</Label>
           <div>
             <Badge variant="outline" :class="[getStatusClass(campaign.status), 'text-xs']">
-              <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 mr-1" />
+              <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 me-1" />
               {{ campaign.status }}
             </Badge>
           </div>
@@ -1206,7 +1206,7 @@ onUnmounted(() => {
             </CardTitle>
           </CollapsibleTrigger>
           <Button v-if="isDraft" variant="outline" size="sm" @click="openAddRecipientsDialog">
-            <UserPlus class="h-4 w-4 mr-1" />
+            <UserPlus class="h-4 w-4 me-1" />
             {{ $t('campaigns.addRecipients', 'Add') }}
           </Button>
         </CardHeader>
@@ -1218,7 +1218,7 @@ onUnmounted(() => {
         <EmptyState v-else-if="recipients.length === 0" :icon="Users" :title="$t('campaigns.noRecipients', 'No recipients yet')">
           <template #action>
             <Button v-if="isDraft" variant="outline" size="sm" @click="openAddRecipientsDialog">
-              <UserPlus class="h-4 w-4 mr-1" />
+              <UserPlus class="h-4 w-4 me-1" />
               {{ $t('campaigns.addRecipients', 'Add Recipients') }}
             </Button>
           </template>
@@ -1374,11 +1374,11 @@ onUnmounted(() => {
       <Tabs v-model="addRecipientsTab">
         <TabsList class="w-full">
           <TabsTrigger value="manual" class="flex-1">
-            <UserPlus class="h-4 w-4 mr-1" />
+            <UserPlus class="h-4 w-4 me-1" />
             {{ $t('campaigns.manualEntry', 'Manual Entry') }}
           </TabsTrigger>
           <TabsTrigger value="csv" class="flex-1">
-            <FileSpreadsheet class="h-4 w-4 mr-1" />
+            <FileSpreadsheet class="h-4 w-4 me-1" />
             {{ $t('campaigns.csvUpload', 'CSV Upload') }}
           </TabsTrigger>
         </TabsList>
@@ -1423,7 +1423,7 @@ onUnmounted(() => {
               @click="addRecipients"
               :disabled="isAddingRecipients || !manualInputValidation.isValid"
             >
-              <UserPlus class="h-4 w-4 mr-1" />
+              <UserPlus class="h-4 w-4 me-1" />
               {{ isAddingRecipients ? $t('common.adding', 'Adding...') : $t('campaigns.addRecipients', 'Add Recipients') }}
             </Button>
           </DialogFooter>
@@ -1462,7 +1462,7 @@ onUnmounted(() => {
               @click="addRecipientsFromCSV"
               :disabled="isAddingRecipients || !csvFile"
             >
-              <FileSpreadsheet class="h-4 w-4 mr-1" />
+              <FileSpreadsheet class="h-4 w-4 me-1" />
               {{ isAddingRecipients ? $t('common.importing', 'Importing...') : $t('campaigns.importCSV', 'Import CSV') }}
             </Button>
           </DialogFooter>

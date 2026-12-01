@@ -322,7 +322,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
       <template v-if="!isAdminOrManager" #actions>
         <div class="flex items-center gap-4">
           <div class="text-sm text-white/50 light:text-gray-500">
-            <Users class="h-4 w-4 inline mr-1" />
+            <Users class="h-4 w-4 inline me-1" />
             {{ $t('agentTransfers.waitingInQueue', { count: transfersStore.queueCount }) }}
           </div>
           <Tooltip :disabled="allowQueuePickup">
@@ -334,8 +334,8 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   @click="pickNextTransfer"
                   :disabled="!allowQueuePickup || isPicking || transfersStore.queueCount === 0"
                 >
-                  <Loader2 v-if="isPicking" class="mr-2 h-4 w-4 animate-spin" />
-                  <Play v-else class="mr-2 h-4 w-4" />
+                  <Loader2 v-if="isPicking" class="me-2 h-4 w-4 animate-spin" />
+                  <Play v-else class="me-2 h-4 w-4" />
                   {{ $t('agentTransfers.pickNext') }}
                 </Button>
               </span>
@@ -409,13 +409,13 @@ function formatTimeRemaining(deadline: string | undefined): string {
             <TabsList class="mb-6">
               <TabsTrigger value="my-transfers">
                 {{ $t('agentTransfers.myTransfers') }}
-                <Badge v-if="myTransfers.length > 0" class="ml-2" variant="secondary">
+                <Badge v-if="myTransfers.length > 0" class="ms-2" variant="secondary">
                   {{ myTransfers.length }}
                 </Badge>
               </TabsTrigger>
               <TabsTrigger value="queue">
                 {{ $t('agentTransfers.queue') }}
-                <Badge v-if="queueTransfers.length > 0" class="ml-2" variant="destructive">
+                <Badge v-if="queueTransfers.length > 0" class="ms-2" variant="destructive">
                   {{ queueTransfers.length }}
                 </Badge>
               </TabsTrigger>
@@ -456,7 +456,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                     <template #cell-actions="{ item: transfer }">
                       <div class="space-x-2">
                         <Button size="sm" variant="outline" @click="viewChat(transfer)">
-                          <MessageSquare class="h-4 w-4 mr-1" />
+                          <MessageSquare class="h-4 w-4 me-1" />
                           {{ $t('agentTransfers.chat') }}
                         </Button>
                         <Button
@@ -465,7 +465,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                           @click="openResumeDialog(transfer)"
                           :disabled="isResuming"
                         >
-                          <Play class="h-4 w-4 mr-1" />
+                          <Play class="h-4 w-4 me-1" />
                           {{ $t('agentTransfers.resume') }}
                         </Button>
                       </div>
@@ -525,7 +525,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                     <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
                     <template #cell-team="{ item: transfer }">
                       <Badge variant="outline">
-                        <Users class="h-3 w-3 mr-1" />
+                        <Users class="h-3 w-3 me-1" />
                         {{ getTeamName(transfer.team_id) }}
                       </Badge>
                     </template>
@@ -533,9 +533,9 @@ function formatTimeRemaining(deadline: string | undefined): string {
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
-                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 mr-1" />
-                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 mr-1" />
-                            <CheckCircle2 v-else class="h-3 w-3 mr-1" />
+                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 me-1" />
+                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 me-1" />
+                            <CheckCircle2 v-else class="h-3 w-3 me-1" />
                             {{ getSLABadge(transfer).label }}
                           </Badge>
                         </TooltipTrigger>
@@ -561,11 +561,11 @@ function formatTimeRemaining(deadline: string | undefined): string {
                     <template #cell-actions="{ item: transfer }">
                       <div class="space-x-2">
                         <Button size="sm" variant="outline" @click="openAssignDialog(transfer)">
-                          <UserPlus class="h-4 w-4 mr-1" />
+                          <UserPlus class="h-4 w-4 me-1" />
                           {{ $t('agentTransfers.assign') }}
                         </Button>
                         <Button size="sm" variant="outline" @click="viewChat(transfer)">
-                          <MessageSquare class="h-4 w-4 mr-1" />
+                          <MessageSquare class="h-4 w-4 me-1" />
                           {{ $t('agentTransfers.chat') }}
                         </Button>
                       </div>
@@ -601,14 +601,14 @@ function formatTimeRemaining(deadline: string | undefined): string {
                     <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
                     <template #cell-assignedTo="{ item: transfer }">
                       <Badge v-if="transfer.agent_name" variant="outline">
-                        <User class="h-3 w-3 mr-1" />
+                        <User class="h-3 w-3 me-1" />
                         {{ transfer.agent_name }}
                       </Badge>
                       <Badge v-else variant="destructive">{{ $t('agentTransfers.unassigned') }}</Badge>
                     </template>
                     <template #cell-team="{ item: transfer }">
                       <Badge variant="outline">
-                        <Users class="h-3 w-3 mr-1" />
+                        <Users class="h-3 w-3 me-1" />
                         {{ getTeamName(transfer.team_id) }}
                       </Badge>
                     </template>
@@ -616,9 +616,9 @@ function formatTimeRemaining(deadline: string | undefined): string {
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
-                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 mr-1" />
-                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 mr-1" />
-                            <CheckCircle2 v-else class="h-3 w-3 mr-1" />
+                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 me-1" />
+                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 me-1" />
+                            <CheckCircle2 v-else class="h-3 w-3 me-1" />
                             {{ getSLABadge(transfer).label }}
                           </Badge>
                         </TooltipTrigger>
@@ -695,7 +695,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                         @click="transfersStore.loadMoreHistory()"
                         :disabled="isLoadingHistory"
                       >
-                        <Loader2 v-if="isLoadingHistory" class="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 v-if="isLoadingHistory" class="h-4 w-4 me-2 animate-spin" />
                         {{ $t('agentTransfers.loadMore') }}
                       </Button>
                     </div>
@@ -760,7 +760,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
         <DialogFooter>
           <Button variant="outline" size="sm" @click="assignDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button size="sm" @click="assignTransfer" :disabled="isAssigning">
-            <Loader2 v-if="isAssigning" class="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 v-if="isAssigning" class="me-2 h-4 w-4 animate-spin" />
             {{ $t('agentTransfers.save') }}
           </Button>
         </DialogFooter>

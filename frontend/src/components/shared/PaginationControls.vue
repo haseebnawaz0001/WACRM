@@ -56,7 +56,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === 1"
         @click="goToPage(1)"
       >
-        <ChevronsLeft class="h-4 w-4" />
+        <ChevronsLeft class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <Button
         variant="outline"
@@ -65,7 +65,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === 1"
         @click="goToPage(currentPage - 1)"
       >
-        <ChevronLeft class="h-4 w-4" />
+        <ChevronLeft class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <div class="flex items-center gap-1 mx-2">
         <template v-for="(page, index) in pageNumbers" :key="index">
@@ -88,7 +88,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === totalPages"
         @click="goToPage(currentPage + 1)"
       >
-        <ChevronRight class="h-4 w-4" />
+        <ChevronRight class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <Button
         variant="outline"
@@ -97,7 +97,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === totalPages"
         @click="goToPage(totalPages)"
       >
-        <ChevronsRight class="h-4 w-4" />
+        <ChevronsRight class="h-4 w-4 rtl:rotate-180" />
       </Button>
     </div>
   </div>

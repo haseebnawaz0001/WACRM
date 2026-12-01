@@ -263,7 +263,7 @@ onMounted(() => fetchFields())
     >
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="openCreate">
-          <Plus class="h-4 w-4 mr-2" />{{ $t('contactFields.addField') }}
+          <Plus class="h-4 w-4 me-2" />{{ $t('contactFields.addField') }}
         </Button>
       </template>
     </PageHeader>

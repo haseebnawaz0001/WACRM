@@ -136,7 +136,7 @@ watch(open, isOpen => {
           @select="go(`/inbox/${contact.id}`)"
         >
           <span class="truncate">{{ contact.name }}</span>
-          <span class="ml-2 truncate text-xs text-muted-foreground">{{ contact.phone }}</span>
+          <span class="ms-2 truncate text-xs text-muted-foreground">{{ contact.phone }}</span>
         </CommandItem>
       </CommandGroup>
 

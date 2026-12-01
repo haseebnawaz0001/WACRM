@@ -248,7 +248,7 @@ async function confirmDelete() {
              hand is the fallback. -->
         <RouterLink to="/settings/accounts/new">
           <Button :variant="whatsappConfig?.app_id && whatsappConfig?.config_id ? 'outline' : 'default'" size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('accounts.addAccount') }}
           </Button>
         </RouterLink>
@@ -259,8 +259,8 @@ async function confirmDelete() {
           :disabled="isConnectingFB"
           class="bg-facebook hover:bg-facebook-hover text-white border-none shadow-none"
         >
-          <Loader2 v-if="isConnectingFB" class="h-4 w-4 mr-2 animate-spin" />
-          <Facebook v-else class="h-4 w-4 mr-2" />
+          <Loader2 v-if="isConnectingFB" class="h-4 w-4 me-2 animate-spin" />
+          <Facebook v-else class="h-4 w-4 me-2" />
           {{ $t('accounts.connectFacebook') }}
         </Button>
       </template>
@@ -302,13 +302,13 @@ async function confirmDelete() {
                       :disabled="isConnectingFB || !isFBSDKLoaded"
                       class="bg-facebook hover:bg-facebook-hover text-white border-none shadow-none"
                     >
-                      <Facebook v-if="!isConnectingFB" class="mr-2 h-5 w-5" />
-                      <Loader2 v-else class="mr-2 h-5 w-5 animate-spin" />
+                      <Facebook v-if="!isConnectingFB" class="me-2 h-5 w-5" />
+                      <Loader2 v-else class="me-2 h-5 w-5 animate-spin" />
                       {{ $t('accounts.connectFacebook') }}
                     </Button>
                     <RouterLink to="/settings/accounts/new">
                       <Button variant="outline" size="lg">
-                        <Plus class="mr-2 h-5 w-5" />
+                        <Plus class="me-2 h-5 w-5" />
                         {{ $t('accounts.addAccount') }}
                       </Button>
                     </RouterLink>
@@ -335,10 +335,10 @@ async function confirmDelete() {
                 <template #cell-defaults="{ item: account }">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <Badge v-if="account.is_default_incoming" variant="outline" class="text-[10px]">
-                      <Check class="h-2.5 w-2.5 mr-0.5" /> {{ $t('accounts.incoming') }}
+                      <Check class="h-2.5 w-2.5 me-0.5" /> {{ $t('accounts.incoming') }}
                     </Badge>
                     <Badge v-if="account.is_default_outgoing" variant="outline" class="text-[10px]">
-                      <Check class="h-2.5 w-2.5 mr-0.5" /> {{ $t('accounts.outgoing') }}
+                      <Check class="h-2.5 w-2.5 me-0.5" /> {{ $t('accounts.outgoing') }}
                     </Badge>
                   </div>
                 </template>
@@ -407,7 +407,7 @@ async function confirmDelete() {
             class="relative group cursor-pointer flex flex-col p-5 rounded-sm border border-emerald-500/20 bg-[#141419] hover:bg-[#181822] hover:border-emerald-500/50 hover:shadow-[0_0_20px_rgba(16,185,129,0.1)] light:bg-gray-50/50 light:border-emerald-200 light:hover:bg-gray-100/70 light:hover:border-emerald-400 light:hover:shadow-[0_0_20px_rgba(16,185,129,0.05)] transition-all duration-300 overflow-hidden"
           >
             <!-- Badge -->
-            <div class="absolute top-3 right-3">
+            <div class="absolute top-3 end-3">
               <span class="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium light:bg-emerald-50 light:text-emerald-600 light:border-emerald-200">
                 {{ $t('accounts.coexistenceRecommend') }}
               </span>
@@ -436,7 +436,7 @@ async function confirmDelete() {
             class="relative group cursor-pointer flex flex-col p-5 rounded-sm border border-[#222227] bg-[#141419] hover:bg-[#181822] hover:border-blue-500/50 hover:shadow-[0_0_20px_rgba(59,130,246,0.1)] light:bg-gray-50/50 light:border-gray-200 light:hover:bg-gray-100/70 light:hover:border-blue-400 light:hover:shadow-[0_0_20px_rgba(59,130,246,0.05)] transition-all duration-300 overflow-hidden"
           >
             <!-- Badge -->
-            <div class="absolute top-3 right-3">
+            <div class="absolute top-3 end-3">
               <span class="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/20 px-2 py-0.5 rounded-full font-medium light:bg-blue-50 light:text-blue-600 light:border-blue-200">
                 {{ $t('accounts.classicRecommend') }}
               </span>

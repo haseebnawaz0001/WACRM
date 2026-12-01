@@ -232,7 +232,7 @@ const handleLogout = async () => {
     <a href="#main-content" class="skip-link">{{ $t('nav.skipToMain') }}</a>
 
     <!-- Mobile header -->
-    <header class="fixed top-0 left-0 right-0 z-50 flex h-12 items-center justify-between border-b border-white/[0.08] light:border-gray-200 bg-[#0a0a0b]/95 light:bg-white/95 backdrop-blur-sm px-3 md:hidden">
+    <header class="fixed top-0 start-0 end-0 z-50 flex h-12 items-center justify-between border-b border-white/[0.08] light:border-gray-200 bg-[#0a0a0b]/95 light:bg-white/95 backdrop-blur-sm px-3 md:hidden">
       <RouterLink to="/" class="flex items-center gap-2">
         <div class="h-7 w-7 rounded-lg bg-primary flex items-center justify-center">
           <MessageSquare class="h-4 w-4 text-white" />
@@ -266,17 +266,17 @@ const handleLogout = async () => {
       id="app-sidebar"
       ref="sidebarRef"
       :class="[
-        'flex flex-col border-r border-white/[0.08] light:border-gray-200 bg-[#0a0a0b] light:bg-white transition-[width,transform,visibility] duration-300 ease-out',
-        'fixed inset-y-0 left-0 z-40 md:relative',
+        'flex flex-col border-e border-white/[0.08] light:border-gray-200 bg-[#0a0a0b] light:bg-white transition-[width,transform,visibility] duration-300 ease-out',
+        'fixed inset-y-0 start-0 z-40 md:relative',
         'transform md:transform-none',
         // invisible while slid off-screen so keyboard focus can't land in a hidden menu
-        isMobileMenuOpen ? 'translate-x-0' : 'max-md:invisible -translate-x-full md:translate-x-0',
+        isMobileMenuOpen ? 'translate-x-0' : 'max-md:invisible -translate-x-full rtl:translate-x-full md:translate-x-0 rtl:md:translate-x-0',
         isCollapsed ? 'w-64 md:w-16' : 'w-64'
       ]"
     >
       <!-- Logo row: same height as page headers so the dividers line up. Hidden on mobile (the top bar carries it). -->
       <div class="hidden md:block border-b border-white/[0.08] light:border-gray-200">
-        <div :class="['flex h-16 items-center', isCollapsed ? 'justify-center' : 'justify-between pl-3 pr-2']">
+        <div :class="['flex h-16 items-center', isCollapsed ? 'justify-center' : 'justify-between ps-3 pe-2']">
           <RouterLink
             to="/"
             class="sidebar-link flex items-center gap-2 rounded-sm p-0.5"
@@ -299,7 +299,7 @@ const handleLogout = async () => {
             aria-expanded="true"
             @click="toggleSidebar"
           >
-            <ChevronLeft class="h-3.5 w-3.5" />
+            <ChevronLeft class="h-3.5 w-3.5 rtl:rotate-180" />
           </Button>
         </div>
       </div>
@@ -309,13 +309,13 @@ const handleLogout = async () => {
         v-if="isCollapsed"
         variant="outline"
         size="icon"
-        class="hidden md:flex absolute -right-3 top-5 z-10 h-6 w-6 rounded-full border-white/[0.12] bg-[#0a0a0b] text-white/60 shadow-md hover:bg-[#161617] hover:text-white light:border-gray-200 light:bg-white light:text-gray-500 light:hover:bg-gray-50 light:hover:text-gray-900"
+        class="hidden md:flex absolute -end-3 top-5 z-10 h-6 w-6 rounded-full border-white/[0.12] bg-[#0a0a0b] text-white/60 shadow-md hover:bg-[#161617] hover:text-white light:border-gray-200 light:bg-white light:text-gray-500 light:hover:bg-gray-50 light:hover:text-gray-900"
         :aria-label="$t('nav.expandSidebar')"
         aria-controls="app-sidebar"
         aria-expanded="false"
         @click="toggleSidebar"
       >
-        <ChevronRight class="h-3 w-3" />
+        <ChevronRight class="h-3 w-3 rtl:rotate-180" />
       </Button>
 
       <!-- Mobile logo spacer -->
@@ -340,7 +340,7 @@ const handleLogout = async () => {
           <span :class="isCollapsed && 'md:sr-only'">{{ $t('nav.search') }}</span>
           <kbd
             v-if="!isCollapsed"
-            class="ml-auto hidden shrink-0 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-sans text-[10px] font-medium text-white/50 md:block light:border-gray-200 light:bg-white light:text-gray-400"
+            class="ms-auto hidden shrink-0 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-sans text-[10px] font-medium text-white/50 md:block light:border-gray-200 light:bg-white light:text-gray-400"
           >&#8984;K</kbd>
         </button>
       </div>

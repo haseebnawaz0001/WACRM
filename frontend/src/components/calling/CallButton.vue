@@ -121,13 +121,13 @@ async function handleCall() {
         <!-- Permission status badge (pending/declined only) -->
         <span
           v-if="permission?.status === 'pending'"
-          class="absolute -top-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-yellow-500 text-white"
+          class="absolute -top-0.5 -end-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-yellow-500 text-white"
         >
           <Clock class="h-2 w-2" />
         </span>
         <span
           v-else-if="permission?.status === 'declined'"
-          class="absolute -top-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-white"
+          class="absolute -top-0.5 -end-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-white"
         >
           <X class="h-2 w-2" />
         </span>

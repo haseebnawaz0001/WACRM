@@ -192,7 +192,7 @@ function closeDialog() {
       <div class="flex justify-end gap-2">
         <Button variant="outline" @click="closeDialog">{{ $t('common.cancel') }}</Button>
         <Button @click="saveContact" :disabled="isSubmitting">
-          <Loader2 v-if="isSubmitting" class="h-4 w-4 mr-2 animate-spin" />
+          <Loader2 v-if="isSubmitting" class="h-4 w-4 me-2 animate-spin" />
           {{ $t('common.create') }}
         </Button>
       </div>

@@ -248,7 +248,7 @@ onMounted(() => fetchTypes())
     >
       <template #actions>
         <Button v-if="canManage" size="sm" @click="openCreate">
-          <Plus class="h-4 w-4 mr-2" />{{ $t('taskTypes.addType') }}
+          <Plus class="h-4 w-4 me-2" />{{ $t('taskTypes.addType') }}
         </Button>
       </template>
     </PageHeader>

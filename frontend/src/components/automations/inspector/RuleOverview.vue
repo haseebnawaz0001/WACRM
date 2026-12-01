@@ -87,7 +87,7 @@ watch(() => props.description, v => { note.value = v })
           :key="i"
           :style="paragraph.depth ? { marginInlineStart: `${(paragraph.depth - 1) * 14}px` } : undefined"
           :class="[
-            paragraph.depth ? 'border-l-2 border-white/10 pl-3 light:border-gray-200' : '',
+            paragraph.depth ? 'border-s-2 border-white/10 ps-3 light:border-gray-200' : '',
             paragraph.muted ? 'text-xs leading-5 text-muted-foreground' : ''
           ]"
         >
@@ -128,7 +128,7 @@ watch(() => props.description, v => { note.value = v })
         <li v-for="p in problems" :key="p.id + p.message">
           <button
             type="button"
-            class="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left hover:bg-white/[0.05] light:hover:bg-gray-50"
+            class="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-start hover:bg-white/[0.05] light:hover:bg-gray-50"
             @click="emit('select', p.id)"
           >
             <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-400 light:text-amber-600" />
@@ -136,7 +136,7 @@ watch(() => props.description, v => { note.value = v })
               <span class="block text-sm font-medium">{{ p.title }}</span>
               <span class="block text-xs text-muted-foreground">{{ p.message }}</span>
             </span>
-            <ChevronRight class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <ChevronRight class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground rtl:rotate-180" />
           </button>
         </li>
       </ul>

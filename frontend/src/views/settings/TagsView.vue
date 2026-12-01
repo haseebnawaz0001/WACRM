@@ -135,7 +135,7 @@ async function confirmDelete() {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('tags.title')" :description="$t('tags.subtitle')" :icon="Tags">
       <template #actions>
-        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('tags.addTag') }}</Button>
+        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('tags.addTag') }}</Button>
       </template>
     </PageHeader>
 
@@ -194,7 +194,7 @@ async function confirmDelete() {
                 </template>
                 <template #empty-action>
                   <Button variant="outline" size="sm" @click="openCreateDialog">
-                    <Plus class="h-4 w-4 mr-2" />
+                    <Plus class="h-4 w-4 me-2" />
                     {{ $t('tags.addTag') }}
                   </Button>
                 </template>

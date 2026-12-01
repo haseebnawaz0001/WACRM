@@ -303,7 +303,7 @@ onUnmounted(() => {
           <Settings2 class="h-4 w-4" />
         </Button>
         <Button v-if="canWrite" size="sm" @click="showCreate = true">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('pipeline.newObject', { object: objectSingular }) }}
         </Button>
       </template>

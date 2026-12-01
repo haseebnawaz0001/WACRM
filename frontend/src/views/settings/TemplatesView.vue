@@ -303,13 +303,13 @@ function getHeaderIcon(type: string) {
     <PageHeader :title="$t('templates.title')" :description="$t('templates.subtitle')" :icon="FileText">
       <template #actions>
         <Button variant="outline" size="sm" @click="syncTemplates" :disabled="isSyncing || !selectedAccount || selectedAccount === 'all'">
-          <Loader2 v-if="isSyncing" class="h-4 w-4 mr-2 animate-spin" />
-          <RefreshCw v-else class="h-4 w-4 mr-2" />
+          <Loader2 v-if="isSyncing" class="h-4 w-4 me-2 animate-spin" />
+          <RefreshCw v-else class="h-4 w-4 me-2" />
           {{ $t('templates.syncFromMeta') }}
         </Button>
         <RouterLink to="/templates/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('templates.createTemplate') }}
           </Button>
         </RouterLink>
@@ -420,12 +420,12 @@ function getHeaderIcon(type: string) {
                 <template #empty-action>
                   <div class="flex items-center justify-center gap-2">
                     <Button variant="outline" size="sm" @click="syncTemplates" :disabled="!selectedAccount || selectedAccount === 'all'">
-                      <RefreshCw class="h-4 w-4 mr-2" />
+                      <RefreshCw class="h-4 w-4 me-2" />
                       {{ $t('templates.syncFromMeta') }}
                     </Button>
                     <RouterLink to="/templates/new">
                       <Button variant="outline" size="sm">
-                        <Plus class="h-4 w-4 mr-2" />
+                        <Plus class="h-4 w-4 me-2" />
                         {{ $t('templates.createTemplate') }}
                       </Button>
                     </RouterLink>

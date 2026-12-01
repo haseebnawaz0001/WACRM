@@ -813,3 +813,16 @@ html.light .sidebar-scroll ::-webkit-scrollbar-thumb,
 .light .sidebar-scroll::-webkit-scrollbar-thumb {
   background: hsl(0 0% 0% / 0.15);
 }
+
+/*
+ * Right-to-left (I18N-02). Tailwind 3's space-x-* and divide-x-* set physical
+ * left/right margins and borders, so in Arabic the gap would sit on the wrong
+ * side of each child. Flipping their "reverse" switch under dir="rtl" mirrors
+ * every one of them without touching the call sites.
+ */
+[dir='rtl'] [class*='space-x-'] > :not([hidden]) ~ :not([hidden]) {
+  --tw-space-x-reverse: 1;
+}
+[dir='rtl'] [class*='divide-x'] > :not([hidden]) ~ :not([hidden]) {
+  --tw-divide-x-reverse: 1;
+}

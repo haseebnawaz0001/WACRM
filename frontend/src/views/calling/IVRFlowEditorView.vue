@@ -444,7 +444,7 @@ onMounted(() => {
           {{ t('calling.outgoingEnd') }}
         </label>
         <Button :disabled="saving" size="sm" @click="saveFlow">
-          <Save class="h-4 w-4 mr-1" />
+          <Save class="h-4 w-4 me-1" />
           {{ saving ? t('calling.flowSaving') : t('calling.flowSave') }}
         </Button>
       </template>
@@ -501,7 +501,7 @@ onMounted(() => {
       </div>
 
       <!-- Right Panel -->
-      <div class="w-[420px] min-w-0 border-l bg-background shrink-0 flex flex-col overflow-hidden">
+      <div class="w-[420px] min-w-0 border-s bg-background shrink-0 flex flex-col overflow-hidden">
         <!-- Node Properties (when a node is selected) -->
         <div v-if="selectedIVRNode" class="flex-1 overflow-y-auto">
           <IVRNodeProperties

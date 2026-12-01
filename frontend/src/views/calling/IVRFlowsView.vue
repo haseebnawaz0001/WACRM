@@ -210,11 +210,11 @@ onMounted(async () => {
     <PageHeader :title="t('calling.ivrFlows')" :description="t('calling.ivrFlowsDesc')" :icon="Workflow">
       <template #actions>
         <Button variant="outline" size="sm" @click="loadFlows()">
-          <RefreshCw class="h-4 w-4 mr-2" />
+          <RefreshCw class="h-4 w-4 me-2" />
           {{ t('common.refresh') }}
         </Button>
         <Button size="sm" @click="openCreate">
-          <Plus class="h-4 w-4 mr-2" />
+          <Plus class="h-4 w-4 me-2" />
           {{ t('calling.createFlow') }}
         </Button>
       </template>
@@ -352,7 +352,7 @@ onMounted(async () => {
         <DialogFooter>
           <Button variant="outline" @click="showCreateDialog = false">{{ t('common.cancel') }}</Button>
           <Button :disabled="saving" @click="createFlow">
-            <span v-if="saving" class="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
+            <span v-if="saving" class="animate-spin rounded-full h-4 w-4 border-b-2 border-white me-2" />
             {{ t('common.create') }}
           </Button>
         </DialogFooter>

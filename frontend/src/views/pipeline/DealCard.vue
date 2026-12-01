@@ -39,7 +39,7 @@ const name = computed(() => props.deal.contact_name || props.deal.contact_phone 
 <template>
   <div
     class="group cursor-grab rounded-lg border bg-card p-3 shadow-sm transition hover:shadow-md active:cursor-grabbing"
-    :class="deal.rotting ? 'border-l-4 border-l-amber-500' : ''"
+    :class="deal.rotting ? 'border-s-4 border-s-amber-500' : ''"
     tabindex="0"
     role="button"
     :aria-label="deal.title"

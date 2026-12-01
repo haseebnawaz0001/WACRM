@@ -638,7 +638,7 @@ const chartOptions = barLineOptions()
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm" role="combobox" :aria-expanded="accountComboboxOpen" class="w-[180px] justify-between">
                 <span class="truncate">{{ selectedAccountName }}</span>
-                <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                <ChevronsUpDown class="ms-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
             <PopoverContent class="w-[180px] p-0">
@@ -651,7 +651,7 @@ const chartOptions = barLineOptions()
                       value="all"
                       @select="() => { selectedAccountId = 'all'; accountComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAccountId === 'all' ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAccountId === 'all' ? 'opacity-100' : 'opacity-0']" />
                       {{ $t('metaInsights.allAccounts') }}
                     </CommandItem>
                     <CommandItem
@@ -660,7 +660,7 @@ const chartOptions = barLineOptions()
                       :value="account.name"
                       @select="() => { selectedAccountId = account.id; accountComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAccountId === account.id ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAccountId === account.id ? 'opacity-100' : 'opacity-0']" />
                       {{ account.name }}
                     </CommandItem>
                   </CommandGroup>
@@ -714,19 +714,19 @@ const chartOptions = barLineOptions()
         <Tabs v-if="!error" v-model="activeTab" class="w-full">
           <TabsList class="grid w-full grid-cols-4 lg:w-auto lg:inline-flex">
             <TabsTrigger value="analytics">
-              <MessageSquare class="h-4 w-4 lg:mr-2" />
+              <MessageSquare class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.messaging') }}</span>
             </TabsTrigger>
             <TabsTrigger value="pricing_analytics">
-              <Wallet class="h-4 w-4 lg:mr-2" />
+              <Wallet class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.pricing') }}</span>
             </TabsTrigger>
             <TabsTrigger value="template_analytics">
-              <FileText class="h-4 w-4 lg:mr-2" />
+              <FileText class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.templates') }}</span>
             </TabsTrigger>
             <TabsTrigger value="call_analytics">
-              <Phone class="h-4 w-4 lg:mr-2" />
+              <Phone class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.calls') }}</span>
             </TabsTrigger>
           </TabsList>
@@ -931,9 +931,9 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div v-for="(data, country) in group.agg.byCountry" :key="country" class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100 last:border-0">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ country }}</span>
-                          <div class="text-right">
+                          <div class="text-end">
                             <span class="font-semibold text-white light:text-gray-900">{{ formatNumber((data as {volume: number, cost: number}).volume) }} {{ $t('metaInsights.msgs') }}</span>
-                            <span class="text-white/50 light:text-gray-500 ml-2">{{ formatCurrency((data as {volume: number, cost: number}).cost, group.currency) }}</span>
+                            <span class="text-white/50 light:text-gray-500 ms-2">{{ formatCurrency((data as {volume: number, cost: number}).cost, group.currency) }}</span>
                           </div>
                         </div>
                       </div>
@@ -1063,11 +1063,11 @@ const chartOptions = barLineOptions()
                         <CardDescription>{{ $t('metaInsights.performanceByTemplate') }}</CardDescription>
                       </div>
                       <div class="relative w-full sm:w-64">
-                        <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/50 light:text-gray-400" />
+                        <Search class="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/50 light:text-gray-400" />
                         <Input
                           v-model="templateSearchQuery"
                           :placeholder="$t('metaInsights.searchTemplates')"
-                          class="pl-9"
+                          class="ps-9"
                         />
                       </div>
                     </div>

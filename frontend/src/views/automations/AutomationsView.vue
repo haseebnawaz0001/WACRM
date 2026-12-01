@@ -171,7 +171,7 @@ async function useRecipe(key: string) {
     <PageHeader :title="t('automations.title')" :description="t('automations.description')" :icon="Zap">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="router.push('/automations/new')">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('automations.new') }}
         </Button>
       </template>
@@ -193,7 +193,7 @@ async function useRecipe(key: string) {
             <li v-for="recipe in suggestions" :key="recipe.key">
               <button
                 type="button"
-                class="group flex w-full items-center gap-4 px-4 py-3.5 text-left hover:bg-white/[0.03] light:hover:bg-gray-50"
+                class="group flex w-full items-center gap-4 px-4 py-3.5 text-start hover:bg-white/[0.03] light:hover:bg-gray-50"
                 @click="useRecipe(recipe.key)"
               >
                 <span :class="['flex h-8 w-8 shrink-0 items-center justify-center rounded-md', toneTile.trigger]">
@@ -203,7 +203,7 @@ async function useRecipe(key: string) {
                   <span class="block text-sm font-medium">{{ t(`automations.recipes.${recipe.key}.name`) }}</span>
                   <span class="block text-xs text-muted-foreground">{{ t(`automations.recipes.${recipe.key}.summary`) }}</span>
                 </span>
-                <ArrowRight class="h-4 w-4 shrink-0 text-white/25 group-hover:text-white/70 light:text-gray-300 light:group-hover:text-gray-600" />
+                <ArrowRight class="h-4 w-4 shrink-0 text-white/25 group-hover:text-white/70 light:text-gray-300 light:group-hover:text-gray-600 rtl:rotate-180" />
               </button>
             </li>
           </ul>
@@ -221,7 +221,7 @@ async function useRecipe(key: string) {
             <span :class="['flex h-9 w-9 shrink-0 items-center justify-center rounded-md', toneTile.trigger]">
               <component :is="triggerDef(rule.trigger_type)?.icon || Zap" class="h-4 w-4" />
             </span>
-            <button type="button" class="min-w-0 flex-1 basis-64 text-left" @click="router.push(`/automations/${rule.id}`)">
+            <button type="button" class="min-w-0 flex-1 basis-64 text-start" @click="router.push(`/automations/${rule.id}`)">
               <span class="flex items-center gap-2">
                 <span class="truncate text-sm font-medium">{{ rule.name }}</span>
                 <Split v-if="hasKind(rule, CONDITION)" class="h-3.5 w-3.5 shrink-0 text-amber-400/80 light:text-amber-600" :aria-label="t('automations.list.hasQuestion')" />
@@ -229,13 +229,13 @@ async function useRecipe(key: string) {
               </span>
               <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
                 <span class="truncate">{{ summary(rule).when }}</span>
-                <ArrowRight class="h-3 w-3 shrink-0 opacity-60" />
+                <ArrowRight class="h-3 w-3 shrink-0 opacity-60 rtl:rotate-180" />
                 <span class="truncate">{{ summary(rule).then }}</span>
               </span>
             </button>
 
             <div class="flex items-center gap-4">
-              <div class="hidden w-40 text-right sm:block">
+              <div class="hidden w-40 text-end sm:block">
                 <StatusDot :label="status(rule).label" :tone="status(rule).tone" class="justify-end text-xs" />
                 <p class="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                   {{ relative(rule.last_run_at) }}<template v-if="rule.stats?.runs_24h"> · {{ t('automations.runs24h', { count: rule.stats.runs_24h }) }}</template>

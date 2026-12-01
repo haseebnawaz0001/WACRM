@@ -169,7 +169,7 @@ const destinations = computed(() => [
             :disabled="isToggling"
             :class="settings.enabled ? 'border-red-500/50 text-red-400 hover:bg-red-500/10' : 'border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10'"
           >
-            <Power class="h-4 w-4 mr-2" />
+            <Power class="h-4 w-4 me-2" />
             {{ settings.enabled ? $t('chatbot.disable') : $t('chatbot.enable') }}
           </Button>
       </template>
@@ -236,7 +236,7 @@ const destinations = computed(() => [
               <p class="truncate text-sm text-muted-foreground">{{ d.desc }}</p>
             </div>
             <span class="shrink-0 text-sm tabular-nums text-muted-foreground">{{ d.count }}</span>
-            <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />
           </RouterLink>
         </div>
 
@@ -250,7 +250,7 @@ const destinations = computed(() => [
               </div>
               <RouterLink to="/settings/chatbot">
                 <Button variant="outline" size="sm">
-                  <Settings class="h-4 w-4 mr-2" />
+                  <Settings class="h-4 w-4 me-2" />
                   {{ $t('chatbot.editSettings') }}
                 </Button>
               </RouterLink>

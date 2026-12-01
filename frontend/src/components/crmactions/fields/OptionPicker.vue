@@ -170,7 +170,7 @@ async function scrollActive() {
               v-if="!disabled"
               role="button"
               tabindex="-1"
-              class="-mr-0.5 rounded-full p-0.5 opacity-60 hover:opacity-100"
+              class="-me-0.5 rounded-full p-0.5 opacity-60 hover:opacity-100"
               :aria-label="t('automations.picker.remove', { name: labelOf(value) })"
               @click.stop="remove(value)"
             >
@@ -180,7 +180,7 @@ async function scrollActive() {
         </template>
         <span v-else-if="selected.length" class="min-w-0 flex-1 truncate">{{ labelOf(selected[0]) }}</span>
         <span v-else :class="['min-w-0 flex-1 truncate', PLACEHOLDER]">{{ placeholder || t('automations.picker.choose') }}</span>
-        <span class="ml-auto flex shrink-0 items-center gap-1">
+        <span class="ms-auto flex shrink-0 items-center gap-1">
           <span
             v-if="clearable && !multiple && selected.length && !disabled"
             role="button"
@@ -215,7 +215,7 @@ async function scrollActive() {
           role="option"
           :data-active="active === 0"
           :aria-selected="false"
-          class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm data-[active=true]:bg-accent"
+          class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm data-[active=true]:bg-accent"
           @mouseenter="active = 0"
           @click="create"
         >
@@ -232,7 +232,7 @@ async function scrollActive() {
             role="option"
             :data-active="active === row.index"
             :aria-selected="selected.includes(row.option.value)"
-            class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm data-[active=true]:bg-accent"
+            class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm data-[active=true]:bg-accent"
             @mouseenter="active = row.index"
             @click="choose(row.option.value)"
           >

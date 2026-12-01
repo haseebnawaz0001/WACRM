@@ -646,18 +646,18 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
         <Button v-if="!isNew" variant="outline" size="sm" @click="isPreviewOpen = true">
-          <Eye class="h-4 w-4 mr-1" /> {{ $t('templates.preview', 'Preview') }}
+          <Eye class="h-4 w-4 me-1" /> {{ $t('templates.preview', 'Preview') }}
         </Button>
         <Button v-if="canPublish" variant="outline" size="sm" @click="publishDialogOpen = true" :disabled="isPublishing">
-          <Loader2 v-if="isPublishing" class="h-4 w-4 mr-1 animate-spin" />
-          <Send v-else class="h-4 w-4 mr-1" />
+          <Loader2 v-if="isPublishing" class="h-4 w-4 me-1 animate-spin" />
+          <Send v-else class="h-4 w-4 me-1" />
           {{ template?.meta_template_id ? $t('templates.republish', 'Republish') : $t('templates.publish', 'Publish') }}
         </Button>
         <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>
@@ -761,7 +761,7 @@ onMounted(async () => {
                 :accept="getAcceptedFileTypes()"
                 :disabled="!canWrite || !isEditable"
                 @change="onHeaderMediaFileChange"
-                class="w-full text-sm file:mr-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer"
+                class="w-full text-sm file:me-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer"
               />
             </div>
             <Button
@@ -770,8 +770,8 @@ onMounted(async () => {
               @click="uploadHeaderMedia"
               :disabled="!headerMediaFile || headerMediaUploading"
             >
-              <Loader2 v-if="headerMediaUploading" class="h-3.5 w-3.5 mr-1 animate-spin" />
-              <Upload v-else class="h-3.5 w-3.5 mr-1" />
+              <Loader2 v-if="headerMediaUploading" class="h-3.5 w-3.5 me-1 animate-spin" />
+              <Upload v-else class="h-3.5 w-3.5 me-1" />
               {{ $t('templates.uploadMedia', 'Upload') }}
             </Button>
           </div>
@@ -848,7 +848,7 @@ onMounted(async () => {
               />
               <Label for="code-expiration" class="text-xs cursor-pointer">{{ $t('templates.addCodeExpiration', 'Add expiration time for the code') }}</Label>
             </div>
-            <div v-if="form.code_expiration_minutes > 0" class="flex items-center gap-2 ml-6">
+            <div v-if="form.code_expiration_minutes > 0" class="flex items-center gap-2 ms-6">
               <Input
                 type="number"
                 :model-value="form.code_expiration_minutes"
@@ -860,7 +860,7 @@ onMounted(async () => {
               />
               <span class="text-xs text-muted-foreground">{{ $t('templates.expirationMinutesRange') }}</span>
             </div>
-            <p v-if="form.code_expiration_minutes > 0" class="text-xs text-muted-foreground ml-6">
+            <p v-if="form.code_expiration_minutes > 0" class="text-xs text-muted-foreground ms-6">
               {{ $t('templates.expirationFooterPreview', { minutes: form.code_expiration_minutes }) }}
             </p>
           </div>
@@ -896,7 +896,7 @@ onMounted(async () => {
                   type="button" variant="outline" size="xs" class="h-6 text-xs"
                   @click="addSupportedApp"
                 >
-                  <Plus class="h-3 w-3 mr-1" /> {{ $t('templates.addApp') }}
+                  <Plus class="h-3 w-3 me-1" /> {{ $t('templates.addApp') }}
                 </Button>
               </div>
               <div v-for="(app, i) in form.buttons[0]?.supported_apps || []" :key="i" class="flex items-end gap-2">
@@ -929,7 +929,7 @@ onMounted(async () => {
                   type="button" variant="outline" size="xs" class="h-6 text-xs"
                   @click="addSupportedApp"
                 >
-                  <Plus class="h-3 w-3 mr-1" /> {{ $t('templates.addApp') }}
+                  <Plus class="h-3 w-3 me-1" /> {{ $t('templates.addApp') }}
                 </Button>
               </div>
               <div v-for="(app, i) in form.buttons[0]?.supported_apps || []" :key="i" class="flex items-end gap-2">
@@ -998,7 +998,7 @@ onMounted(async () => {
               @click="addButton"
               :disabled="form.buttons.length >= 3"
             >
-              <Plus class="h-3 w-3 mr-1" />
+              <Plus class="h-3 w-3 me-1" />
               {{ $t('templates.addButton', 'Add') }}
             </Button>
           </div>

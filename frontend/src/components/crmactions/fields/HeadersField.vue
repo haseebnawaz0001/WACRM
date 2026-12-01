@@ -60,7 +60,7 @@ function remove(index: number) {
       </Button>
     </div>
     <Button v-if="!disabled" variant="outline" size="sm" class="h-8" @click="add">
-      <Plus class="mr-1.5 h-3.5 w-3.5" />
+      <Plus class="me-1.5 h-3.5 w-3.5" />
       {{ t('automations.fields.addHeader') }}
     </Button>
   </div>

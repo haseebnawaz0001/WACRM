@@ -105,7 +105,7 @@ onMounted(fetchCandidates)
     >
       <template #actions>
         <Button v-if="canReview" size="sm" variant="outline" :disabled="isScanning" @click="scan">
-          <RefreshCw class="mr-1.5 h-4 w-4" :class="isScanning ? 'animate-spin' : ''" />
+          <RefreshCw class="me-1.5 h-4 w-4" :class="isScanning ? 'animate-spin' : ''" />
           {{ t('duplicates.scan') }}
         </Button>
       </template>
@@ -139,7 +139,7 @@ onMounted(fetchCandidates)
                 >
                   {{ t(`duplicates.reasons.${reason}`, reason) }}
                 </Badge>
-                <span class="ml-auto text-xs text-muted-foreground">
+                <span class="ms-auto text-xs text-muted-foreground">
                   {{ formatDate(candidate.detected_at) }}
                 </span>
               </div>
@@ -175,7 +175,7 @@ onMounted(fetchCandidates)
               </div>
 
               <Button v-if="canReview" variant="ghost" size="sm" @click="dismiss(candidate)">
-                <X class="mr-1.5 h-4 w-4" />
+                <X class="me-1.5 h-4 w-4" />
                 {{ t('duplicates.notTheSame') }}
               </Button>
             </CardContent>

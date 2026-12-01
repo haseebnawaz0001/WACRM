@@ -2431,7 +2431,7 @@ async function sendMediaMessage() {
     <!-- Contacts List (on mobile it takes the full width until a conversation is open) -->
     <div
       :class="[
-        'w-full md:w-80 shrink-0 border-r border-white/[0.08] light:border-gray-200 flex-col bg-[#0a0a0b] light:bg-white',
+        'w-full md:w-80 shrink-0 border-e border-white/[0.08] light:border-gray-200 flex-col bg-[#0a0a0b] light:bg-white',
         contactsStore.currentContact ? 'hidden md:flex' : 'flex'
       ]"
     >
@@ -2439,12 +2439,12 @@ async function sendMediaMessage() {
       <div class="border-b border-white/[0.08] light:border-gray-200">
         <div class="flex h-16 items-center gap-1.5 px-3">
           <div class="relative flex-1">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/50 light:text-gray-500" aria-hidden="true" />
+            <Search class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/50 light:text-gray-500" aria-hidden="true" />
             <Input
               v-model="contactsStore.searchQuery"
               :placeholder="(isQueueView ? $t('inbox.searchConversations') : $t('chat.searchContacts')) + '…'"
               :aria-label="isQueueView ? $t('inbox.searchConversations') : $t('chat.searchContacts')"
-              class="pl-8 h-8 text-sm bg-white/[0.04] border-white/[0.1] text-white placeholder:text-white/50 light:bg-gray-50 light:border-gray-200 light:text-gray-900 light:placeholder:text-gray-500"
+              class="ps-8 h-8 text-sm bg-white/[0.04] border-white/[0.1] text-white placeholder:text-white/50 light:bg-gray-50 light:border-gray-200 light:text-gray-900 light:placeholder:text-gray-500"
             />
           </div>
           <!-- Add Contact -->
@@ -2482,7 +2482,7 @@ async function sendMediaMessage() {
                 }"
               >
                 <Filter class="h-4 w-4" />
-                <span v-if="count > 0" class="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
+                <span v-if="count > 0" class="absolute -top-1 -end-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
                   {{ count }}
                 </span>
               </Button>
@@ -2499,7 +2499,7 @@ async function sendMediaMessage() {
             @click="toggleTagFilter(tagName)"
           >
             {{ tagName }}
-            <X class="h-3 w-3 ml-1" />
+            <X class="h-3 w-3 ms-1" />
           </TagBadge>
         </div>
       </div>
@@ -2533,7 +2533,7 @@ async function sendMediaMessage() {
             {{ $t(`inbox.view${v.charAt(0).toUpperCase()}${v.slice(1)}`) }}
             <span
               v-if="queueCounts && (queueCounts as any)[v] > 0"
-              class="ml-1 tabular-nums text-white/50 light:text-gray-400"
+              class="ms-1 tabular-nums text-white/50 light:text-gray-400"
             >{{ (queueCounts as any)[v] }}</span>
           </button>
 
@@ -2546,7 +2546,7 @@ async function sendMediaMessage() {
               <button
                 type="button"
                 :class="[
-                  'sidebar-link ml-auto shrink-0 rounded-md p-1 transition-colors duration-150',
+                  'sidebar-link ms-auto shrink-0 rounded-md p-1 transition-colors duration-150',
                   listView === 'contacts'
                     ? 'bg-white/[0.08] text-white light:bg-gray-100 light:text-gray-900'
                     : 'text-white/50 hover:bg-white/[0.04] hover:text-white light:text-gray-500 light:hover:bg-gray-100/70 light:hover:text-gray-900'
@@ -2787,7 +2787,7 @@ async function sendMediaMessage() {
               :aria-label="$t('chat.backToConversations')"
               @click="router.push('/inbox')"
             >
-              <ArrowLeft class="h-4 w-4" />
+              <ArrowLeft class="h-4 w-4 rtl:rotate-180" />
             </Button>
             <Avatar class="max-sm:hidden h-8 w-8 shrink-0 ring-2 ring-white/[0.1] light:ring-gray-200">
               <AvatarImage :src="contactsStore.currentContact.avatar_url" />
@@ -2866,7 +2866,7 @@ async function sendMediaMessage() {
                   <span
                     v-if="notesStore.notes.length > 0 && !isNotesPanelOpen"
                     id="notes-badge"
-                    class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
+                    class="absolute -top-0.5 -end-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
                   >
                     {{ notesStore.notes.length }}
                   </span>
@@ -2914,19 +2914,19 @@ async function sendMediaMessage() {
                 <DropdownMenuLabel>{{ $t('chat.contactOptions') }}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem v-if="canAssignContacts" @click="isAssignDialogOpen = true">
-                  <UserPlus class="mr-2 h-4 w-4" />
+                  <UserPlus class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.assignToAgent') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="!activeTransferId" @click="transferToAgent" :disabled="isTransferring">
-                  <UserX class="mr-2 h-4 w-4" />
+                  <UserX class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.transferToAgent') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="activeTransferId" @click="resumeChatbot" :disabled="isResuming">
-                  <Play class="mr-2 h-4 w-4" />
+                  <Play class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.resumeChatbot') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem @click="isInfoPanelOpen = !isInfoPanelOpen">
-                  <Info class="mr-2 h-4 w-4" />
+                  <Info class="me-2 h-4 w-4" />
                   <span>{{ isInfoPanelOpen ? $t('chat.hideContactDetails') : $t('chat.viewContactDetails') }}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -3075,7 +3075,7 @@ async function sendMediaMessage() {
                   <button
                     v-else-if="isPreviewableDocument(message)"
                     type="button"
-                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
+                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-start w-full"
                     @click="openMediaPreview(message)"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
@@ -3134,7 +3134,7 @@ async function sendMediaMessage() {
                   <button
                     v-if="isPreviewableDocument(message)"
                     type="button"
-                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
+                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-start w-full"
                     @click="openMediaPreview(message)"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
@@ -3323,7 +3323,7 @@ async function sendMediaMessage() {
                 </span>
               </div>
               <!-- Action buttons for incoming messages -->
-              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ml-1">
+              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ms-1">
                 <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
                   <PopoverTrigger as-child>
                     <Button variant="ghost" size="icon" class="h-6 w-6">
@@ -3365,20 +3365,20 @@ async function sendMediaMessage() {
                   <PopoverContent side="top" align="end" class="w-56 p-1">
                     <p class="px-2 py-1.5 text-xs text-muted-foreground">{{ $t('chat.messageActions') }}</p>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createTaskFromMessage(message)"
                     >
                       {{ $t('chat.messageActionTask') }}
                     </button>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="noteAboutMessage(message)"
                     >
                       {{ $t('chat.messageActionNote') }}
                     </button>
                     <button
                       v-if="canSeeDealsFromChat"
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createDealFromMessage(message)"
                     >
                       {{ $t('chat.messageActionDeal') }}
@@ -3389,7 +3389,7 @@ async function sendMediaMessage() {
                       <button
                         v-for="field in messageActionFields"
                         :key="field.id"
-                        class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                        class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                         @click="copyMessageToField(message, field)"
                       >
                         {{ field.label }}
@@ -3399,7 +3399,7 @@ async function sendMediaMessage() {
                 </Popover>
               </div>
               <!-- Reply button for outgoing messages (shown on hover) -->
-              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ml-1">
+              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ms-1">
                 <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
                   <PopoverTrigger as-child>
                     <Button variant="ghost" size="icon" class="h-6 w-6">
@@ -3441,20 +3441,20 @@ async function sendMediaMessage() {
                   <PopoverContent side="top" align="end" class="w-56 p-1">
                     <p class="px-2 py-1.5 text-xs text-muted-foreground">{{ $t('chat.messageActions') }}</p>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createTaskFromMessage(message)"
                     >
                       {{ $t('chat.messageActionTask') }}
                     </button>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="noteAboutMessage(message)"
                     >
                       {{ $t('chat.messageActionNote') }}
                     </button>
                     <button
                       v-if="canSeeDealsFromChat"
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createDealFromMessage(message)"
                     >
                       {{ $t('chat.messageActionDeal') }}
@@ -3465,7 +3465,7 @@ async function sendMediaMessage() {
                       <button
                         v-for="field in messageActionFields"
                         :key="field.id"
-                        class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                        class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                         @click="copyMessageToField(message, field)"
                       >
                         {{ field.label }}
@@ -3545,7 +3545,7 @@ async function sendMediaMessage() {
             <span v-if="command.takesText" class="font-mono text-white/30 light:text-gray-400"> …</span>
             — {{ $t(command.hint) }}
           </span>
-          <span class="text-[11px] text-white/30 light:text-gray-400 ml-auto">{{ $t('chat.commandEnter') }}</span>
+          <span class="text-[11px] text-white/30 light:text-gray-400 ms-auto">{{ $t('chat.commandEnter') }}</span>
         </div>
 
         <!-- Reply indicator -->
@@ -3717,7 +3717,7 @@ async function sendMediaMessage() {
           </div>
           <div v-if="templatePreview" class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">{{ $t('chat.preview') }}</label>
-            <div class="chat-bubble chat-bubble-outgoing ml-auto" style="max-width: 100%;">
+            <div class="chat-bubble chat-bubble-outgoing ms-auto" style="max-width: 100%;">
               <img v-if="templateHeaderPreview" :src="templateHeaderPreview" class="rounded-lg mb-2 max-h-40 w-full object-cover" />
               <span class="whitespace-pre-wrap break-words text-sm">{{ templatePreview }}</span>
               <div
@@ -3738,7 +3738,7 @@ async function sendMediaMessage() {
         <div class="flex justify-end gap-2">
           <Button variant="outline" @click="templateDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button @click="sendTemplateMessage" :disabled="isSendingTemplate">
-            <Loader2 v-if="isSendingTemplate" class="h-4 w-4 mr-2 animate-spin" />
+            <Loader2 v-if="isSendingTemplate" class="h-4 w-4 me-2 animate-spin" />
             {{ $t('chat.send') }}
           </Button>
         </div>
@@ -3769,7 +3769,7 @@ async function sendMediaMessage() {
           </div>
           <div v-if="cannedPreview || cannedPreviewButtons.length" class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">{{ $t('chat.preview') }}</label>
-            <div id="canned-response-preview" class="chat-bubble chat-bubble-outgoing ml-auto" style="max-width: 100%;">
+            <div id="canned-response-preview" class="chat-bubble chat-bubble-outgoing ms-auto" style="max-width: 100%;">
               <span v-if="cannedPreview" class="whitespace-pre-wrap break-words text-sm">{{ cannedPreview }}</span>
               <PreviewButtonGroup
                 v-if="cannedPreviewButtons.length"
@@ -3782,7 +3782,7 @@ async function sendMediaMessage() {
         <div class="flex justify-end gap-2">
           <Button id="canned-response-cancel" variant="outline" @click="cannedDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button id="canned-response-send" :disabled="isSendingCanned" @click="sendCannedResponse">
-            <Loader2 v-if="isSendingCanned" class="h-4 w-4 mr-2 animate-spin" />
+            <Loader2 v-if="isSendingCanned" class="h-4 w-4 me-2 animate-spin" />
             {{ $t('chat.send') }}
           </Button>
         </div>
@@ -3802,11 +3802,11 @@ async function sendMediaMessage() {
         <div class="py-4 space-y-3">
           <!-- Search input -->
           <div class="relative">
-            <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search class="absolute start-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               v-model="assignSearchQuery"
               :placeholder="$t('chat.searchUsers') + '...'"
-              class="pl-9 h-9"
+              class="ps-9 h-9"
             />
           </div>
           <Button
@@ -3815,7 +3815,7 @@ async function sendMediaMessage() {
             class="w-full justify-start"
             @click="assignContactToUser(null); isAssignDialogOpen = false"
           >
-            <UserMinus class="mr-2 h-4 w-4" />
+            <UserMinus class="me-2 h-4 w-4" />
             {{ $t('chat.unassignContact') }}
           </Button>
           <Separator />
@@ -3828,13 +3828,13 @@ async function sendMediaMessage() {
                 class="w-full justify-start"
                 @click="assignContactToUser(user.id); isAssignDialogOpen = false"
               >
-                <User class="mr-2 h-4 w-4" />
+                <User class="me-2 h-4 w-4" />
                 <span>{{ user.full_name }}</span>
                 <Check
                   v-if="contactsStore.currentContact?.assigned_user_id === user.id"
-                  class="ml-auto h-4 w-4 text-primary"
+                  class="ms-auto h-4 w-4 text-primary"
                 />
-                <Badge v-else variant="outline" class="ml-auto text-xs">
+                <Badge v-else variant="outline" class="ms-auto text-xs">
                   {{ user.role?.name }}
                 </Badge>
               </Button>
@@ -3950,7 +3950,7 @@ async function sendMediaMessage() {
               {{ $t('common.cancel') }}
             </Button>
             <Button @click="sendMediaMessage" :disabled="isUploadingMedia">
-              <Send v-if="!isUploadingMedia" class="mr-2 h-4 w-4" />
+              <Send v-if="!isUploadingMedia" class="me-2 h-4 w-4" />
               <span v-if="isUploadingMedia">{{ $t('chat.sending') }}...</span>
               <span v-else>{{ $t('chat.send') }}</span>
             </Button>

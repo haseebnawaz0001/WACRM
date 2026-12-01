@@ -115,7 +115,7 @@ const emptyDescription = computed(() => {
       <template #actions>
         <RouterLink to="/chatbot/keywords/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('keywords.addRule') }}
           </Button>
         </RouterLink>
@@ -197,7 +197,7 @@ const emptyDescription = computed(() => {
                 <template #empty-action>
                   <RouterLink v-if="!searchQuery" to="/chatbot/keywords/new">
                     <Button variant="outline" size="sm">
-                      <Plus class="h-4 w-4 mr-2" />
+                      <Plus class="h-4 w-4 me-2" />
                       {{ $t('keywords.addRule') }}
                     </Button>
                   </RouterLink>

@@ -343,11 +343,11 @@ onUnmounted(() => {
           size="sm"
           @click="isDragMode = !isDragMode"
         >
-          <GripVertical class="h-4 w-4 mr-2" />
+          <GripVertical class="h-4 w-4 me-2" />
           {{ isDragMode ? $t('common.done') : $t('dashboard.editLayout') }}
         </Button>
         <Button v-if="canCreateWidget" size="sm" @click="openAddWidgetDialog">
-          <Plus class="h-4 w-4 mr-2" />
+          <Plus class="h-4 w-4 me-2" />
           {{ $t('dashboard.addWidget') }}
         </Button>
       </template>
@@ -387,7 +387,7 @@ onUnmounted(() => {
           <p class="font-medium">{{ $t('dashboard.noWidgets') }}</p>
           <p class="mt-1 text-sm text-muted-foreground">{{ $t('dashboard.noWidgetsDesc') }}</p>
           <Button v-if="canCreateWidget" size="sm" class="mt-4" @click="openAddWidgetDialog">
-            <Plus class="mr-2 h-4 w-4" />{{ $t('dashboard.addWidget') }}
+            <Plus class="me-2 h-4 w-4" />{{ $t('dashboard.addWidget') }}
           </Button>
         </div>
 

@@ -237,9 +237,9 @@ function pinnedStyle(columnId: string) {
                 :key="header.id"
                 :style="{ width: `${header.getSize()}px`, ...pinnedStyle(header.column.id) }"
                 :class="[
-                  'group/head relative h-10 px-3 text-left align-middle font-medium text-muted-foreground',
+                  'group/head relative h-10 px-3 text-start align-middle font-medium text-muted-foreground',
                   header.column.id === pinnedColumnId && 'bg-[#0a0a0b] light:bg-white',
-                  header.column.id === pinnedColumnId && isScrolledX && 'after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-white/[0.12] light:after:bg-gray-200'
+                  header.column.id === pinnedColumnId && isScrolledX && 'after:absolute after:inset-y-0 after:-end-px after:w-px after:bg-white/[0.12] light:after:bg-gray-200'
                 ]"
               >
                 <button
@@ -265,7 +265,7 @@ function pinnedStyle(columnId: string) {
                   v-if="header.column.getCanResize()"
                   role="separator"
                   :aria-label="t('dataTable.resizeColumn', { column: (header.column.columnDef.meta as any)?.label })"
-                  class="absolute right-0 top-0 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity after:absolute after:inset-y-2 after:right-0 after:w-px after:bg-primary group-hover/head:opacity-100"
+                  class="absolute end-0 top-0 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity after:absolute after:inset-y-2 after:end-0 after:w-px after:bg-primary group-hover/head:opacity-100"
                   :class="header.column.getIsResizing() && 'opacity-100'"
                   @pointerdown="header.getResizeHandler()($event)"
                   @dblclick="header.column.resetSize()"
@@ -319,7 +319,7 @@ function pinnedStyle(columnId: string) {
                   'px-3 align-middle',
                   rowPadding,
                   cell.column.id === pinnedColumnId && 'bg-[#0a0a0b] group-hover/row:bg-[#101012] light:bg-white light:group-hover/row:bg-gray-50',
-                  cell.column.id === pinnedColumnId && isScrolledX && 'after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-white/[0.12] light:after:bg-gray-200'
+                  cell.column.id === pinnedColumnId && isScrolledX && 'after:absolute after:inset-y-0 after:-end-px after:w-px after:bg-white/[0.12] light:after:bg-gray-200'
                 ]"
               >
                 <slot :name="`cell-${cell.column.id}`" :row="row.original as T" :value="cell.getValue()">

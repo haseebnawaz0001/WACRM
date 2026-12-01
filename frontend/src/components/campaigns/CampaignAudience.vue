@@ -110,7 +110,7 @@ onMounted(async () => {
         :disabled="isPreviewing"
         @click="refreshPreview"
       >
-        <RefreshCw class="mr-1.5 h-4 w-4" :class="isPreviewing ? 'animate-spin' : ''" />
+        <RefreshCw class="me-1.5 h-4 w-4" :class="isPreviewing ? 'animate-spin' : ''" />
         {{ t('campaignAudience.refresh') }}
       </Button>
     </CardHeader>

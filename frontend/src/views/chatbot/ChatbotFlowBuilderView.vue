@@ -712,11 +712,11 @@ onMounted(async () => {
           {{ enabled ? $t('flowBuilder.enabled') : $t('flowBuilder.disabled') }}
         </label>
         <Button variant="outline" size="sm" @click="showPreview = true" :disabled="nodes.length === 0">
-          <Play class="h-4 w-4 mr-1" />
+          <Play class="h-4 w-4 me-1" />
           {{ $t('flowBuilder.preview') }}
         </Button>
         <Button size="sm" @click="saveFlow" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" />
+          <Save class="h-4 w-4 me-1" />
           {{ isSaving ? $t('flowBuilder.saving') + '...' : $t('flowBuilder.saveFlow') }}
         </Button>
       </template>
@@ -775,7 +775,7 @@ onMounted(async () => {
       </div>
 
       <!-- Right panel -->
-      <Card class="w-[420px] min-w-0 border-y-0 border-r-0 rounded-none shrink-0 flex flex-col">
+      <Card class="w-[420px] min-w-0 border-y-0 border-e-0 rounded-none shrink-0 flex flex-col">
         <!-- Node properties when a node is selected -->
         <div v-if="selectedChatNode && selectedChatNode.type !== 'start'" class="flex-1 overflow-y-auto">
           <ChatNodeProperties

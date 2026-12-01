@@ -463,13 +463,13 @@ const buttonTypeLabel: Record<string, string> = {
         </div>
         <div class="flex gap-1">
           <Button variant="outline" size="sm" class="h-7 text-xs" :disabled="hasCtaButtons || replyCount >= 10" @click="addReplyButton">
-            <Plus class="h-3 w-3 mr-0.5" /> {{ $t('flowBuilder.replyButton') }}
+            <Plus class="h-3 w-3 me-0.5" /> {{ $t('flowBuilder.replyButton') }}
           </Button>
           <Button variant="outline" size="sm" class="h-7 text-xs" :disabled="hasReplyButtons || ctaCount >= 2" @click="addUrlButton">
-            <Plus class="h-3 w-3 mr-0.5" /> {{ $t('flowBuilder.urlButton') }}
+            <Plus class="h-3 w-3 me-0.5" /> {{ $t('flowBuilder.urlButton') }}
           </Button>
           <Button variant="outline" size="sm" class="h-7 text-xs" :disabled="hasReplyButtons || ctaCount >= 2" @click="addPhoneButton">
-            <Plus class="h-3 w-3 mr-0.5" /> {{ $t('flowBuilder.phoneButton') }}
+            <Plus class="h-3 w-3 me-0.5" /> {{ $t('flowBuilder.phoneButton') }}
           </Button>
         </div>
         <div v-for="(btn, idx) in (config.buttons || [])" :key="btn.id || idx" class="p-2 border rounded-md space-y-2 bg-muted/30">
@@ -561,7 +561,7 @@ const buttonTypeLabel: Record<string, string> = {
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ $t('flowBuilder.headers') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addHeader">
-            <Plus class="h-3 w-3 mr-1" /> {{ $t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ $t('common.add') }}
           </Button>
         </div>
         <div v-for="(val, key) in (config.headers || {})" :key="String(key)" class="flex items-center gap-1">
@@ -585,7 +585,7 @@ const buttonTypeLabel: Record<string, string> = {
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ $t('flowBuilder.responseMapping') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addResponseMapping">
-            <Plus class="h-3 w-3 mr-1" /> {{ $t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ $t('common.add') }}
           </Button>
         </div>
         <I18nT keypath="flowBuilder.node.responseMappingHint" tag="p" class="text-[10px] text-muted-foreground">
@@ -603,7 +603,7 @@ const buttonTypeLabel: Record<string, string> = {
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ $t('flowBuilder.node.saveToContactFields') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addFieldMapping">
-            <Plus class="h-3 w-3 mr-1" /> {{ $t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ $t('common.add') }}
           </Button>
         </div>
         <p class="text-[10px] text-muted-foreground">
@@ -870,7 +870,7 @@ const buttonTypeLabel: Record<string, string> = {
         <div class="flex items-center justify-between">
           <Label class="text-xs">{{ $t('flowBuilder.headers') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addHeader">
-            <Plus class="h-3 w-3 mr-1" /> {{ $t('common.add') }}
+            <Plus class="h-3 w-3 me-1" /> {{ $t('common.add') }}
           </Button>
         </div>
         <div v-for="(val, key) in (config.headers || {})" :key="String(key)" class="flex items-center gap-1">

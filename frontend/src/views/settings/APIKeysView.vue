@@ -90,7 +90,7 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
     <PageHeader :title="$t('apiKeys.title')" :description="$t('apiKeys.subtitle')" :icon="Key">
       <template #actions>
         <RouterLink v-if="canWrite" to="/settings/api-keys/new">
-          <Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('apiKeys.createApiKey') }}</Button>
+          <Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('apiKeys.createApiKey') }}</Button>
         </RouterLink>
       </template>
     </PageHeader>
@@ -137,7 +137,7 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
                 </template>
                 <template #empty-action>
                   <RouterLink v-if="canWrite" to="/settings/api-keys/new">
-                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('apiKeys.createApiKey') }}</Button>
+                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('apiKeys.createApiKey') }}</Button>
                   </RouterLink>
                 </template>
               </DataTable>

@@ -282,7 +282,7 @@ void _displayStats.value // Suppress unused warning
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm" role="combobox" :aria-expanded="agentComboboxOpen" class="w-[200px] justify-between">
                 <span class="truncate">{{ selectedAgentName }}</span>
-                <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                <ChevronsUpDown class="ms-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
             <PopoverContent class="w-[200px] p-0">
@@ -295,7 +295,7 @@ void _displayStats.value // Suppress unused warning
                       value="all"
                       @select="() => { selectedAgentId = 'all'; agentComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAgentId === 'all' ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAgentId === 'all' ? 'opacity-100' : 'opacity-0']" />
                       {{ $t('agentAnalytics.allAgents') }}
                     </CommandItem>
                     <CommandItem
@@ -304,7 +304,7 @@ void _displayStats.value // Suppress unused warning
                       :value="agent.full_name"
                       @select="() => { selectedAgentId = agent.id; agentComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAgentId === agent.id ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAgentId === agent.id ? 'opacity-100' : 'opacity-0']" />
                       {{ agent.full_name }}
                     </CommandItem>
                   </CommandGroup>

@@ -81,7 +81,7 @@ const traceLabel = computed(() => {
           v-if="view.problem"
           class="mt-0.5 line-clamp-2 text-xs leading-4 text-amber-300 light:text-amber-700"
         >
-          <AlertTriangle class="-mt-px mr-1 inline h-3 w-3" aria-hidden="true" />{{ view.problem }}
+          <AlertTriangle class="-mt-px me-1 inline h-3 w-3" aria-hidden="true" />{{ view.problem }}
         </p>
         <p
           v-else-if="view.parts?.length"
@@ -102,7 +102,7 @@ const traceLabel = computed(() => {
       :key="data.traceKey"
       :style="{ animationDelay: `${view.delay ?? 0}ms` }"
       :class="[
-        'flow-mark absolute -top-2.5 right-3 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-sm',
+        'flow-mark absolute -top-2.5 end-3 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-sm',
         view.trace.status === 'failed'
           ? 'border-red-500/40 bg-red-950 text-red-300 light:border-red-200 light:bg-red-50 light:text-red-700'
           : view.trace.status === 'skipped'
@@ -122,7 +122,7 @@ const traceLabel = computed(() => {
     <!-- Quick edits, on hover, for people who build by clicking. -->
     <div
       v-if="flow.editable.value && !view.trace"
-      class="absolute -right-2 -top-2 flex gap-0.5 rounded-md border border-white/10 bg-popover p-0.5 opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 light:border-gray-200"
+      class="absolute -end-2 -top-2 flex gap-0.5 rounded-md border border-white/10 bg-popover p-0.5 opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 light:border-gray-200"
     >
       <button
         type="button"

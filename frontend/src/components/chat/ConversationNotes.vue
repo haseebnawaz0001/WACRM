@@ -154,7 +154,7 @@ function formatNoteTime(dateStr: string) {
 </script>
 
 <template>
-  <div id="notes-panel" class="w-80 border-l border-white/[0.08] light:border-gray-200 bg-[#111113] light:bg-white flex flex-col">
+  <div id="notes-panel" class="w-80 border-s border-white/[0.08] light:border-gray-200 bg-[#111113] light:bg-white flex flex-col">
     <!-- Header -->
     <div class="px-4 py-3 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between">
       <div class="flex items-center gap-2">
@@ -215,8 +215,8 @@ function formatNoteTime(dateStr: string) {
                   :disabled="!editingContent.trim() || isSaving"
                   @click="saveEdit(note.id)"
                 >
-                  <Loader2 v-if="isSaving" class="h-3 w-3 mr-1 animate-spin" />
-                  <Check v-else class="h-3 w-3 mr-1" />
+                  <Loader2 v-if="isSaving" class="h-3 w-3 me-1 animate-spin" />
+                  <Check v-else class="h-3 w-3 me-1" />
                   {{ t('common.save') }}
                 </Button>
               </div>

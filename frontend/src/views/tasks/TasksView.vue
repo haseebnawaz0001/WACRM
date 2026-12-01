@@ -158,7 +158,7 @@ onMounted(async () => {
     <PageHeader :title="t('tasks.title')" :description="t('tasks.description')" :icon="ListChecks">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="showCreate = true">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('tasks.new') }}
         </Button>
       </template>
@@ -216,7 +216,7 @@ onMounted(async () => {
                     :aria-label="t('tasks.completeLabel', { title: task.title })"
                     @update:model-value="() => complete(task)"
                   />
-                  <button class="min-w-0 flex-1 text-left" @click="router.push(`/contacts/${task.contact_id}`)">
+                  <button class="min-w-0 flex-1 text-start" @click="router.push(`/contacts/${task.contact_id}`)">
                     <p class="truncate text-sm font-medium" :class="task.status === 'completed' ? 'line-through opacity-60' : ''">
                       {{ task.title }}
                     </p>

@@ -179,7 +179,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('customActions.title')" :description="$t('customActions.subtitle')" :icon="Zap">
       <template #actions>
-        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('customActions.addAction') }}</Button>
+        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('customActions.addAction') }}</Button>
       </template>
     </PageHeader>
 
@@ -218,7 +218,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
                   </div>
                 </template>
                 <template #empty-action>
-                  <Button variant="outline" size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('customActions.addAction') }}</Button>
+                  <Button variant="outline" size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('customActions.addAction') }}</Button>
                 </template>
               </DataTable>
             </CardContent>
@@ -298,7 +298,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
         </div>
         <DialogFooter>
           <Button variant="outline" @click="isDialogOpen = false">{{ $t('common.cancel') }}</Button>
-          <Button @click="saveAction" :disabled="isSaving"><Loader2 v-if="isSaving" class="h-4 w-4 mr-2 animate-spin" />{{ isEditing ? $t('common.update') : $t('common.create') }}</Button>
+          <Button @click="saveAction" :disabled="isSaving"><Loader2 v-if="isSaving" class="h-4 w-4 me-2 animate-spin" />{{ isEditing ? $t('common.update') : $t('common.create') }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -151,21 +151,21 @@ onBeforeUnmount(() => clearTimeout(timer))
       />
       <Loader2
         v-if="isSearching"
-        class="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground"
+        class="absolute end-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground"
       />
     </div>
     <ul v-if="results.length" role="listbox" class="max-h-40 overflow-y-auto rounded-md border">
       <li v-for="contact in results" :key="contact.id" role="option" :aria-selected="modelValue === contact.id">
         <button
           type="button"
-          class="w-full px-3 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+          class="w-full px-3 py-1.5 text-start text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
           :class="modelValue === contact.id ? 'bg-accent' : ''"
           @click="choose(contact)"
         >
           {{ labelFor(contact) }}
           <span
             v-if="contact.profile_name && contact.phone_number"
-            class="ml-1 text-xs text-muted-foreground"
+            class="ms-1 text-xs text-muted-foreground"
           >{{ contact.phone_number }}</span>
         </button>
       </li>
