@@ -166,55 +166,61 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 	body := r.RequestCtx.PostBody()
 	signature := r.RequestCtx.Request.Header.Peek("X-Hub-Signature-256")
 
+	// Every delivery must be signed (SEC-01). Checked before parsing so an
+	// unsigned body is never even decoded.
+	if len(signature) == 0 {
+		a.warnWebhookOnce("missing-header", "Rejected a webhook with no X-Hub-Signature-256 header")
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Missing signature", nil, "")
+	}
+
 	var payload WebhookPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		a.Log.Error("Failed to parse webhook payload", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid payload", nil, "")
 	}
 
-	// Verify webhook signature before processing any fields.
-	// Find a phoneNumberID from any change to look up the account's AppSecret.
-	if len(signature) > 0 {
-		for _, entry := range payload.Entry {
-			for _, change := range entry.Changes {
-				phoneNumberID := change.Value.Metadata.PhoneNumberID
-				if phoneNumberID == "" {
-					continue
-				}
-				account, err := a.getWhatsAppAccountCached(phoneNumberID)
-				if err != nil || account.AppSecret == "" {
-					continue
-				}
-				if !verifyWebhookSignature(body, signature, []byte(account.AppSecret)) {
-					a.Log.Warn("Invalid webhook signature", "phone_id", phoneNumberID)
-					return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Invalid signature", nil, "")
-				}
-				a.Log.Debug("Webhook signature verified successfully")
-				break
-			}
-		}
+	auth, status, msg := a.authenticateWebhook(body, signature, &payload)
+	if auth == nil {
+		return r.SendErrorEnvelope(status, msg, nil, "")
 	}
 
 	// Process each entry
 	for _, entry := range payload.Entry {
 		for _, change := range entry.Changes {
-			// Handle template status updates
+			// Handle template status updates, only for the accounts whose
+			// secret signed this delivery.
 			if change.Field == "message_template_status_update" {
+				accounts := auth.wabaAccounts[entry.ID]
+				if len(accounts) == 0 {
+					continue
+				}
 				a.Log.Info("Received template status update",
 					"event", change.Value.Event,
 					"template_name", change.Value.MessageTemplateName,
 					"template_language", change.Value.MessageTemplateLanguage,
 					"waba_id", entry.ID,
 				)
-				go a.processTemplateStatusUpdate(entry.ID, change.Value.Event, change.Value.MessageTemplateName, change.Value.MessageTemplateLanguage, change.Value.Reason)
+				wabaID, value := entry.ID, change.Value
+				a.runWebhookTask("template|"+wabaID, func() {
+					a.processTemplateStatusUpdate(wabaID, accounts, value.Event, value.MessageTemplateName, value.MessageTemplateLanguage, value.Reason)
+				})
+				continue
+			}
+
+			// Everything else is routed by phone number ID; a change for a
+			// number this install does not know is dropped.
+			if !auth.phones[change.Value.Metadata.PhoneNumberID] {
 				continue
 			}
 
 			// Handle user preferences (marketing opt-out/in)
 			if change.Field == "user_preferences" {
+				phoneNumberID := change.Value.Metadata.PhoneNumberID
 				for _, pref := range change.Value.UserPreferences {
 					if pref.Category == "marketing_messages" {
-						go a.processMarketingPreference(change.Value.Metadata.PhoneNumberID, pref.WaID, pref.UserID, pref.Value)
+						a.runWebhookTask(phoneNumberID+"|"+pref.WaID, func() {
+							a.processMarketingPreference(phoneNumberID, pref.WaID, pref.UserID, pref.Value)
+						})
 					}
 				}
 				continue
@@ -260,7 +266,10 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 					"contact_phone_number", change.Value.ContactPhoneNumber,
 					"contact_name", change.Value.ContactName,
 				)
-				go a.processContactSync(phoneNumberID, change.Value.ContactPhoneNumber, change.Value.ContactName, change.Value.Action)
+				v := change.Value
+				a.runWebhookTask(phoneNumberID+"|"+v.ContactPhoneNumber, func() {
+					a.processContactSync(phoneNumberID, v.ContactPhoneNumber, v.ContactName, v.Action)
+				})
 				continue
 			}
 
@@ -273,7 +282,9 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 						"type", echo.Type,
 						"phone_number_id", phoneNumberID,
 					)
-					go a.processMessageEcho(phoneNumberID, echo)
+					a.runWebhookTask(phoneNumberID+"|"+echo.To, func() {
+						a.processMessageEcho(phoneNumberID, echo)
+					})
 				}
 				continue
 			}
@@ -302,11 +313,14 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 						a.Log.Error("Failed to parse call permission expiration timestamp", "error", err, "from", msg.From)
 						continue
 					}
-					go a.processCallPermissionReply(phoneNumberID, msg.From, &CallPermissionReplyData{
+					reply := &CallPermissionReplyData{
 						Response:            cpr.Response,
 						IsPermanent:         cpr.IsPermanent,
 						ExpirationTimestamp: expTS,
 						ResponseSource:      cpr.ResponseSource,
+					}
+					a.runWebhookTask(phoneNumberID+"|"+msg.From, func() {
+						a.processCallPermissionReply(phoneNumberID, msg.From, reply)
 					})
 					continue
 				}
@@ -327,8 +341,10 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 					continue
 				}
 
-				// Process message asynchronously
-				go a.processIncomingMessage(phoneNumberID, msg, profileName)
+				// Process on the webhook pool, in order per customer
+				a.runWebhookTask(phoneNumberID+"|"+msg.From, func() {
+					a.processIncomingMessage(phoneNumberID, msg, profileName)
+				})
 			}
 
 			// Process status updates
@@ -338,7 +354,9 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 					"status", status.Status,
 				)
 
-				go a.processStatusUpdate(phoneNumberID, status)
+				a.runWebhookTask(phoneNumberID+"|"+status.RecipientID, func() {
+					a.processStatusUpdate(phoneNumberID, status)
+				})
 			}
 		}
 	}
@@ -501,7 +519,10 @@ func (a *App) updateMessageStatus(whatsappMsgID, statusValue string, errors []We
 }
 
 // processTemplateStatusUpdate updates template status when Meta sends a status update webhook
-func (a *App) processTemplateStatusUpdate(wabaID, event, templateName, templateLanguage, reason string) {
+// accounts are the WABA's accounts whose app secret signed the delivery;
+// authenticateWebhook chooses them, so another org registering the same WABA
+// ID cannot change these templates' status.
+func (a *App) processTemplateStatusUpdate(wabaID string, accounts []models.WhatsAppAccount, event, templateName, templateLanguage, reason string) {
 	if templateName == "" {
 		a.Log.Warn("Template status update missing template name")
 		return
@@ -511,13 +532,6 @@ func (a *App) processTemplateStatusUpdate(wabaID, event, templateName, templateL
 	// Events: APPROVED, REJECTED, PENDING, DISABLED, PENDING_DELETION, DELETED, REINSTATED, FLAGGED
 	status := strings.ToUpper(event)
 
-	// Find WhatsApp accounts that use this WABA ID (business_id field)
-	var accounts []models.WhatsAppAccount
-	if err := a.DB.Where("business_id = ?", wabaID).Find(&accounts).Error; err != nil {
-		a.Log.Error("Failed to find WhatsApp accounts for WABA", "error", err, "waba_id", wabaID)
-		return
-	}
-
 	if len(accounts) == 0 {
 		a.Log.Warn("No WhatsApp accounts found for WABA", "waba_id", wabaID)
 		return
@@ -526,8 +540,10 @@ func (a *App) processTemplateStatusUpdate(wabaID, event, templateName, templateL
 	// Update template for each account that has it
 	for _, account := range accounts {
 		// Find and update the template
+		// Account names are unique per org only, so scope by org as well.
 		result := a.DB.Model(&models.Template{}).
-			Where("whats_app_account = ? AND name = ? AND language = ?", account.Name, templateName, templateLanguage).
+			Where("organization_id = ? AND whats_app_account = ? AND name = ? AND language = ?",
+				account.OrganizationID, account.Name, templateName, templateLanguage).
 			Update("status", status)
 
 		if result.Error != nil {
@@ -553,8 +569,8 @@ func (a *App) processTemplateStatusUpdate(wabaID, event, templateName, templateL
 			// Anything scheduled against it would otherwise wake up and fail
 			// every recipient (plan 10, S8).
 			var template models.Template
-			if err := a.DB.Where("whats_app_account = ? AND name = ? AND language = ?",
-				account.Name, templateName, templateLanguage).First(&template).Error; err == nil {
+			if err := a.DB.Where("organization_id = ? AND whats_app_account = ? AND name = ? AND language = ?",
+				account.OrganizationID, account.Name, templateName, templateLanguage).First(&template).Error; err == nil {
 				a.GuardTemplateDependents(&template, reason)
 			}
 		}

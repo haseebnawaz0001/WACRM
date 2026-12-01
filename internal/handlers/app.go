@@ -44,6 +44,10 @@ type App struct {
 	S3Client *storage.S3Client
 	// wg tracks background goroutines for graceful shutdown
 	wg sync.WaitGroup
+	// webhookPool runs inbound webhook work on a fixed set of workers
+	// (webhook_pool.go); created on first use.
+	webhookPool     *webhookPool
+	webhookPoolOnce sync.Once
 }
 
 // WaitForBackgroundTasks blocks until all background goroutines complete.

@@ -40,31 +40,32 @@ type AccountRequest struct {
 
 // AccountResponse represents the response for an account (without sensitive data)
 type AccountResponse struct {
-	ID                     uuid.UUID `json:"id"`
-	Name                   string    `json:"name"`
-	AppID                  string    `json:"app_id"`
-	PhoneID                string    `json:"phone_id"`
-	BusinessID             string    `json:"business_id"`
-	WebhookVerifyToken     string    `json:"webhook_verify_token"`
-	APIVersion             string    `json:"api_version"`
-	IsDefaultIncoming      bool      `json:"is_default_incoming"`
-	IsDefaultOutgoing      bool      `json:"is_default_outgoing"`
-	AutoReadReceipt        bool      `json:"auto_read_receipt"`
-	BusinessCallingEnabled bool      `json:"business_calling_enabled"`
-	Status                 string    `json:"status"`
-	HasAccessToken         bool      `json:"has_access_token"`
-	HasAppSecret           bool      `json:"has_app_secret"`
+	ID                     uuid.UUID  `json:"id"`
+	Name                   string     `json:"name"`
+	AppID                  string     `json:"app_id"`
+	PhoneID                string     `json:"phone_id"`
+	BusinessID             string     `json:"business_id"`
+	WebhookVerifyToken     string     `json:"webhook_verify_token"`
+	APIVersion             string     `json:"api_version"`
+	IsDefaultIncoming      bool       `json:"is_default_incoming"`
+	IsDefaultOutgoing      bool       `json:"is_default_outgoing"`
+	AutoReadReceipt        bool       `json:"auto_read_receipt"`
+	BusinessCallingEnabled bool       `json:"business_calling_enabled"`
+	Status                 string     `json:"status"`
+	HasAccessToken         bool       `json:"has_access_token"`
+	HasAppSecret           bool       `json:"has_app_secret"`
+	PhoneNumber            string     `json:"phone_number,omitempty"`
+	DisplayName            string     `json:"display_name,omitempty"`
+	CreatedByID            *uuid.UUID `json:"created_by_id,omitempty"`
+	CreatedByName          string     `json:"created_by_name,omitempty"`
+	UpdatedByID            *uuid.UUID `json:"updated_by_id,omitempty"`
+	UpdatedByName          string     `json:"updated_by_name,omitempty"`
+	CreatedAt              string     `json:"created_at"`
+	UpdatedAt              string     `json:"updated_at"`
+
 	// InboundBlocked is true when neither the account nor the server has an
-	// app secret, so incoming webhooks for this number are refused.
-	InboundBlocked bool       `json:"inbound_blocked"`
-	PhoneNumber    string     `json:"phone_number,omitempty"`
-	DisplayName    string     `json:"display_name,omitempty"`
-	CreatedByID    *uuid.UUID `json:"created_by_id,omitempty"`
-	CreatedByName  string     `json:"created_by_name,omitempty"`
-	UpdatedByID    *uuid.UUID `json:"updated_by_id,omitempty"`
-	UpdatedByName  string     `json:"updated_by_name,omitempty"`
-	CreatedAt      string     `json:"created_at"`
-	UpdatedAt      string     `json:"updated_at"`
+	// app secret, so incoming webhooks for this number are refused (SEC-01).
+	InboundBlocked bool `json:"inbound_blocked"`
 }
 
 // ListAccounts returns all WhatsApp accounts for the organization

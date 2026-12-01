@@ -556,6 +556,7 @@ func TestWebhookHandler_smb_message_echoes(t *testing.T) {
 		PhoneID:        "phone-echo-" + uid,
 		BusinessID:     "biz-echo-" + uid,
 		AccessToken:    "token",
+		AppSecret:      testWebhookSecret,
 	}
 	require.NoError(t, app.DB.Create(&waAccount).Error)
 
@@ -590,6 +591,7 @@ func TestWebhookHandler_smb_message_echoes(t *testing.T) {
 	req.RequestCtx.Request.Header.SetMethod("POST")
 	req.RequestCtx.Request.Header.SetContentType("application/json")
 	req.RequestCtx.Request.SetBody(body)
+	signTestWebhook(req.RequestCtx, body)
 
 	// Execute WebhookHandler
 	require.NoError(t, app.WebhookHandler(req))
@@ -629,6 +631,7 @@ func TestWebhookHandler_smb_app_state_sync(t *testing.T) {
 		PhoneID:        "phone-sync-" + uid,
 		BusinessID:     "biz-sync-" + uid,
 		AccessToken:    "token",
+		AppSecret:      testWebhookSecret,
 	}
 	require.NoError(t, app.DB.Create(&waAccount).Error)
 
@@ -657,6 +660,7 @@ func TestWebhookHandler_smb_app_state_sync(t *testing.T) {
 	req.RequestCtx.Request.Header.SetMethod("POST")
 	req.RequestCtx.Request.Header.SetContentType("application/json")
 	req.RequestCtx.Request.SetBody(bodyAdd)
+	signTestWebhook(req.RequestCtx, bodyAdd)
 
 	require.NoError(t, app.WebhookHandler(req))
 
@@ -691,6 +695,7 @@ func TestWebhookHandler_smb_app_state_sync(t *testing.T) {
 	reqRemove.RequestCtx.Request.Header.SetMethod("POST")
 	reqRemove.RequestCtx.Request.Header.SetContentType("application/json")
 	reqRemove.RequestCtx.Request.SetBody(bodyRemove)
+	signTestWebhook(reqRemove.RequestCtx, bodyRemove)
 
 	require.NoError(t, app.WebhookHandler(reqRemove))
 
