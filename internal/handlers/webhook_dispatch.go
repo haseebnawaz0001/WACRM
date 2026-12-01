@@ -182,6 +182,13 @@ func (a *App) sendWebhook(ctx context.Context, webhook models.Webhook, eventType
 // status code alongside the error so callers can record the real code rather
 // than assuming one; the code is 0 when the request never reached a response.
 func (a *App) sendWebhookRequest(ctx context.Context, webhook models.Webhook, jsonData []byte) (int, error) {
+	return a.sendWebhookRequestWithHeaders(ctx, webhook, jsonData, nil)
+}
+
+// sendWebhookRequestWithHeaders is sendWebhookRequest plus headers that the
+// webhook's own configured headers cannot override, such as the event id a
+// receiver deduplicates on.
+func (a *App) sendWebhookRequestWithHeaders(ctx context.Context, webhook models.Webhook, jsonData []byte, extra map[string]string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", webhook.URL, bytes.NewBuffer(jsonData))
 	if err != nil {
 		return 0, err
@@ -198,6 +205,9 @@ func (a *App) sendWebhookRequest(ctx context.Context, webhook models.Webhook, js
 				req.Header.Set(key, strValue)
 			}
 		}
+	}
+	for key, value := range extra {
+		req.Header.Set(key, value)
 	}
 
 	// Add HMAC signature if secret is configured
