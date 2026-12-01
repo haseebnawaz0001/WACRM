@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +11,7 @@ import { toast } from 'vue-sonner'
 import { PageHeader, SearchInput, DataTable, DeleteConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { getErrorMessage } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Key } from 'lucide-vue-next'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -26,10 +26,7 @@ interface KeywordRule {
   created_at: string
 }
 
-const rules = ref<KeywordRule[]>([])
-const isLoading = ref(true)
 const isDeleting = ref(false)
-const error = ref<string | null>(null)
 const deleteDialogOpen = ref(false)
 const ruleToDelete = ref<KeywordRule | null>(null)
 
@@ -43,8 +40,23 @@ function closeDeleteDialog() {
   ruleToDelete.value = null
 }
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchRules(),
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: rules, isLoading, error, reload: fetchRules,
+} = useListViewState<unknown, KeywordRule>({
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await chatbotService.listKeywords({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    // API response is wrapped in { status: "success", data: { rules: [...] } }
+    const data = (response.data as any).data || response.data
+    const items: KeywordRule[] = data.rules || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => console.error('Failed to load keyword rules:', err),
 })
 
 const columns = computed<Column<KeywordRule>[]>(() => [
@@ -58,32 +70,6 @@ const columns = computed<Column<KeywordRule>[]>(() => [
 
 const sortKey = ref('priority')
 const sortDirection = ref<'asc' | 'desc'>('desc')
-
-onMounted(async () => {
-  await fetchRules()
-})
-
-async function fetchRules() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await chatbotService.listKeywords({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    // API response is wrapped in { status: "success", data: { rules: [...] } }
-    const data = (response.data as any).data || response.data
-    rules.value = data.rules || []
-    totalItems.value = data.total ?? rules.value.length
-  } catch (err) {
-    console.error('Failed to load keyword rules:', err)
-    error.value = t('keywords.fetchError')
-    rules.value = []
-  } finally {
-    isLoading.value = false
-  }
-}
 
 async function confirmDeleteRule() {
   if (!ruleToDelete.value) return
@@ -149,7 +135,7 @@ const emptyDescription = computed(() => {
               <ErrorState
                 v-if="error"
                 :title="$t('common.loadErrorTitle')"
-                :description="error"
+                :description="$t('keywords.fetchError')"
                 :retry-label="$t('common.retry')"
                 @retry="fetchRules"
               />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, type Column } from '@/components/shared'
 import { getErrorMessage } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Workflow } from 'lucide-vue-next'
-import { useDebounceFn } from '@vueuse/core'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -27,18 +27,42 @@ interface ChatbotFlow {
 }
 
 const router = useRouter()
-const flows = ref<ChatbotFlow[]>([])
-const isLoading = ref(true)
-const error = ref<string | null>(null)
-const searchQuery = ref('')
 const deleteDialogOpen = ref(false)
 const isDeleting = ref(false)
 const flowToDelete = ref<ChatbotFlow | null>(null)
 
-// Pagination state
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 20
+// Search, page and sort live in the URL; each load supersedes the one before
+// it (review FED-01, FE-03). Sorting is client-side, so it doesn't reload.
+const {
+  search: searchQuery,
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  items: flows,
+  total: totalItems,
+  isLoading,
+  error: loadFailed,
+  reload: fetchFlows
+} = useListViewState<never, ChatbotFlow>({
+  pageSize: 20,
+  defaultSortKey: 'name',
+  defaultSortDir: 'asc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  fetch: async (q) => {
+    const response = await chatbotService.listFlows({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: ChatbotFlow[] = data.flows || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => console.error('Failed to load flows:', err)
+})
+const error = computed(() => (loadFailed.value ? t('chatbotFlows.fetchError') : null))
 
 const columns = computed<Column<ChatbotFlow>[]>(() => [
   { key: 'name', label: t('chatbotFlows.name'), sortable: true },
@@ -48,47 +72,6 @@ const columns = computed<Column<ChatbotFlow>[]>(() => [
   { key: 'status', label: t('chatbotFlows.status'), sortable: true, sortKey: 'enabled' },
   { key: 'actions', label: t('chatbotFlows.actions'), align: 'right' },
 ])
-
-const sortKey = ref('name')
-const sortDirection = ref<'asc' | 'desc'>('asc')
-
-onMounted(async () => {
-  await fetchFlows()
-})
-
-async function fetchFlows() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await chatbotService.listFlows({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    flows.value = data.flows || []
-    totalItems.value = data.total ?? flows.value.length
-  } catch (err) {
-    console.error('Failed to load flows:', err)
-    error.value = t('chatbotFlows.fetchError')
-    flows.value = []
-  } finally {
-    isLoading.value = false
-  }
-}
-
-// Debounced search
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchFlows()
-}, 300)
-
-watch(searchQuery, () => debouncedSearch())
-
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchFlows()
-}
 
 function createFlow() {
   router.push('/chatbot/flows/new')

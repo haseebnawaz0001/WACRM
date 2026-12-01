@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +11,7 @@ import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, type Column } from '@/components/shared'
 import { getErrorMessage } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Sparkles } from 'lucide-vue-next'
-import { useDebounceFn } from '@vueuse/core'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -33,11 +33,7 @@ interface AIContext {
   created_at: string
 }
 
-const contexts = ref<AIContext[]>([])
-const isLoading = ref(true)
 const isDeleting = ref(false)
-const error = ref<string | null>(null)
-const searchQuery = ref('')
 const deleteDialogOpen = ref(false)
 const contextToDelete = ref<AIContext | null>(null)
 
@@ -51,10 +47,39 @@ function closeDeleteDialog() {
   contextToDelete.value = null
 }
 
-// Pagination state
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 20
+// Search, page and sort live in the URL; each load supersedes the one before
+// it (review FED-01, FE-03). Sorting is client-side, so it doesn't reload.
+const {
+  search: searchQuery,
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  items: contexts,
+  total: totalItems,
+  isLoading,
+  error: loadFailed,
+  reload: fetchContexts
+} = useListViewState<never, AIContext>({
+  pageSize: 20,
+  defaultSortKey: 'priority',
+  defaultSortDir: 'desc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  fetch: async (q) => {
+    const response = await chatbotService.listAIContexts({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    // API response is wrapped in { status: "success", data: { contexts: [...] } }
+    const data = (response.data as any).data || response.data
+    const items: AIContext[] = data.contexts || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => console.error('Failed to load AI contexts:', err)
+})
+const error = computed(() => (loadFailed.value ? t('aiContexts.fetchError') : null))
 
 const columns = computed<Column<AIContext>[]>(() => [
   { key: 'name', label: t('aiContexts.name'), sortable: true },
@@ -64,52 +89,6 @@ const columns = computed<Column<AIContext>[]>(() => [
   { key: 'status', label: t('aiContexts.status'), sortable: true, sortKey: 'enabled' },
   { key: 'actions', label: t('aiContexts.actions'), align: 'right' },
 ])
-
-const sortKey = ref('priority')
-const sortDirection = ref<'asc' | 'desc'>('desc')
-
-onMounted(async () => {
-  await fetchContexts()
-})
-
-async function fetchContexts() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await chatbotService.listAIContexts({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    // API response is wrapped in { status: "success", data: { contexts: [...] } }
-    const data = (response.data as any).data || response.data
-    contexts.value = data.contexts || []
-    totalItems.value = data.total ?? contexts.value.length
-  } catch (err) {
-    console.error('Failed to load AI contexts:', err)
-    error.value = t('aiContexts.fetchError')
-    contexts.value = []
-  } finally {
-    isLoading.value = false
-  }
-}
-
-// Debounced search to avoid too many API calls
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchContexts()
-}, 300)
-
-// Watch search query changes
-watch(searchQuery, () => {
-  debouncedSearch()
-})
-
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchContexts()
-}
-
 
 async function confirmDeleteContext() {
   if (!contextToDelete.value) return

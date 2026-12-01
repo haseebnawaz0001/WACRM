@@ -47,7 +47,6 @@ import {
   Contact as ContactIcon, SlidersHorizontal, X, ListChecks, Plus, ArrowDownUp,
   Users, Bookmark, Send, Download, RefreshCw, Pencil
 } from 'lucide-vue-next'
-import { useDebounceFn } from '@vueuse/core'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 import { unwrapListResponse, unwrapItemResponse, getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
@@ -58,12 +57,9 @@ const router = useRouter()
 const authStore = useAuthStore()
 const organizationsStore = useOrganizationsStore()
 
-const contacts = ref<ContactSearchRow[]>([])
 const listFields = ref<ContactField[]>([])
 const filterFields = ref<FilterFieldInfo[]>([])
 
-const isLoading = ref(true)
-const fetchError = ref(false)
 
 /**
  * The list's state lives in the URL (plan 10, S12).
@@ -77,15 +73,40 @@ const {
   sortKey,
   sortDir: sortDirection,
   page: currentPage,
-  filter: urlFilter
-} = useListViewState<FilterNode>({
+  setPage: handlePageChange,
+  filter: urlFilter,
+  pageSize,
+  items: contacts,
+  total: totalItems,
+  isLoading,
+  error: fetchError,
+  reload: fetchContacts
+} = useListViewState<FilterNode, ContactSearchRow>({
   defaultSortKey: 'last_message_at',
   defaultSortDir: 'desc',
-  ...jsonFilterCodec<FilterNode>()
+  pageSize: 50,
+  ...jsonFilterCodec<FilterNode>(),
+  // The filter is applied with the Apply button, which calls reload(); the
+  // composable sequences every load so a slow search can't overwrite a newer
+  // one (review FE-03). Loading starts once fields and segments are known.
+  reloadOn: ['view', 'search', 'sort', 'page'],
+  immediate: false,
+  fetch: async (q) => {
+    const response = await contactsService.search({
+      filter: q.filter && countRules(q.filter) > 0 ? q.filter : undefined,
+      search: q.search || undefined,
+      sort: [{ field: q.sortKey, dir: q.sortDir }],
+      page: q.page,
+      limit: q.limit,
+      include: ['fields', 'unread']
+    })
+    return {
+      items: response.data?.data?.contacts ?? [],
+      total: response.data?.data?.total ?? 0
+    }
+  },
+  onError: () => toast.error(t('common.failedLoad', { resource: t('resources.contacts') }))
 })
-
-const totalItems = ref(0)
-const pageSize = 50
 
 
 const showFilters = ref(false)
@@ -260,32 +281,20 @@ const columns = computed<ContactColumn[]>(() => {
   return base
 })
 
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchContacts()
-}, 300)
-
-watch(searchQuery, () => debouncedSearch())
-watch([sortKey, sortDirection], () => fetchContacts())
 watch(() => organizationsStore.selectedOrgId, () => {
   void loadFieldMetadata()
-  fetchContacts()
+  void fetchContacts()
 })
 
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchContacts()
-}
-
+/** Runs the filter from page 1. Changing the page reloads on its own. */
 function applyFilters() {
-  currentPage.value = 1
-  fetchContacts()
+  if (currentPage.value !== 1) currentPage.value = 1
+  else void fetchContacts()
 }
 
 function clearFilters() {
   filter.value = { op: 'and', rules: [] }
-  currentPage.value = 1
-  fetchContacts()
+  applyFilters()
 }
 
 function openContact(row: ContactSearchRow) {
@@ -317,28 +326,6 @@ async function loadFieldMetadata() {
     // this degrades rather than blocking the page.
     listFields.value = []
     filterFields.value = []
-  }
-}
-
-async function fetchContacts() {
-  isLoading.value = true
-  fetchError.value = false
-  try {
-    const response = await contactsService.search({
-      filter: activeFilterCount.value > 0 ? filter.value : undefined,
-      search: searchQuery.value || undefined,
-      sort: [{ field: sortKey.value, dir: sortDirection.value }],
-      page: currentPage.value,
-      limit: pageSize,
-      include: ['fields', 'unread']
-    })
-    contacts.value = response.data?.data?.contacts ?? []
-    totalItems.value = response.data?.data?.total ?? 0
-  } catch {
-    fetchError.value = true
-    toast.error(t('common.failedLoad', { resource: t('resources.contacts') }))
-  } finally {
-    isLoading.value = false
   }
 }
 

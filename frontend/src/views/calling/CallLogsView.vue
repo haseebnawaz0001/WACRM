@@ -18,22 +18,72 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'vue-sonner'
 import { getErrorMessage } from '@/lib/api-utils'
+import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 const store = useCallingStore()
 
-// Filters
-const phoneSearch = ref('')
-const statusFilter = ref('all')
-const accountFilter = ref('all')
-const directionFilter = ref('all')
-const ivrFlowFilter = ref('all')
-const currentPage = ref(1)
-let searchTimeout: number | null = null
-const pageSize = 20
+// Filters, page and phone search live in the URL, and each load supersedes
+// the one before it (review FED-01, FE-03).
+interface CallLogFilter {
+  status?: string
+  account?: string
+  direction?: string
+  ivr_flow_id?: string
+}
+
+const {
+  search: phoneSearch,
+  page: currentPage,
+  setPage: handlePageChange,
+  pageSize,
+  filter,
+  items: callLogs,
+  total: callLogsTotal,
+  isLoading: callLogsLoading,
+  error: loadFailed,
+  reload: fetchLogs
+} = useListViewState<CallLogFilter, CallLog>({
+  pageSize: 20,
+  ...jsonFilterCodec<CallLogFilter>(),
+  fetch: async (q) => {
+    const f = q.filter ?? {}
+    const response = await callLogsService.list({
+      ...f,
+      phone: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = response.data as any
+    return {
+      items: data.data?.call_logs ?? data.call_logs ?? [],
+      total: data.data?.total ?? data.total ?? 0
+    }
+  }
+})
+
+const error = computed(() => (loadFailed.value ? t('calling.errorLoadingCallLogs') : null))
+
+/** One dropdown's value, bridged to the URL filter ('all' means unset). */
+function filterField(name: keyof CallLogFilter) {
+  return computed<string>({
+    get: () => filter.value?.[name] ?? 'all',
+    set: (value) => {
+      const next: CallLogFilter = { ...(filter.value ?? {}) }
+      if (value && value !== 'all') next[name] = value
+      else delete next[name]
+      filter.value = Object.keys(next).length ? next : null
+    }
+  })
+}
+
+const statusFilter = filterField('status')
+const accountFilter = filterField('account')
+const directionFilter = filterField('direction')
+const ivrFlowFilter = filterField('ivr_flow_id')
+
 const accounts = ref<{ name: string }[]>([])
 const ivrFlows = ref<IVRFlow[]>([])
-const error = ref<string | null>(null)
 
 // Detail dialog
 const showDetail = ref(false)
@@ -94,28 +144,6 @@ const columns = computed<Column<CallLog>[]>(() => [
   { key: 'whatsapp_account', label: t('calling.account') },
   { key: 'started_at', label: t('calling.time') },
 ])
-
-async function fetchLogs() {
-  error.value = null
-  try {
-    await store.fetchCallLogs({
-      status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
-      account: accountFilter.value !== 'all' ? accountFilter.value : undefined,
-      direction: directionFilter.value !== 'all' ? directionFilter.value : undefined,
-      ivr_flow_id: ivrFlowFilter.value !== 'all' ? ivrFlowFilter.value : undefined,
-      phone: phoneSearch.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-  } catch {
-    error.value = t('calling.errorLoadingCallLogs')
-  }
-}
-
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchLogs()
-}
 
 async function viewDetail(log: CallLog) {
   selectedLog.value = log
@@ -246,7 +274,6 @@ function statusIcon(status: string) {
 }
 
 onMounted(async () => {
-  fetchLogs()
   try {
     const res = await accountsService.list()
     const data = res.data as any
@@ -263,18 +290,9 @@ onMounted(async () => {
   }
 })
 
-watch([statusFilter, accountFilter, directionFilter, ivrFlowFilter], () => {
-  currentPage.value = 1
-  fetchLogs()
-})
-
-watch(phoneSearch, () => {
-  if (searchTimeout) clearTimeout(searchTimeout)
-  searchTimeout = window.setTimeout(() => {
-    currentPage.value = 1
-    fetchLogs()
-  }, 300)
-})
+// The calling store reloads its own copy when a call ends; follow it so the
+// list stays live without losing this page's filters.
+watch(() => store.callLogs, () => void fetchLogs())
 </script>
 
 <template>
@@ -290,7 +308,7 @@ watch(phoneSearch, () => {
     <div class="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 md:p-6">
       <!-- Error State -->
       <ErrorState
-        v-if="error && !store.callLogsLoading"
+        v-if="error && !callLogsLoading"
         :title="$t('common.loadErrorTitle')"
         :description="error"
         :retry-label="$t('common.retry')"
@@ -355,14 +373,14 @@ watch(phoneSearch, () => {
       <Card v-if="!error">
         <CardContent class="pt-6">
           <DataTable
-            :items="store.callLogs"
+            :items="callLogs"
             :columns="columns"
-            :is-loading="store.callLogsLoading"
+            :is-loading="callLogsLoading"
             :empty-icon="Phone"
             :empty-title="t('calling.noCallLogs')"
             server-pagination
             :current-page="currentPage"
-            :total-items="store.callLogsTotal"
+            :total-items="callLogsTotal"
             :page-size="pageSize"
             item-name="call logs"
             max-height="calc(100vh - 320px)"
