@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/expr-lang/expr"
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
@@ -58,17 +57,7 @@ type chatNodeCtx struct {
 // except under the reserved roots: a flow that stored a variable called
 // "contact" must not be able to rewrite who the conversation is with.
 func (c *chatNodeCtx) vars() map[string]any {
-	out := make(map[string]any, len(c.crm)+len(c.session.SessionData))
-	for key, value := range c.crm {
-		out[key] = value
-	}
-	for key, value := range c.session.SessionData {
-		if crmcontext.IsReserved(key) {
-			continue
-		}
-		out[key] = value
-	}
-	return out
+	return flowVars(c.crm, c.session.SessionData)
 }
 
 // nodeOutcome is the return value of a node executor.
@@ -136,7 +125,7 @@ func (a *App) runChatGraph(
 	// fatal: a flow that cannot see the contact record still runs on session
 	// data, which is exactly where it was before.
 	if contact != nil {
-		crm, err := a.CRMContext().Build(context.Background(), contact.OrganizationID, crmcontext.Opts{
+		crm, err := a.flowCRMNamespace(contact.OrganizationID, crmcontext.Opts{
 			ContactID:     contact.ID,
 			IncludeFields: true,
 		})
@@ -144,7 +133,7 @@ func (a *App) runChatGraph(
 			a.Log.Warn("chat graph could not build the CRM context",
 				"session", session.ID, "contact", contact.ID, "error", err)
 		} else {
-			ctx.crm = crmcontext.WithLegacyAliases(crm)
+			ctx.crm = crm
 		}
 	}
 
@@ -587,43 +576,6 @@ func (a *App) execChatCondition(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, 
 		return nodeOutcome{outcome: "true"}, nil
 	}
 	return nodeOutcome{outcome: "false"}, nil
-}
-
-// evaluateConditionExpression compiles + runs a boolean expression via
-// expr-lang/expr against the flow's variables. The result is coerced to bool —
-// non-bool truthy values count as true (matches expr's natural casting).
-//
-// The environment is the merged CRM namespace plus session data (plan 10, S6),
-// not session data alone. A flow could previously not ask "is this a VIP
-// customer?", because the tag lives on the contact and the contact was not in
-// scope — so authors duplicated CRM data into session variables and it went
-// stale the moment anybody edited the record.
-func evaluateConditionExpression(expression string, data map[string]any) (bool, error) {
-	env := make(map[string]any, len(data))
-	maps.Copy(env, data)
-
-	program, err := expr.Compile(expression, expr.Env(env), expr.AllowUndefinedVariables())
-	if err != nil {
-		return false, fmt.Errorf("compile: %w", err)
-	}
-	out, err := expr.Run(program, env)
-	if err != nil {
-		return false, fmt.Errorf("run: %w", err)
-	}
-	switch v := out.(type) {
-	case bool:
-		return v, nil
-	case nil:
-		return false, nil
-	case string:
-		return v != "" && strings.ToLower(v) != "false", nil
-	case float64:
-		return v != 0, nil
-	case int:
-		return v != 0, nil
-	}
-	// Anything else (slices, maps) counts as truthy if non-nil.
-	return out != nil, nil
 }
 
 // execChatTiming routes "in_hours" / "out_of_hours" based on a per-day
