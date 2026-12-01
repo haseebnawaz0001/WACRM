@@ -19,6 +19,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/database"
 	"github.com/shridarpatil/whatomate/internal/frontend"
 	"github.com/shridarpatil/whatomate/internal/handlers"
+	"github.com/shridarpatil/whatomate/internal/mailer"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/safehttp"
@@ -261,6 +262,12 @@ func runServer(args []string) {
 	// organization's fields, stages and segments.
 	app.CallManager.SetContactMatcher(app.CallMatcher())
 	app.S3Client = s3Client
+	// Account mail (password reset and email-change links, SEC-10). Without an
+	// [smtp] host, admins are shown the links to hand over instead.
+	app.Mailer = mailer.New(cfg.SMTP)
+	if cfg.SMTP.Enabled() {
+		lo.Info("SMTP configured for account mail", "host", cfg.SMTP.Host, "port", cfg.SMTP.Port)
+	}
 	lo.Info("Call manager initialized")
 
 	// Initialize TTS if configured (requires piper binary + model)
@@ -557,6 +564,24 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 		g.POST("/api/auth/refresh", app.RefreshToken)
 		g.GET("/api/auth/invites/{token}", app.GetInvitePreview)
 	}
+	// One-time account links (SEC-10). These two are rate limited even when
+	// rate_limit.enabled is off: each request guesses at a secret token.
+	{
+		linkMax := cfg.RateLimit.LoginMaxAttempts
+		if linkMax <= 0 {
+			linkMax = 10
+		}
+		linkWindow := time.Duration(cfg.RateLimit.WindowSeconds) * time.Second
+		if linkWindow <= 0 {
+			linkWindow = time.Minute
+		}
+		g.POST("/api/auth/password-reset", withRateLimit(app.ResetPassword, middleware.RateLimitOpts{
+			Redis: rdb, Log: lo, Max: linkMax, Window: linkWindow, KeyPrefix: "password_reset", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
+		}))
+		g.POST("/api/auth/confirm-email", withRateLimit(app.ConfirmEmailChange, middleware.RateLimitOpts{
+			Redis: rdb, Log: lo, Max: linkMax, Window: linkWindow, KeyPrefix: "confirm_email", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
+		}))
+	}
 	g.POST("/api/auth/logout", app.Logout)
 	g.POST("/api/auth/switch-org", app.SwitchOrg)
 	g.GET("/api/auth/ws-token", app.GetWSToken)
@@ -804,6 +829,7 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.GET("/api/users/{id}", app.GetUser)
 	g.PUT("/api/users/{id}", app.UpdateUser)
 	g.DELETE("/api/users/{id}", app.DeleteUser)
+	g.POST("/api/users/{id}/password-reset-link", app.CreatePasswordResetLink)
 
 	// Roles & Permissions (admin only - enforced by middleware)
 	g.GET("/api/roles", app.ListRoles)

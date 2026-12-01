@@ -148,6 +148,8 @@ func GetMigrationModels() []MigrationModel {
 		{"CRMEventDelivery", &models.CRMEventDelivery{}},
 		// batch A (code review)
 		{"OrganizationInvite", &models.OrganizationInvite{}},
+		// batch N (code review)
+		{"UserToken", &models.UserToken{}},
 	}
 }
 
@@ -450,6 +452,10 @@ func getIndexes() []string {
 					ON whatsapp_accounts(phone_id) WHERE deleted_at IS NULL;
 			END IF;
 		END $$`,
+		// batch N (code review)
+		// SEC-10: issuing a reset or email-change link retires the user's
+		// earlier unused links of the same kind.
+		`CREATE INDEX IF NOT EXISTS idx_user_tokens_open ON user_tokens(user_id, purpose) WHERE used_at IS NULL`,
 	}
 }
 

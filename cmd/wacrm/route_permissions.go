@@ -368,6 +368,9 @@ var routePermissions = map[string]routeAccess{
 	"GET /api/variables":                                     needs(models.ResourceChat, models.ActionRead),              // GetVariableCatalog
 	"GET /api/users/{id}":                                    needs(models.ResourceUsers, models.ActionRead),             // GetUser
 	"PUT /api/users/{id}":                                    needs(models.ResourceUsers, models.ActionWrite),            // UpdateUser
+	"POST /api/users/{id}/password-reset-link":               needs(models.ResourceUsers, models.ActionWrite),            // CreatePasswordResetLink
+	"POST /api/auth/password-reset":                          public(),                                                   // ResetPassword (one-time link, rate limited)
+	"POST /api/auth/confirm-email":                           public(),                                                   // ConfirmEmailChange (one-time link, rate limited)
 	"GET /api/webhook":                                       public(),                                                   // WebhookVerify
 	"POST /api/webhook":                                      public(),                                                   // WebhookHandler
 	"GET /api/webhooks":                                      needs(models.ResourceWebhooks, models.ActionRead),          // ListWebhooks

@@ -4747,5 +4747,32 @@
     "permissionsUpdatedDesc": "Tus permisos han cambiado. La página se volverá a cargar.",
     "connectionRestored": "Conexión restablecida",
     "dataRefreshed": "Los datos se han actualizado"
+  },
+  "accountLinks": {
+    "resetTitle": "Elige una contraseña nueva",
+    "resetDesc": "Escribe la contraseña nueva de tu cuenta.",
+    "newPassword": "Contraseña nueva",
+    "resetSubmit": "Guardar contraseña",
+    "resetDone": "Tu contraseña se ha cambiado y se ha cerrado tu sesión en todos los demás sitios. Inicia sesión con la contraseña nueva.",
+    "linkMissing": "Este enlace está incompleto. Abre el enlace completo que te dieron o pide uno nuevo a un administrador.",
+    "linkUnusable": "Este enlace no es válido, ha caducado o ya se ha usado. Pide uno nuevo a un administrador.",
+    "confirmEmailTitle": "Confirma tu dirección de correo",
+    "confirmEmailWorking": "Confirmando tu nueva dirección de correo…",
+    "confirmEmailDone": "La dirección de correo de tu cuenta ahora es {email}. Úsala para iniciar sesión.",
+    "sendResetLink": "Enviar enlace para restablecer la contraseña",
+    "othersPasswordHint": "No puedes establecer la contraseña de otra persona. Envíale un enlace para restablecerla y la elegirá ella. El enlace funciona una vez, caduca en 24 horas y, al usarlo, cierra su sesión en todas partes.",
+    "emailChangeHint": "La dirección solo cambia cuando alguien abre el enlace de confirmación enviado a la dirección nueva.",
+    "resetLinkEmailed": "Enlace para restablecer la contraseña enviado a {email}",
+    "emailChangeEmailed": "Se envió un enlace de confirmación a {email}. La dirección cambia cuando se abre.",
+    "createLinkFailed": "No se pudo crear el enlace para restablecer",
+    "resetLinkTitle": "Enlace para restablecer la contraseña",
+    "resetLinkDesc": "No hay un servidor de correo configurado, así que dale este enlace a {name} tú mismo. Con él elegirá su propia contraseña.",
+    "emailLinkTitle": "Enlace de cambio de correo",
+    "emailLinkDesc": "No hay un servidor de correo configurado, así que envía este enlace a {email} tú mismo. La dirección cambia cuando se abre allí.",
+    "linkLabel": "Enlace de un solo uso",
+    "copyLink": "Copiar enlace",
+    "linkCopied": "Enlace copiado",
+    "copyFailed": "No se pudo copiar el enlace. Selecciónalo y cópialo tú mismo.",
+    "linkOnce": "Solo se muestra ahora. Funciona una vez y caduca el {expires}."
   }
 }

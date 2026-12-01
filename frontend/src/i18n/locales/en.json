@@ -4747,5 +4747,32 @@
     "permissionsUpdatedDesc": "Your permissions have changed. The page will reload.",
     "connectionRestored": "Connection restored",
     "dataRefreshed": "Data has been refreshed"
+  },
+  "accountLinks": {
+    "resetTitle": "Choose a new password",
+    "resetDesc": "Enter the new password for your account.",
+    "newPassword": "New password",
+    "resetSubmit": "Set password",
+    "resetDone": "Your password has been changed, and you have been signed out everywhere else. Sign in with the new password.",
+    "linkMissing": "This link is incomplete. Open the full link you were given, or ask an administrator for a new one.",
+    "linkUnusable": "This link is invalid, has expired or has already been used. Ask an administrator for a new one.",
+    "confirmEmailTitle": "Confirm your email address",
+    "confirmEmailWorking": "Confirming your new email address…",
+    "confirmEmailDone": "Your account's email address is now {email}. Use it to sign in.",
+    "sendResetLink": "Send password reset link",
+    "othersPasswordHint": "You can't set someone else's password. Send them a reset link and they choose their own. The link works once, expires in 24 hours and signs them out everywhere when used.",
+    "emailChangeHint": "The address changes only after someone opens the confirmation link sent to the new address.",
+    "resetLinkEmailed": "Password reset link emailed to {email}",
+    "emailChangeEmailed": "A confirmation link was sent to {email}. The address changes when it is opened.",
+    "createLinkFailed": "Couldn't create the reset link",
+    "resetLinkTitle": "Password reset link",
+    "resetLinkDesc": "No email server is set up, so give this link to {name} yourself. They choose their own password with it.",
+    "emailLinkTitle": "Email change link",
+    "emailLinkDesc": "No email server is set up, so send this link to {email} yourself. The address changes when it is opened there.",
+    "linkLabel": "One-time link",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied",
+    "copyFailed": "Couldn't copy the link. Select it and copy it yourself.",
+    "linkOnce": "Shown only now. It works once and expires {expires}."
   }
 }

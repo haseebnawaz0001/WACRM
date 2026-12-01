@@ -10,6 +10,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/assignment"
 	"github.com/shridarpatil/whatomate/internal/calling"
 	"github.com/shridarpatil/whatomate/internal/config"
+	"github.com/shridarpatil/whatomate/internal/mailer"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/storage"
@@ -41,6 +42,9 @@ type App struct {
 	TTS *tts.PiperTTS
 	// S3Client for serving call recording presigned URLs (nil when not configured)
 	S3Client *storage.S3Client
+	// Mailer sends account mail (reset and email-change links); nil or not
+	// Enabled means links are shown to the admin instead (SEC-10).
+	Mailer mailer.Sender
 	// wg tracks background goroutines for graceful shutdown
 	wg sync.WaitGroup
 	// webhookPool runs inbound webhook work on a fixed set of workers

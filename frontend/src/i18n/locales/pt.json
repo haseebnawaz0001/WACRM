@@ -4747,5 +4747,32 @@
     "permissionsUpdatedDesc": "Suas permissões mudaram. A página será recarregada.",
     "connectionRestored": "Conexão restabelecida",
     "dataRefreshed": "Os dados foram atualizados"
+  },
+  "accountLinks": {
+    "resetTitle": "Escolha uma nova senha",
+    "resetDesc": "Digite a nova senha da sua conta.",
+    "newPassword": "Nova senha",
+    "resetSubmit": "Definir senha",
+    "resetDone": "Sua senha foi alterada e sua sessão foi encerrada em todos os outros lugares. Entre com a nova senha.",
+    "linkMissing": "Este link está incompleto. Abra o link completo que você recebeu ou peça um novo a um administrador.",
+    "linkUnusable": "Este link é inválido, expirou ou já foi usado. Peça um novo a um administrador.",
+    "confirmEmailTitle": "Confirme seu endereço de e-mail",
+    "confirmEmailWorking": "Confirmando seu novo endereço de e-mail…",
+    "confirmEmailDone": "O endereço de e-mail da sua conta agora é {email}. Use-o para entrar.",
+    "sendResetLink": "Enviar link de redefinição de senha",
+    "othersPasswordHint": "Você não pode definir a senha de outra pessoa. Envie um link de redefinição e ela escolhe a própria. O link funciona uma vez, expira em 24 horas e, ao ser usado, encerra a sessão dela em todos os lugares.",
+    "emailChangeHint": "O endereço só muda depois que alguém abre o link de confirmação enviado ao novo endereço.",
+    "resetLinkEmailed": "Link de redefinição de senha enviado para {email}",
+    "emailChangeEmailed": "Um link de confirmação foi enviado para {email}. O endereço muda quando ele for aberto.",
+    "createLinkFailed": "Não foi possível criar o link de redefinição",
+    "resetLinkTitle": "Link de redefinição de senha",
+    "resetLinkDesc": "Nenhum servidor de e-mail está configurado, então entregue este link a {name} você mesmo. Com ele, a pessoa escolhe a própria senha.",
+    "emailLinkTitle": "Link de alteração de e-mail",
+    "emailLinkDesc": "Nenhum servidor de e-mail está configurado, então envie este link para {email} você mesmo. O endereço muda quando ele for aberto lá.",
+    "linkLabel": "Link de uso único",
+    "copyLink": "Copiar link",
+    "linkCopied": "Link copiado",
+    "copyFailed": "Não foi possível copiar o link. Selecione-o e copie você mesmo.",
+    "linkOnce": "Exibido só agora. Funciona uma vez e expira em {expires}."
   }
 }

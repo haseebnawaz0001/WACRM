@@ -2,7 +2,10 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useUsersStore, type User } from '@/stores/users'
+import { useUsersStore, type User, type UserLinkResult } from '@/stores/users'
+import { usersService } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
+import { formatDateTime } from '@/composables/useFormatters'
 import { useAuthStore } from '@/stores/auth'
 import { useRolesStore } from '@/stores/roles'
 import { toast } from 'vue-sonner'
@@ -18,6 +21,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -42,6 +53,9 @@ import {
   UserCog,
   Trash2,
   Save,
+  KeyRound,
+  Copy,
+  Loader2,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -71,7 +85,6 @@ const isMember = computed(() => user.value?.is_member || false)
 const form = ref({
   full_name: '',
   email: '',
-  password: '',
   role_id: '',
   is_active: true,
   is_super_admin: false,
@@ -116,7 +129,6 @@ function syncForm() {
   form.value = {
     full_name: user.value.full_name,
     email: user.value.email,
-    password: '',
     role_id: user.value.role_id || '',
     is_active: user.value.is_active,
     is_super_admin: user.value.is_super_admin || false,
@@ -151,7 +163,6 @@ async function save() {
       role_id: form.value.role_id,
       is_active: form.value.is_active,
     }
-    if (form.value.password && !isSelf.value) data.password = form.value.password
     if (selfEmailChanged.value) {
       if (!currentPassword.value) {
         toast.error(t('users.currentPasswordForEmail'))
@@ -161,14 +172,66 @@ async function save() {
     }
     if (isSuperAdmin.value) data.is_super_admin = form.value.is_super_admin
 
-    await usersStore.updateUser(user.value.id, data)
+    const updated = await usersStore.updateUser(user.value.id, data)
     currentPassword.value = ''
     toast.success(t('common.updatedSuccess', { resource: t('resources.User') }))
+    // Someone else's new address takes effect only from the link sent to it.
+    const pending = updated.pending_email_change
+    if (pending) {
+      if (pending.emailed) {
+        toast.info(t('accountLinks.emailChangeEmailed', { email: pending.email }))
+      } else {
+        showLink('email', pending, pending.email)
+      }
+    }
     await loadUser()
   } catch (e) {
     toast.error(getErrorMessage(e, t('common.failedSave', { resource: t('resources.user') })))
   } finally {
     isSaving.value = false
+  }
+}
+
+// One-time links (review SEC-10). An admin never sets another person's
+// password: they send a reset link and the person chooses it. A link that
+// was not emailed is shown here once, to hand over.
+const isCreatingLink = ref(false)
+const linkDialogOpen = ref(false)
+const linkKind = ref<'reset' | 'email'>('reset')
+const linkResult = ref<UserLinkResult | null>(null)
+const linkEmail = ref('')
+
+function showLink(kind: 'reset' | 'email', result: UserLinkResult, email = '') {
+  linkKind.value = kind
+  linkResult.value = result
+  linkEmail.value = email
+  linkDialogOpen.value = true
+}
+
+async function sendResetLink() {
+  if (!user.value) return
+  isCreatingLink.value = true
+  try {
+    const result = unwrapResponse<UserLinkResult>(await usersService.createPasswordResetLink(user.value.id))
+    if (result.emailed) {
+      toast.success(t('accountLinks.resetLinkEmailed', { email: result.sent_to || user.value.email }))
+    } else {
+      showLink('reset', result)
+    }
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('accountLinks.createLinkFailed')))
+  } finally {
+    isCreatingLink.value = false
+  }
+}
+
+async function copyLink() {
+  if (!linkResult.value?.link) return
+  try {
+    await navigator.clipboard.writeText(linkResult.value.link)
+    toast.success(t('accountLinks.linkCopied'))
+  } catch {
+    toast.error(t('accountLinks.copyFailed'))
   }
 }
 
@@ -258,12 +321,17 @@ onMounted(async () => {
             <Input v-model="currentPassword" type="password" autocomplete="current-password" />
             <p class="text-[11px] text-muted-foreground">{{ $t('users.currentPasswordForEmail') }}</p>
           </div>
+          <p v-if="!isMember && !isSelf && canWrite && form.email.trim().toLowerCase() !== (user?.email || '').toLowerCase()" class="text-[11px] text-muted-foreground">
+            {{ $t('accountLinks.emailChangeHint') }}
+          </p>
           <div v-if="!isMember && !isSelf" class="space-y-1.5">
-            <Label class="text-xs">
-              {{ $t('users.password') }}
-              <span class="text-muted-foreground">{{ $t('users.keepExisting') }}</span>
-            </Label>
-            <Input v-model="form.password" type="password" :placeholder="$t('users.passwordPlaceholder')" :disabled="!canWrite" />
+            <Label class="text-xs">{{ $t('users.password') }}</Label>
+            <p class="text-[11px] text-muted-foreground">{{ $t('accountLinks.othersPasswordHint') }}</p>
+            <Button v-if="canWrite" variant="outline" size="sm" :disabled="isCreatingLink" @click="sendResetLink">
+              <Loader2 v-if="isCreatingLink" class="h-4 w-4 me-1 animate-spin" />
+              <KeyRound v-else class="h-4 w-4 me-1" />
+              {{ $t('accountLinks.sendResetLink') }}
+            </Button>
           </div>
           <p v-else-if="isSelf" class="text-xs text-muted-foreground">
             {{ $t('users.ownPasswordHint') }}
@@ -346,6 +414,36 @@ onMounted(async () => {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+
+    <!-- A link that was not emailed, shown once to hand over -->
+    <Dialog v-model:open="linkDialogOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {{ linkKind === 'reset' ? $t('accountLinks.resetLinkTitle') : $t('accountLinks.emailLinkTitle') }}
+          </DialogTitle>
+          <DialogDescription>
+            {{ linkKind === 'reset'
+              ? $t('accountLinks.resetLinkDesc', { name: user?.full_name || '' })
+              : $t('accountLinks.emailLinkDesc', { email: linkEmail }) }}
+          </DialogDescription>
+        </DialogHeader>
+        <div class="space-y-2">
+          <div class="flex gap-2">
+            <Input :model-value="linkResult?.link || ''" readonly class="font-mono text-xs" dir="ltr" :aria-label="$t('accountLinks.linkLabel')" @focus="($event.target as HTMLInputElement).select()" />
+            <Button variant="outline" size="icon" :aria-label="$t('accountLinks.copyLink')" :title="$t('accountLinks.copyLink')" @click="copyLink">
+              <Copy class="h-4 w-4" />
+            </Button>
+          </div>
+          <p class="text-[11px] text-muted-foreground">
+            {{ $t('accountLinks.linkOnce', { expires: formatDateTime(linkResult?.expires_at) }) }}
+          </p>
+        </div>
+        <DialogFooter>
+          <Button @click="linkDialogOpen = false">{{ $t('common.done') }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>

@@ -30,7 +30,30 @@ type Config struct {
 	Cookie       CookieConfig       `koanf:"cookie"`
 	Calling      CallingConfig      `koanf:"calling"`
 	TTS          TTSConfig          `koanf:"tts"`
+	SMTP         SMTPConfig         `koanf:"smtp"`
 }
+
+// SMTPConfig is the optional outgoing mail server. Every field is optional:
+// with no host, nothing is emailed, and links that would have been emailed
+// (password resets, email-change confirmations) are shown to the admin who
+// created them instead.
+type SMTPConfig struct {
+	Host     string `koanf:"host"`
+	Port     int    `koanf:"port"`     // default 587
+	Username string `koanf:"username"` // empty = no authentication
+	Password string `koanf:"password"`
+	From     string `koanf:"from"`      // sender address; default username
+	FromName string `koanf:"from_name"` // display name; default app.name
+	// TLS is "starttls" (default), "tls" (implicit TLS, usually port 465) or
+	// "none" (only for a relay on a trusted network).
+	TLS string `koanf:"tls"`
+	// LinkBaseURL is the address emailed links start with, such as
+	// "https://crm.example.com". Default: the address the admin used.
+	LinkBaseURL string `koanf:"link_base_url"`
+}
+
+// Enabled reports whether a mail server is configured.
+func (c SMTPConfig) Enabled() bool { return strings.TrimSpace(c.Host) != "" }
 
 type TTSConfig struct {
 	PiperBinary   string `koanf:"piper_binary"`   // path to piper executable
@@ -256,6 +279,18 @@ func setDefaults(cfg *Config) {
 	}
 	if cfg.Server.Port == 0 {
 		cfg.Server.Port = 8080
+	}
+	if cfg.SMTP.Port == 0 {
+		cfg.SMTP.Port = 587
+	}
+	if cfg.SMTP.TLS == "" {
+		cfg.SMTP.TLS = "starttls"
+	}
+	if cfg.SMTP.From == "" {
+		cfg.SMTP.From = cfg.SMTP.Username
+	}
+	if cfg.SMTP.FromName == "" {
+		cfg.SMTP.FromName = cfg.App.Name
 	}
 	if cfg.Server.ReadTimeout == 0 {
 		cfg.Server.ReadTimeout = 30

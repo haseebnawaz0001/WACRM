@@ -67,6 +67,9 @@ type UserResponse struct {
 	OrgDateFormat string `json:"org_date_format,omitempty"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
+	// PendingEmail is set on an update that asked to change someone else's
+	// email: the change waits for the link sent to the new address (SEC-10).
+	PendingEmail *PendingEmailChange `json:"pending_email_change,omitempty"`
 }
 
 // PermissionInfo represents permission info in role response
@@ -488,8 +491,7 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		// current one; your email needs the current password too. Otherwise
 		// a borrowed session is enough to take the account over (SEC-12).
 		if passwordChanging {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-				"To change your own password, use Change password on your profile page.", nil, "")
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msgOwnPasswordViaPage, nil, "")
 		}
 		if emailChanging {
 			if req.CurrentPassword == "" ||
@@ -503,6 +505,11 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		// never someone with access you lack (SEC-10, SEC-12).
 		if !a.checkCanManage(r, currentUserID, orgID, &user, currentRoleID) {
 			return nil
+		}
+		// Nobody sets someone else's password: they get a one-time reset
+		// link instead, so the owner always chooses it (SEC-10).
+		if passwordChanging {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msgOthersPassword, nil, "")
 		}
 		// Someone who also belongs to another org would carry this org's
 		// password reset into that one, so only a super admin may change their
@@ -567,26 +574,26 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	}
 
 	// Native user: full update
+	pendingEmail := ""
 	if emailChanging {
 		if _, err := mail.ParseAddress(req.Email); err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid email format", nil, "")
 		}
 		var existingUser models.User
-		if err := a.DB.Where("email = ? AND id != ?", req.Email, id).First(&existingUser).Error; err == nil {
-			return r.SendErrorEnvelope(fasthttp.StatusConflict, "Email already exists", nil, "")
+		if err := a.DB.Where("LOWER(email) = LOWER(?) AND id != ?", req.Email, id).First(&existingUser).Error; err == nil {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, msgEmailTaken, nil, "")
 		}
-		user.Email = req.Email
+		if isSelf {
+			// Confirmed above with the current password.
+			user.Email = req.Email
+		} else {
+			// Someone else's address changes only when the link sent to the
+			// new address is opened (SEC-10).
+			pendingEmail = req.Email
+		}
 	}
 	if req.FullName != "" {
 		user.FullName = req.FullName
-	}
-	if passwordChanging {
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			a.Log.Error("Failed to hash password", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update user", nil, "")
-		}
-		user.PasswordHash = string(hashedPassword)
 	}
 
 	// Handle role update
@@ -624,11 +631,13 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	}
 
 	var auditExtras []map[string]any
-	if passwordChanging {
+	if pendingEmail != "" {
 		auditExtras = append(auditExtras, map[string]any{
-			"field": "password", "old_value": "********", "new_value": "********",
+			"field": "email_change_requested", "old_value": nil, "new_value": pendingEmail,
 		})
 	}
+	var emailToken string
+	var emailTokenRow *models.UserToken
 
 	losesAdmin := deactivated || (roleChanged && isAdminRole(a.DB, orgID, currentRoleID) && !isAdminRole(a.DB, orgID, req.RoleID))
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
@@ -653,6 +662,13 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		if err := tx.Preload("Role").First(&user, user.ID).Error; err != nil {
 			return err
 		}
+		if pendingEmail != "" {
+			var err error
+			emailToken, emailTokenRow, err = issueUserToken(tx, orgID, user.ID, currentUserID, models.UserTokenEmailChange, pendingEmail)
+			if err != nil {
+				return err
+			}
+		}
 		return a.logAuditTx(tx, orgID, currentUserID,
 			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user), auditExtras...)
 	})
@@ -674,13 +690,27 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	if roleChanged || activeChanged || superAdminChanged {
 		a.InvalidateUserPermissionsCache(user.ID)
 	}
-	// A deactivated account, or one whose password someone else reset, must
-	// sign in again everywhere (SEC-04, SEC-10).
-	if deactivated || (passwordChanging && !isSelf) {
+	// A deactivated account must sign in again everywhere (SEC-04).
+	if deactivated {
 		a.revokeUserSessions(user.ID)
 	}
 
-	return r.SendEnvelope(userToResponse(user))
+	resp := userToResponse(user)
+	if emailTokenRow != nil {
+		result, err := a.deliverEmailChange(r, &user, pendingEmail, emailToken, emailTokenRow.ExpiresAt)
+		if err != nil {
+			a.Log.Error("Failed to email the email-change link", "error", err, "user_id", user.ID)
+			return r.SendErrorEnvelope(fasthttp.StatusBadGateway, msgLinkEmailFailed, nil, "")
+		}
+		resp.PendingEmail = &PendingEmailChange{Email: pendingEmail, UserLinkResult: result}
+	}
+	return r.SendEnvelope(resp)
+}
+
+// PendingEmailChange reports an email change waiting for confirmation.
+type PendingEmailChange struct {
+	Email string `json:"email"`
+	UserLinkResult
 }
 
 // DeleteUser deletes a user or removes a member from the organization
