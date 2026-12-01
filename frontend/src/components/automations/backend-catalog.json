@@ -1,0 +1,419 @@
+{
+  "_comment": "Generated from the Go catalog by internal/automation/catalog_snapshot_test.go. Do not edit; run UPDATE_CATALOG_SNAPSHOT=1 go test ./internal/automation -run TestCatalogSnapshot.",
+  "action_fields": {
+    "add_note": [
+      {
+        "key": "content",
+        "kind": "text",
+        "required": true
+      }
+    ],
+    "add_tags": [
+      {
+        "key": "tags",
+        "kind": "tags",
+        "required": true
+      }
+    ],
+    "assign_conversation": [
+      {
+        "key": "mode",
+        "kind": "choice",
+        "required": true,
+        "options": [
+          "team",
+          "user",
+          "unassign"
+        ]
+      },
+      {
+        "key": "team_id",
+        "kind": "uuid",
+        "required": true,
+        "when": {
+          "mode": "team"
+        }
+      },
+      {
+        "key": "user_id",
+        "kind": "uuid",
+        "required": true,
+        "when": {
+          "mode": "user"
+        }
+      }
+    ],
+    "call_webhook": [
+      {
+        "key": "url",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "key": "method",
+        "kind": "choice",
+        "options": [
+          "POST",
+          "GET",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "key": "body",
+        "kind": "text"
+      },
+      {
+        "key": "headers",
+        "kind": "object"
+      },
+      {
+        "key": "sign",
+        "kind": "boolean"
+      },
+      {
+        "key": "signing_secret",
+        "kind": "text"
+      },
+      {
+        "key": "timeout_s",
+        "kind": "number"
+      }
+    ],
+    "create_deal": [
+      {
+        "key": "title",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "key": "value",
+        "kind": "number"
+      },
+      {
+        "key": "pipeline_id",
+        "kind": "uuid"
+      },
+      {
+        "key": "stage_id",
+        "kind": "uuid"
+      }
+    ],
+    "create_task": [
+      {
+        "key": "title",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "key": "due_in",
+        "kind": "duration"
+      },
+      {
+        "key": "owner",
+        "kind": "object"
+      },
+      {
+        "key": "type_key",
+        "kind": "text"
+      },
+      {
+        "key": "description",
+        "kind": "text"
+      },
+      {
+        "key": "priority",
+        "kind": "choice",
+        "options": [
+          "low",
+          "normal",
+          "high"
+        ]
+      },
+      {
+        "key": "all_day",
+        "kind": "boolean"
+      }
+    ],
+    "move_deal_stage": [
+      {
+        "key": "stage_id",
+        "kind": "uuid",
+        "required": true
+      },
+      {
+        "key": "deal_id",
+        "kind": "uuid"
+      }
+    ],
+    "notify_users": [
+      {
+        "key": "recipients",
+        "kind": "object",
+        "required": true
+      },
+      {
+        "key": "title",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "key": "body",
+        "kind": "text"
+      }
+    ],
+    "remove_tags": [
+      {
+        "key": "tags",
+        "kind": "tags",
+        "required": true
+      }
+    ],
+    "send_message": [
+      {
+        "key": "text",
+        "kind": "text",
+        "required": true
+      }
+    ],
+    "send_template": [
+      {
+        "key": "template_id",
+        "kind": "uuid",
+        "required": true
+      },
+      {
+        "key": "param_mappings",
+        "kind": "object"
+      }
+    ],
+    "set_contact_owner": [
+      {
+        "key": "mode",
+        "kind": "choice",
+        "required": true,
+        "options": [
+          "user",
+          "conversation_assignee",
+          "unassign"
+        ]
+      },
+      {
+        "key": "user_id",
+        "kind": "uuid",
+        "required": true,
+        "when": {
+          "mode": "user"
+        }
+      }
+    ],
+    "set_conversation_status": [
+      {
+        "key": "status",
+        "kind": "choice",
+        "required": true,
+        "options": [
+          "open",
+          "resolved",
+          "snoozed"
+        ]
+      },
+      {
+        "key": "snooze_for",
+        "kind": "duration",
+        "required": true,
+        "when": {
+          "status": "snoozed"
+        }
+      }
+    ],
+    "set_field": [
+      {
+        "key": "field",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "key": "value",
+        "kind": "any",
+        "required": true
+      }
+    ]
+  },
+  "triggers": [
+    {
+      "type": "call.completed",
+      "kind": "event",
+      "config_keys": [
+        "direction"
+      ]
+    },
+    {
+      "type": "call.missed",
+      "kind": "event",
+      "config_keys": [
+        "direction"
+      ]
+    },
+    {
+      "type": "campaign.replied",
+      "kind": "event",
+      "config_keys": [
+        "campaign_ids"
+      ]
+    },
+    {
+      "type": "chatbot.flow_completed",
+      "kind": "event",
+      "config_keys": [
+        "flow_ids"
+      ]
+    },
+    {
+      "type": "contact.assigned",
+      "kind": "event",
+      "config_keys": [
+        "to_user_ids"
+      ]
+    },
+    {
+      "type": "contact.created",
+      "kind": "event",
+      "config_keys": [
+        "sources"
+      ]
+    },
+    {
+      "type": "contact.field_changed",
+      "kind": "event",
+      "config_keys": [
+        "field",
+        "to"
+      ]
+    },
+    {
+      "type": "contact.lifecycle_stage_changed",
+      "kind": "event",
+      "config_keys": [
+        "to"
+      ]
+    },
+    {
+      "type": "contact.tag_added",
+      "kind": "event",
+      "config_keys": [
+        "tags"
+      ]
+    },
+    {
+      "type": "contact.tag_removed",
+      "kind": "event",
+      "config_keys": [
+        "tags"
+      ]
+    },
+    {
+      "type": "conversation.assigned",
+      "kind": "event",
+      "config_keys": [
+        "user_ids",
+        "team_ids"
+      ]
+    },
+    {
+      "type": "conversation.created",
+      "kind": "event",
+      "config_keys": [
+        "accounts"
+      ]
+    },
+    {
+      "type": "conversation.sla_breached",
+      "kind": "event",
+      "config_keys": []
+    },
+    {
+      "type": "conversation.status_changed",
+      "kind": "event",
+      "config_keys": [
+        "to",
+        "reasons"
+      ]
+    },
+    {
+      "type": "deal.created",
+      "kind": "event",
+      "config_keys": [
+        "pipeline_id"
+      ]
+    },
+    {
+      "type": "deal.lost",
+      "kind": "event",
+      "config_keys": [
+        "pipeline_id"
+      ]
+    },
+    {
+      "type": "deal.stage_changed",
+      "kind": "event",
+      "config_keys": [
+        "pipeline_id",
+        "to_stage_ids"
+      ]
+    },
+    {
+      "type": "deal.won",
+      "kind": "event",
+      "config_keys": [
+        "pipeline_id"
+      ]
+    },
+    {
+      "type": "task.completed",
+      "kind": "event",
+      "config_keys": [
+        "type_keys"
+      ]
+    },
+    {
+      "type": "task.created",
+      "kind": "event",
+      "config_keys": [
+        "type_keys"
+      ]
+    },
+    {
+      "type": "task.overdue",
+      "kind": "event",
+      "config_keys": [
+        "type_keys"
+      ]
+    },
+    {
+      "type": "time.date_field",
+      "kind": "time",
+      "config_keys": [
+        "field",
+        "offset_days",
+        "at_local_hour"
+      ]
+    },
+    {
+      "type": "time.no_agent_reply",
+      "kind": "time",
+      "config_keys": [
+        "after"
+      ]
+    },
+    {
+      "type": "time.no_customer_reply",
+      "kind": "time",
+      "config_keys": [
+        "after",
+        "statuses"
+      ]
+    }
+  ]
+}
