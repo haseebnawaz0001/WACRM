@@ -1271,6 +1271,29 @@ func (a *App) incrementCampaignStat(campaignID string, status string) {
 	}
 }
 
+// announceCampaignStats tells the campaign's organization its current counts,
+// so an open campaign page updates without a reload.
+func (a *App) announceCampaignStats(ctx context.Context, campaignID uuid.UUID) {
+	if a.WSHub == nil {
+		return
+	}
+	var campaign models.BulkMessageCampaign
+	if err := a.DB.WithContext(ctx).Where("id = ?", campaignID).First(&campaign).Error; err != nil {
+		return
+	}
+	a.WSHub.BroadcastToOrg(campaign.OrganizationID, websocket.WSMessage{
+		Type: websocket.TypeCampaignStatsUpdate,
+		Payload: map[string]any{
+			"campaign_id":     campaign.ID.String(),
+			"status":          campaign.Status,
+			"sent_count":      campaign.SentCount,
+			"delivered_count": campaign.DeliveredCount,
+			"read_count":      campaign.ReadCount,
+			"failed_count":    campaign.FailedCount,
+		},
+	})
+}
+
 // recalculateCampaignStats recalculates all campaign stats from messages table
 func (a *App) recalculateCampaignStats(campaignID uuid.UUID) {
 	var stats struct {

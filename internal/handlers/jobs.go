@@ -12,6 +12,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/notify"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/scheduler"
+	"github.com/shridarpatil/whatomate/internal/worker"
 	"gorm.io/gorm"
 )
 
@@ -401,6 +402,12 @@ func (a *App) wakeSnoozedConversations(ctx context.Context) error {
 // and then nothing ever looked at it again — the campaign simply never sent.
 // Starting one was only possible by pressing the button manually.
 func (a *App) startDueCampaigns(ctx context.Context) error {
+	// Settle sends whose stream entry has been given up on first, so a
+	// campaign stuck on them completes on this same tick.
+	if err := a.failAbandonedSends(ctx); err != nil {
+		a.Log.Error("Failed to settle abandoned campaign sends", "error", err)
+	}
+
 	var due []models.BulkMessageCampaign
 	if err := a.DB.WithContext(ctx).
 		Where("status = ? AND scheduled_at IS NOT NULL AND scheduled_at <= ?",
@@ -498,13 +505,118 @@ func (a *App) startScheduledCampaign(ctx context.Context, campaign *models.BulkM
 
 	if err := a.Queue.EnqueueRecipients(ctx, jobs); err != nil {
 		// Put it back so the next tick can retry rather than stranding it
-		// in "processing" with nothing queued.
-		a.DB.WithContext(ctx).Model(campaign).
-			Update("status", models.CampaignStatusScheduled)
+		// in "processing" with nothing queued. The rollback is conditional:
+		// a partial enqueue may already have let a worker finish the
+		// campaign, or someone may have paused or cancelled it, and neither
+		// may be overwritten back to "scheduled". Jobs that did get queued
+		// find the campaign no longer processing and are acknowledged
+		// without sending, so the retry does not send twice.
+		if rb := a.DB.WithContext(ctx).Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND status = ?", campaign.ID, models.CampaignStatusProcessing).
+			Updates(map[string]any{
+				"status":     models.CampaignStatusScheduled,
+				"started_at": nil,
+			}); rb.Error != nil {
+			a.Log.Error("Failed to return campaign to scheduled after enqueue failure",
+				"campaign_id", campaign.ID, "error", rb.Error)
+		}
 		return err
 	}
 
 	a.Log.Info("Scheduled campaign started",
 		"campaign_id", campaign.ID, "recipients", len(jobs))
 	return nil
+}
+
+// AbandonedSendAfter is how long a campaign recipient may stay "sending"
+// before the scheduler fails it. The stream gives up on an entry after
+// queue.MaxDeliveries reclaims, each queue.ClaimMinIdleTime apart (about 50
+// minutes), and nothing looks at its recipient again after that. An hour is
+// past that point, so the sweep never races a job that could still settle it.
+const AbandonedSendAfter = time.Hour
+
+// failAbandonedSends fails campaign recipients left in "sending" after their
+// stream entry was given up, and completes the campaigns that were only
+// waiting on them. Without it such a recipient stays "sending" for ever and
+// its campaign never completes.
+//
+// Like the worker's own recovery, the recipient is failed with
+// worker.InterruptedSendReason and never resent: whether Meta accepted it is
+// unknown, and the operator can retry it.
+func (a *App) failAbandonedSends(ctx context.Context) error {
+	cutoff := time.Now().Add(-AbandonedSendAfter)
+	var stuck []models.BulkMessageRecipient
+	if err := a.DB.WithContext(ctx).
+		Where("status = ?", models.MessageStatusSending).
+		Where("(claimed_at IS NOT NULL AND claimed_at < ?) OR (claimed_at IS NULL AND updated_at < ?)", cutoff, cutoff).
+		Limit(500).Find(&stuck).Error; err != nil {
+		return err
+	}
+
+	touched := map[uuid.UUID]struct{}{}
+	for i := range stuck {
+		rec := stuck[i]
+		failed := false
+		err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&models.BulkMessageRecipient{}).
+				Where("id = ? AND status = ?", rec.ID, models.MessageStatusSending).
+				Updates(map[string]any{
+					"status":        models.MessageStatusFailed,
+					"error_message": worker.InterruptedSendReason,
+				})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			failed = true
+			if rec.MessageID != nil {
+				if err := tx.Model(&models.Message{}).
+					Where("id = ? AND status = ?", *rec.MessageID, models.MessageStatusPending).
+					Updates(map[string]any{
+						"status":        models.MessageStatusFailed,
+						"error_message": worker.InterruptedSendReason,
+					}).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", rec.CampaignID).
+				Update("failed_count", gorm.Expr("failed_count + 1")).Error
+		})
+		if err != nil {
+			a.Log.Error("Failed to fail an abandoned campaign send",
+				"error", err, "recipient_id", rec.ID, "campaign_id", rec.CampaignID)
+			continue
+		}
+		if failed {
+			a.Log.Warn("Failed an abandoned campaign send without resending",
+				"recipient_id", rec.ID, "campaign_id", rec.CampaignID)
+			touched[rec.CampaignID] = struct{}{}
+		}
+	}
+
+	for campaignID := range touched {
+		a.completeCampaignIfSettled(ctx, campaignID)
+	}
+	return nil
+}
+
+// completeCampaignIfSettled marks a processing campaign completed once none of
+// its recipients is still pending or sending, then announces its counts.
+func (a *App) completeCampaignIfSettled(ctx context.Context, campaignID uuid.UUID) {
+	res := a.DB.WithContext(ctx).Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND status = ?", campaignID, models.CampaignStatusProcessing).
+		Where("NOT EXISTS (SELECT 1 FROM bulk_message_recipients r WHERE r.campaign_id = ? AND r.status IN ? AND r.deleted_at IS NULL)",
+			campaignID, []models.MessageStatus{models.MessageStatusPending, models.MessageStatusSending}).
+		Updates(map[string]any{
+			"status":       models.CampaignStatusCompleted,
+			"completed_at": time.Now(),
+		})
+	if res.Error != nil {
+		a.Log.Error("Failed to complete campaign after settling abandoned sends",
+			"error", res.Error, "campaign_id", campaignID)
+		return
+	}
+	if res.RowsAffected > 0 {
+		a.Log.Info("Campaign completed after settling abandoned sends", "campaign_id", campaignID)
+	}
+	a.announceCampaignStats(ctx, campaignID)
 }
