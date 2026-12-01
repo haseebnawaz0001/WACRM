@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/customfields"
 	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -128,19 +129,21 @@ func mappingsUseFields(mappings map[string]ParamMapping) bool {
 }
 
 // resolveParam renders one mapping for one contact.
+//
+// The value is read from the same `contact.*` namespace every other template
+// surface renders from (crmcontext.ContactNamespace, review DUP-06), so a
+// campaign's `contact.fields.company` is exactly what a canned response or a
+// chatbot node would show for that contact.
 func resolveParam(mapping ParamMapping, contact models.Contact, fields map[string]any) string {
 	var value string
 
-	switch {
-	case mapping.Source == ParamSourceStatic:
+	if mapping.Source == ParamSourceStatic {
 		value = mapping.Value
-	case mapping.Source == ParamSourceName:
-		value = contact.ProfileName
-	case mapping.Source == ParamSourcePhone:
-		value = contact.PhoneNumber
-	case strings.HasPrefix(mapping.Source, ParamSourceFieldPrefix):
-		key := strings.TrimPrefix(mapping.Source, ParamSourceFieldPrefix)
-		if raw, ok := fields[key]; ok && raw != nil {
+	} else if ValidParamSource(mapping.Source) {
+		namespace := map[string]any{
+			"contact": crmcontext.ContactNamespace(contact, contact.PhoneNumber, fields),
+		}
+		if raw, exists, _ := templating.Walk(namespace, mapping.Source); exists && raw != nil {
 			value = formatFieldValue(raw)
 		}
 	}

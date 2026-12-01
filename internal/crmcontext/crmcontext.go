@@ -158,6 +158,38 @@ func (b *Builder) Build(ctx context.Context, orgID uuid.UUID, opts Opts) (map[st
 	return out, nil
 }
 
+// ContactNamespace is the `contact` part of the namespace for a contact that
+// is already loaded, with its custom field values (nil when not loaded) and
+// the phone number as the caller may show it.
+//
+// Build uses it for one contact; a campaign uses it for a page of thousands,
+// with their field values fetched in one query, so both render `contact.*`
+// from the same shape (review DUP-06). The owner is not included: it needs a
+// query per contact, and Build adds it.
+func ContactNamespace(contact models.Contact, phone string, fields map[string]any) map[string]any {
+	out := map[string]any{
+		"id":           contact.ID.String(),
+		"name":         contact.ProfileName,
+		"profile_name": contact.ProfileName,
+		"phone_number": phone,
+		"tags":         contact.Tags,
+		"created_at":   contact.CreatedAt.Format(time.RFC3339),
+		// metadata is the untyped blob the typed fields replaced, kept so
+		// templates written against it keep working.
+		"metadata": contact.Metadata,
+	}
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	out["fields"] = fields
+	// The two built-in fields templates reach for constantly are promoted to
+	// the top level, because `contact.lifecycle_stage` is what an author
+	// writes before they know custom fields exist.
+	out["lifecycle_stage"] = fields["lifecycle_stage"]
+	out["source"] = fields["source"]
+	return out
+}
+
 func (b *Builder) contact(ctx context.Context, orgID uuid.UUID, opts Opts) (map[string]any, error) {
 	var contact models.Contact
 	if err := b.DB.WithContext(ctx).
@@ -171,37 +203,16 @@ func (b *Builder) contact(ctx context.Context, orgID uuid.UUID, opts Opts) (map[
 		phone = opts.MaskPhone(phone)
 	}
 
-	out := map[string]any{
-		"id":           contact.ID.String(),
-		"name":         contact.ProfileName,
-		"profile_name": contact.ProfileName,
-		"phone_number": phone,
-		"tags":         contact.Tags,
-		"created_at":   contact.CreatedAt.Format(time.RFC3339),
-		// metadata is the untyped blob the typed fields replaced, kept so
-		// templates written against it keep working.
-		"metadata": contact.Metadata,
-	}
-
+	var fields map[string]any
 	if opts.IncludeFields {
 		values, err := customfields.New(b.DB).ValuesFor(ctx, orgID,
 			[]uuid.UUID{contact.ID}, models.FieldEntityContact)
 		if err != nil {
 			return nil, err
 		}
-		fields := values[contact.ID]
-		if fields == nil {
-			fields = map[string]any{}
-		}
-		out["fields"] = fields
-		// The two built-in fields templates reach for constantly are promoted
-		// to the top level, because `contact.lifecycle_stage` is what an author
-		// writes before they know custom fields exist.
-		out["lifecycle_stage"] = fields["lifecycle_stage"]
-		out["source"] = fields["source"]
-	} else {
-		out["fields"] = map[string]any{}
+		fields = values[contact.ID]
 	}
+	out := ContactNamespace(contact, phone, fields)
 
 	if contact.AssignedUserID != nil {
 		var owner models.User

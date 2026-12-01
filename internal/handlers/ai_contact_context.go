@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/customfields"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/templating"
 )
 
 // The contact-profile AI context (plan 10, 4.3).
@@ -106,32 +108,42 @@ func (a *App) buildContactProfileContext(orgID uuid.UUID, session *models.Chatbo
 	}
 	cfg := readContactProfileConfig(raw)
 
-	var contact models.Contact
-	if err := a.DB.Where("id = ? AND organization_id = ?", session.ContactID, orgID).
-		First(&contact).Error; err != nil {
+	// The contact is read through the shared namespace (review DUP-06), so the
+	// model is told the same name, tags and field values a template for this
+	// contact would show.
+	data, err := crmcontext.New(a.DB).Build(context.Background(), orgID,
+		crmcontext.Opts{ContactID: session.ContactID, IncludeFields: len(cfg.Fields) > 0})
+	if err != nil {
 		return ""
 	}
+	contact, _ := data["contact"].(map[string]any)
+	if contact == nil {
+		return ""
+	}
+	contactID := session.ContactID
 
 	var lines []string
-	if name := strings.TrimSpace(contact.ProfileName); name != "" {
-		lines = append(lines, "Name: "+name)
+	if name, _ := contact["name"].(string); strings.TrimSpace(name) != "" {
+		lines = append(lines, "Name: "+strings.TrimSpace(name))
 	}
 
 	if cfg.IncludeTags {
-		if tags := contactTagList(contact.Tags); len(tags) > 0 {
-			lines = append(lines, "Tags: "+strings.Join(tags, ", "))
+		tags, _ := contact["tags"].(models.JSONBArray)
+		if list := contactTagList(tags); len(list) > 0 {
+			lines = append(lines, "Tags: "+strings.Join(list, ", "))
 		}
 	}
 
-	lines = append(lines, a.contactProfileFields(orgID, contact.ID, cfg)...)
+	fields, _ := contact["fields"].(map[string]any)
+	lines = append(lines, a.contactProfileFields(orgID, fields, cfg)...)
 	if cfg.IncludeOpenTasks {
-		lines = append(lines, a.contactProfileTasks(orgID, contact.ID)...)
+		lines = append(lines, a.contactProfileTasks(orgID, contactID)...)
 	}
 	if cfg.IncludeOpenDeals {
-		lines = append(lines, a.contactProfileDeals(orgID, contact.ID)...)
+		lines = append(lines, a.contactProfileDeals(orgID, contactID)...)
 	}
 	if cfg.IncludeConversation {
-		lines = append(lines, a.contactProfileConversation(orgID, contact.ID)...)
+		lines = append(lines, a.contactProfileConversation(orgID, contactID)...)
 	}
 
 	if len(lines) == 0 {
@@ -157,17 +169,13 @@ func contactTagList(raw models.JSONBArray) []string {
 // The lifecycle stage is a custom field like any other, so it is included or
 // excluded by the same switch rather than by a special case that could disagree
 // with the allowlist.
-func (a *App) contactProfileFields(orgID, contactID uuid.UUID, cfg contactProfileConfig) []string {
+func (a *App) contactProfileFields(orgID uuid.UUID, values map[string]any, cfg contactProfileConfig) []string {
 	if len(cfg.Fields) == 0 {
 		return nil
 	}
 
 	svc := customfields.New(a.DB)
 	defs, err := svc.DefinitionsByKey(context.Background(), orgID, models.FieldEntityContact)
-	if err != nil {
-		return nil
-	}
-	values, err := svc.Values(context.Background(), orgID, contactID, models.FieldEntityContact)
 	if err != nil {
 		return nil
 	}
@@ -195,7 +203,13 @@ func (a *App) contactProfileFields(orgID, contactID uuid.UUID, cfg contactProfil
 		if !known || def.IsArchived() {
 			continue
 		}
-		text := fmt.Sprint(values[key])
+		raw := values[key]
+		if raw == nil {
+			continue
+		}
+		// The same formatter templates use, so a date or number reads the
+		// same to the model as it does in a message.
+		text := templating.FormatValue(raw)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
