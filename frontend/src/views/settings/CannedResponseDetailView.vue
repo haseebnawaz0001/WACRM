@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { validateWhatsAppButtons } from '@/lib/whatsappButtons'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
@@ -90,7 +90,7 @@ async function loadResponse() {
   isNotFound.value = false
   try {
     const res = await cannedResponsesService.get(responseId.value)
-    const data = (res.data as any).data || res.data
+    const data = unwrapResponse<CannedResponse>(res)
     response.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -143,7 +143,7 @@ async function save() {
         buttons: form.value.buttons,
       })
       toast.success(t('common.createdSuccess', { resource: t('resources.CannedResponse') }))
-      const created = (res.data as any).data || res.data
+      const created = unwrapResponse<CannedResponse>(res)
       // Set the response locally so the (reused) component switches to edit
       // mode without re-fetching. responseId watcher below guards against a
       // duplicate load when the route param flips from "new" to the new UUID.
@@ -215,11 +215,11 @@ onMounted(() => { loadResponse() })
             size="sm"
             @click="deleteDialogOpen = true"
           >
-            <Trash2 class="h-4 w-4 mr-1" />
+            <Trash2 class="h-4 w-4 me-1" />
             {{ $t('common.delete') }}
           </Button>
           <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving || !canSave">
-            <Save class="h-4 w-4 mr-1" />
+            <Save class="h-4 w-4 me-1" />
             {{ isSaving ? $t('common.saving', 'Saving...') : $t('common.save') }}
           </Button>
         </div>
@@ -238,14 +238,14 @@ onMounted(() => { loadResponse() })
         <CardContent class="space-y-4">
           <div class="space-y-1.5">
             <Label class="text-xs">{{ $t('cannedResponses.name') }} <span class="text-destructive">*</span></Label>
-            <Input v-model="form.name" placeholder="Welcome Message" :disabled="!canWrite" />
+            <Input v-model="form.name" :placeholder="$t('cannedResponses.namePlaceholder')" :disabled="!canWrite" />
           </div>
           <div class="grid grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <Label class="text-xs">{{ $t('cannedResponses.shortcut') }}</Label>
               <div class="relative">
-                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">/</span>
-                <Input v-model="form.shortcut" placeholder="welcome" class="pl-7" :disabled="!canWrite" />
+                <span class="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground">/</span>
+                <Input v-model="form.shortcut" :placeholder="$t('cannedResponses.shortcutPlaceholder')" class="ps-7" :disabled="!canWrite" />
               </div>
               <p class="text-[11px] text-muted-foreground">{{ $t('cannedResponses.shortcutHint') }}</p>
             </div>
@@ -257,7 +257,7 @@ onMounted(() => { loadResponse() })
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem v-for="cat in CANNED_RESPONSE_CATEGORIES" :key="cat.value" :value="cat.value">
-                    {{ cat.label }}
+                    {{ $t(`cannedResponses.categories.${cat.value}`) }}
                   </SelectItem>
                 </SelectContent>
               </Select>

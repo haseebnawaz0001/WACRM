@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { EmptyState } from '@/components/ui/empty-state'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -7,13 +8,13 @@ import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDateTime } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDateTime } from '@/composables/useFormatters'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
 import AuditLogPanel from '@/components/shared/AuditLogPanel.vue'
 import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
-import { ConfirmDialog } from '@/components/shared'
+import { ConfirmDialog, DataTable } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
 import CampaignAudience from '@/components/campaigns/CampaignAudience.vue'
 import CampaignParamMapping from '@/components/campaigns/CampaignParamMapping.vue'
@@ -51,14 +52,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
   Megaphone,
   Trash2,
   Save,
@@ -78,48 +71,7 @@ import {
   ChevronDown,
   Download,
 } from 'lucide-vue-next'
-
-interface Campaign {
-  id: string
-  name: string
-  /** Set when the campaign is aimed at a saved segment (plan 05). */
-  audience_type?: string
-  segment_id?: string | null
-  whatsapp_account?: string
-  template_id?: string
-  template_name?: string
-  header_media_id?: string
-  header_media_filename?: string
-  header_media_mime_type?: string
-  status: string
-  total_recipients: number
-  sent_count: number
-  delivered_count: number
-  read_count: number
-  failed_count: number
-  scheduled_at?: string
-  started_at?: string
-  completed_at?: string
-  created_by_name?: string
-  updated_by_name?: string
-  created_at: string
-  updated_at: string
-}
-
-interface Account {
-  id: string
-  name: string
-}
-
-interface Template {
-  id: string
-  name: string
-  display_name?: string
-  status: string
-  body_content?: string
-  header_type?: string
-  header_content?: string
-}
+import type { Campaign, Template, WhatsAppAccountSummary } from '@/types'
 
 interface Recipient {
   id: string
@@ -144,7 +96,7 @@ const isSaving = ref(false)
 const hasChanges = ref(false)
 const deleteDialogOpen = ref(false)
 
-const accounts = ref<Account[]>([])
+const accounts = ref<WhatsAppAccountSummary[]>([])
 const templates = ref<Template[]>([])
 
 const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
@@ -348,7 +300,7 @@ function getRecipientStatusClass(status: string): string {
 async function loadAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = (response.data as any).data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccountSummary[] } | null>(response)?.accounts || []
   } catch {
     accounts.value = []
   }
@@ -363,7 +315,7 @@ async function loadTemplates() {
     const response = await api.get('/templates', {
       params: { whatsapp_account: form.value.whatsapp_account },
     })
-    templates.value = (response.data as any).data?.templates || []
+    templates.value = unwrapResponse<{ templates?: Template[] } | null>(response)?.templates || []
   } catch {
     templates.value = []
   }
@@ -374,7 +326,7 @@ async function loadCampaign() {
   isNotFound.value = false
   try {
     const response = await campaignsService.get(campaignId.value)
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<Campaign>(response)
     campaign.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -417,7 +369,7 @@ watch(() => form.value.template_id, async (newId) => {
   if (newId) {
     try {
       const response = await templatesService.get(newId)
-      selectedTemplate.value = (response.data as any).data || response.data
+      selectedTemplate.value = unwrapResponse<Template>(response)
     } catch {
       selectedTemplate.value = null
     }
@@ -441,7 +393,7 @@ async function save() {
     }
     if (isNew.value) {
       const response = await campaignsService.create(payload)
-      const created = (response.data as any).data || response.data
+      const created = unwrapResponse<Campaign>(response)
       // Upload media if selected
       if (mediaFile.value && created?.id) {
         try {
@@ -541,7 +493,7 @@ async function retryFailed() {
   if (!campaign.value) return
   try {
     const response = await campaignsService.retryFailed(campaign.value.id)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ retry_count?: number } | null>(response)
     toast.success(t('campaigns.retryingFailed', { count: result?.retry_count || 0 }, `Retrying ${result?.retry_count || 0} failed messages`))
     await loadCampaign()
     await loadRecipients()
@@ -571,7 +523,7 @@ async function loadRecipients() {
       limit: RECIPIENTS_PER_PAGE,
       status: recipientsStatus.value || undefined
     })
-    const data = (response.data as any).data
+    const data = unwrapResponse<{ recipients?: Recipient[]; total?: number } | null>(response)
     recipients.value = data?.recipients || []
     recipientsTotal.value = data?.total ?? recipients.value.length
   } catch {
@@ -601,10 +553,10 @@ async function deleteRecipient(recipientId: string) {
   try {
     await campaignsService.deleteRecipient(campaign.value.id, recipientId)
     recipients.value = recipients.value.filter(r => r.id !== recipientId)
-    toast.success(t('common.deletedSuccess', { resource: 'Recipient' }, 'Recipient deleted'))
+    toast.success(t('common.deletedSuccess', { resource: t('resources.Recipient') }))
     await loadCampaign()
   } catch (err: unknown) {
-    toast.error(getErrorMessage(err, t('common.failedDelete', { resource: 'recipient' }, 'Failed to delete recipient')))
+    toast.error(getErrorMessage(err, t('common.failedDelete', { resource: t('resources.recipient') })))
   } finally {
     deletingRecipientId.value = null
   }
@@ -619,7 +571,7 @@ async function openAddRecipientsDialog() {
   if (campaign.value?.template_id && !selectedTemplate.value) {
     try {
       const response = await templatesService.get(campaign.value.template_id)
-      selectedTemplate.value = (response.data as any).data || response.data
+      selectedTemplate.value = unwrapResponse<Template>(response)
     } catch {
       selectedTemplate.value = null
     }
@@ -644,12 +596,12 @@ const manualInputValidation = computed(() => {
     const phone = parts[0]?.replace(/[^\d+]/g, '')
 
     if (!phone || !phone.match(/^\+?\d{10,15}$/)) {
-      invalidLines.push({ lineNumber: i + 1, reason: 'Invalid phone number' })
+      invalidLines.push({ lineNumber: i + 1, reason: t('campaigns.invalidPhoneNumberLine') })
       continue
     }
 
     if (seenPhones.has(phone)) {
-      invalidLines.push({ lineNumber: i + 1, reason: `Duplicate phone number (${phone})` })
+      invalidLines.push({ lineNumber: i + 1, reason: t('campaigns.duplicatePhoneNumberLine', { phone }) })
       continue
     }
     seenPhones.add(phone)
@@ -661,7 +613,7 @@ const manualInputValidation = computed(() => {
     if (expectedCount > 0 && provided < expectedCount) {
       invalidLines.push({
         lineNumber: i + 1,
-        reason: `Need ${expectedCount} parameter value${expectedCount === 1 ? '' : 's'} after the name column, got ${provided}. Format: ${manualEntryFormat.value}`,
+        reason: t('campaigns.missingParamValuesLine', { count: expectedCount, provided, format: manualEntryFormat.value }, expectedCount),
       })
       continue
     }
@@ -670,7 +622,7 @@ const manualInputValidation = computed(() => {
       // call it out instead of silently truncating.
       invalidLines.push({
         lineNumber: i + 1,
-        reason: `Too many columns: expected ${expectedCount + 2}, got ${parts.length}. If a value contains a comma, remove it.`,
+        reason: t('campaigns.tooManyColumnsLine', { expected: expectedCount + 2, got: parts.length }),
       })
     }
   }
@@ -687,7 +639,7 @@ async function addRecipients() {
   if (!campaign.value) return
 
   if (!manualInputValidation.value.isValid) {
-    toast.error('Please fix validation errors before adding')
+    toast.error(t('campaigns.fixValidationErrors'))
     return
   }
 
@@ -741,7 +693,7 @@ async function addRecipients() {
   isAddingRecipients.value = true
   try {
     const response = await campaignsService.addRecipients(campaign.value.id, recipientsList)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ added_count?: number } | null>(response)
     toast.success(t('campaigns.addedRecipients', { count: result?.added_count || recipientsList.length }, `Added ${result?.added_count || recipientsList.length} recipients`))
     showAddRecipientsDialog.value = false
     recipientsInput.value = ''
@@ -912,7 +864,7 @@ async function addRecipientsFromCSV() {
     }
 
     const response = await campaignsService.addRecipients(campaign.value.id, recipientsList)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ added_count?: number } | null>(response)
     toast.success(t('campaigns.addedFromCsv', { count: result?.added_count || recipientsList.length }, `Imported ${result?.added_count || recipientsList.length} recipients from CSV`))
     showAddRecipientsDialog.value = false
     csvFile.value = null
@@ -940,7 +892,7 @@ onMounted(async () => {
     if (form.value.template_id) {
       try {
         const response = await templatesService.get(form.value.template_id)
-        selectedTemplate.value = (response.data as any).data || response.data
+        selectedTemplate.value = unwrapResponse<Template>(response)
       } catch {
         selectedTemplate.value = null
       }
@@ -995,7 +947,7 @@ onUnmounted(() => {
         variant="outline"
         :class="[getStatusClass(campaign.status), 'text-xs']"
       >
-        <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 mr-1" />
+        <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 me-1" />
         {{ campaign.status }}
       </Badge>
     </template>
@@ -1007,7 +959,7 @@ onUnmounted(() => {
           size="sm"
           @click="deleteDialogOpen = true"
         >
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
 
         <!-- Start/Resume -->
@@ -1017,7 +969,7 @@ onUnmounted(() => {
           size="sm"
           @click="startDialogOpen = true"
         >
-          <Play class="h-4 w-4 mr-1" />
+          <Play class="h-4 w-4 me-1" />
           {{ campaign.status === 'paused' ? $t('campaigns.resume', 'Resume') : $t('campaigns.start', 'Start') }}
         </Button>
 
@@ -1028,7 +980,7 @@ onUnmounted(() => {
           size="sm"
           @click="pauseDialogOpen = true"
         >
-          <Pause class="h-4 w-4 mr-1" />
+          <Pause class="h-4 w-4 me-1" />
           {{ $t('campaigns.pause', 'Pause') }}
         </Button>
 
@@ -1039,7 +991,7 @@ onUnmounted(() => {
           size="sm"
           @click="cancelDialogOpen = true"
         >
-          <XCircle class="h-4 w-4 mr-1" />
+          <XCircle class="h-4 w-4 me-1" />
           {{ $t('campaigns.cancel', 'Cancel') }}
         </Button>
 
@@ -1050,7 +1002,7 @@ onUnmounted(() => {
           size="sm"
           @click="retryFailed"
         >
-          <RefreshCw class="h-4 w-4 mr-1" />
+          <RefreshCw class="h-4 w-4 me-1" />
           {{ $t('campaigns.retryFailed', 'Retry Failed') }}
         </Button>
 
@@ -1060,7 +1012,7 @@ onUnmounted(() => {
           @click="save"
           :disabled="isSaving"
         >
-          <Save class="h-4 w-4 mr-1" />
+          <Save class="h-4 w-4 me-1" />
           {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
@@ -1152,7 +1104,7 @@ onUnmounted(() => {
           <Label class="text-xs">{{ $t('campaigns.status', 'Status') }}</Label>
           <div>
             <Badge variant="outline" :class="[getStatusClass(campaign.status), 'text-xs']">
-              <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 mr-1" />
+              <component :is="getStatusIcon(campaign.status)" class="h-3 w-3 me-1" />
               {{ campaign.status }}
             </Badge>
           </div>
@@ -1254,7 +1206,7 @@ onUnmounted(() => {
             </CardTitle>
           </CollapsibleTrigger>
           <Button v-if="isDraft" variant="outline" size="sm" @click="openAddRecipientsDialog">
-            <UserPlus class="h-4 w-4 mr-1" />
+            <UserPlus class="h-4 w-4 me-1" />
             {{ $t('campaigns.addRecipients', 'Add') }}
           </Button>
         </CardHeader>
@@ -1263,60 +1215,58 @@ onUnmounted(() => {
         <div v-if="isLoadingRecipients" class="text-center py-8 text-sm text-muted-foreground">
           {{ $t('common.loading', 'Loading...') }}
         </div>
-        <div v-else-if="recipients.length === 0" class="text-center py-8">
-          <Users class="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-          <p class="text-sm text-muted-foreground">{{ $t('campaigns.noRecipients', 'No recipients yet') }}</p>
-          <Button v-if="isDraft" variant="outline" size="sm" class="mt-3" @click="openAddRecipientsDialog">
-            <UserPlus class="h-4 w-4 mr-1" />
-            {{ $t('campaigns.addRecipients', 'Add Recipients') }}
-          </Button>
-        </div>
+        <EmptyState v-else-if="recipients.length === 0" :icon="Users" :title="$t('campaigns.noRecipients', 'No recipients yet')">
+          <template #action>
+            <Button v-if="isDraft" variant="outline" size="sm" @click="openAddRecipientsDialog">
+              <UserPlus class="h-4 w-4 me-1" />
+              {{ $t('campaigns.addRecipients', 'Add Recipients') }}
+            </Button>
+          </template>
+        </EmptyState>
         <div v-else class="overflow-auto max-h-96">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{{ $t('campaigns.phoneNumber', 'Phone Number') }}</TableHead>
-                <TableHead>{{ $t('campaigns.recipientName', 'Name') }}</TableHead>
-                <TableHead>{{ $t('campaigns.status', 'Status') }}</TableHead>
-                <TableHead>{{ $t('campaigns.sentAt', 'Sent At') }}</TableHead>
-                <TableHead v-if="isDraft" class="w-10" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow v-for="recipient in recipients" :key="recipient.id">
-                <TableCell class="font-mono text-xs">{{ recipient.phone_number }}</TableCell>
-                <TableCell class="text-sm">{{ recipient.recipient_name || '-' }}</TableCell>
-                <TableCell>
-                  <div class="flex flex-col gap-0.5">
-                    <Badge variant="outline" :class="[getRecipientStatusClass(recipient.status), 'text-xs w-fit']">
-                      {{ recipient.status }}
-                    </Badge>
-                    <span
-                      v-if="recipient.status === 'failed' && recipient.error_message"
-                      class="text-[10px] text-destructive max-w-[180px] truncate block"
-                      :title="recipient.error_message"
-                    >
-                      {{ recipient.error_message }}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell class="text-xs text-muted-foreground">
-                  {{ recipient.sent_at ? formatDateTime(recipient.sent_at) : '-' }}
-                </TableCell>
-                <TableCell v-if="isDraft">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    :disabled="deletingRecipientId === recipient.id"
-                    @click="deleteRecipient(recipient.id)"
-                  >
-                    <Trash2 class="h-3.5 w-3.5" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
+          <DataTable
+            :items="recipients"
+            :columns="[
+              { key: 'phoneNumber', label: $t('campaigns.phoneNumber', 'Phone Number') },
+              { key: 'recipientName', label: $t('campaigns.recipientName', 'Name') },
+              { key: 'status', label: $t('campaigns.status', 'Status') },
+              { key: 'sentAt', label: $t('campaigns.sentAt', 'Sent At') },
+              ...(isDraft ? [{ key: 'remove', label: '', width: 'w-10' }] : [])
+            ]"
+          >
+            <template #cell-phoneNumber="{ item: recipient }"><div class="font-mono text-xs">{{ recipient.phone_number }}</div></template>
+            <template #cell-recipientName="{ item: recipient }"><div class="text-sm">{{ recipient.recipient_name || '-' }}</div></template>
+            <template #cell-status="{ item: recipient }">
+              <div class="flex flex-col gap-0.5">
+                <Badge variant="outline" :class="[getRecipientStatusClass(recipient.status), 'text-xs w-fit']">
+                  {{ recipient.status }}
+                </Badge>
+                <span
+                  v-if="recipient.status === 'failed' && recipient.error_message"
+                  class="text-[10px] text-destructive max-w-[180px] truncate block"
+                  :title="recipient.error_message"
+                >
+                  {{ recipient.error_message }}
+                </span>
+              </div>
+            </template>
+            <template #cell-sentAt="{ item: recipient }">
+              <div class="text-xs text-muted-foreground">
+                {{ recipient.sent_at ? formatDateTime(recipient.sent_at) : '-' }}
+              </div>
+            </template>
+            <template #cell-remove="{ item: recipient }">
+              <Button
+                variant="ghost"
+                size="icon"
+                class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                :disabled="deletingRecipientId === recipient.id"
+                @click="deleteRecipient(recipient.id)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </Button>
+            </template>
+          </DataTable>
         </div>
         <div v-if="recipientsTotal > 0" class="flex flex-wrap items-center justify-between gap-2 pt-3">
           <div class="flex items-center gap-1">
@@ -1424,11 +1374,11 @@ onUnmounted(() => {
       <Tabs v-model="addRecipientsTab">
         <TabsList class="w-full">
           <TabsTrigger value="manual" class="flex-1">
-            <UserPlus class="h-4 w-4 mr-1" />
+            <UserPlus class="h-4 w-4 me-1" />
             {{ $t('campaigns.manualEntry', 'Manual Entry') }}
           </TabsTrigger>
           <TabsTrigger value="csv" class="flex-1">
-            <FileSpreadsheet class="h-4 w-4 mr-1" />
+            <FileSpreadsheet class="h-4 w-4 me-1" />
             {{ $t('campaigns.csvUpload', 'CSV Upload') }}
           </TabsTrigger>
         </TabsList>
@@ -1452,18 +1402,18 @@ onUnmounted(() => {
           <!-- Validation Feedback -->
           <div v-if="recipientsInput.trim()">
             <p v-if="manualInputValidation.isValid" class="text-xs text-green-600">
-              {{ manualInputValidation.validLines }} valid recipient{{ manualInputValidation.validLines !== 1 ? 's' : '' }}
+              {{ $t('campaigns.validRecipientsCount', { count: manualInputValidation.validLines }, manualInputValidation.validLines) }}
             </p>
             <div v-else-if="manualInputValidation.invalidLines.length > 0" class="text-xs space-y-1">
               <p class="text-destructive font-medium">
-                {{ manualInputValidation.invalidLines.length }} of {{ manualInputValidation.totalLines }} lines have errors:
+                {{ $t('campaigns.linesWithErrors', { count: manualInputValidation.invalidLines.length, total: manualInputValidation.totalLines }, manualInputValidation.totalLines) }}
               </p>
               <ul class="list-disc list-inside text-destructive space-y-0.5">
                 <li v-for="err in manualInputValidation.invalidLines.slice(0, 5)" :key="err.lineNumber">
-                  Line {{ err.lineNumber }}: {{ err.reason }}
+                  {{ $t('campaigns.lineError', { line: err.lineNumber, reason: err.reason }) }}
                 </li>
                 <li v-if="manualInputValidation.invalidLines.length > 5" class="text-muted-foreground">
-                  ...and {{ manualInputValidation.invalidLines.length - 5 }} more
+                  {{ $t('campaigns.andMoreLines', { count: manualInputValidation.invalidLines.length - 5 }) }}
                 </li>
               </ul>
             </div>
@@ -1473,7 +1423,7 @@ onUnmounted(() => {
               @click="addRecipients"
               :disabled="isAddingRecipients || !manualInputValidation.isValid"
             >
-              <UserPlus class="h-4 w-4 mr-1" />
+              <UserPlus class="h-4 w-4 me-1" />
               {{ isAddingRecipients ? $t('common.adding', 'Adding...') : $t('campaigns.addRecipients', 'Add Recipients') }}
             </Button>
           </DialogFooter>
@@ -1512,7 +1462,7 @@ onUnmounted(() => {
               @click="addRecipientsFromCSV"
               :disabled="isAddingRecipients || !csvFile"
             >
-              <FileSpreadsheet class="h-4 w-4 mr-1" />
+              <FileSpreadsheet class="h-4 w-4 me-1" />
               {{ isAddingRecipients ? $t('common.importing', 'Importing...') : $t('campaigns.importCSV', 'Import CSV') }}
             </Button>
           </DialogFooter>

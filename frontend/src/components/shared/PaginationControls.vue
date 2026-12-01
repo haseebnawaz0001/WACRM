@@ -8,6 +8,7 @@ import {
   ChevronsRight,
 } from 'lucide-vue-next'
 import { getPageNumbers } from '@/composables/usePagination'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
   currentPage: number
@@ -20,6 +21,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:currentPage': [page: number]
 }>()
+
+const { t } = useI18n()
 
 const paginationInfo = computed(() => {
   const start = (props.currentPage - 1) * props.pageSize + 1
@@ -38,7 +41,12 @@ function goToPage(page: number | '...') {
 <template>
   <div class="flex items-center justify-between">
     <p class="text-sm text-muted-foreground">
-      Showing {{ paginationInfo.start }} to {{ paginationInfo.end }} of {{ totalItems }} {{ itemName || 'items' }}
+      {{ t('dataTable.showingRange', {
+        start: paginationInfo.start,
+        end: paginationInfo.end,
+        total: totalItems,
+        items: itemName || t('dataTable.items', totalItems),
+      }, totalItems) }}
     </p>
     <div class="flex items-center gap-1">
       <Button
@@ -48,7 +56,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === 1"
         @click="goToPage(1)"
       >
-        <ChevronsLeft class="h-4 w-4" />
+        <ChevronsLeft class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <Button
         variant="outline"
@@ -57,7 +65,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === 1"
         @click="goToPage(currentPage - 1)"
       >
-        <ChevronLeft class="h-4 w-4" />
+        <ChevronLeft class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <div class="flex items-center gap-1 mx-2">
         <template v-for="(page, index) in pageNumbers" :key="index">
@@ -80,7 +88,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === totalPages"
         @click="goToPage(currentPage + 1)"
       >
-        <ChevronRight class="h-4 w-4" />
+        <ChevronRight class="h-4 w-4 rtl:rotate-180" />
       </Button>
       <Button
         variant="outline"
@@ -89,7 +97,7 @@ function goToPage(page: number | '...') {
         :disabled="currentPage === totalPages"
         @click="goToPage(totalPages)"
       >
-        <ChevronsRight class="h-4 w-4" />
+        <ChevronsRight class="h-4 w-4 rtl:rotate-180" />
       </Button>
     </div>
   </div>

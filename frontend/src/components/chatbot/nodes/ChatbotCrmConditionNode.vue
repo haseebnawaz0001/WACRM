@@ -9,32 +9,34 @@
  */
 import { computed } from 'vue'
 import { Filter } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
 import BaseNode from '@/components/calling/nodes/BaseNode.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ data: any }>()
+const { t } = useI18n()
 
 const summary = computed(() => {
   const cfg = props.data?.config || {}
-  if (cfg.segment_name) return `In segment: ${cfg.segment_name}`
-  if (cfg.segment_id) return 'In a saved segment'
+  if (cfg.segment_name) return t('flowBuilder.canvas.inSegment', { name: cfg.segment_name })
+  if (cfg.segment_id) return t('flowBuilder.canvas.inSavedSegment')
   const rules = cfg.filter?.rules
   if (Array.isArray(rules) && rules.length > 0) {
-    return rules.length === 1 ? '1 condition' : `${rules.length} conditions`
+    return t('flowBuilder.canvas.conditionCount', { count: rules.length }, rules.length)
   }
-  return 'No condition set'
+  return t('flowBuilder.canvas.noCondition')
 })
 
-const outputHandles = [
-  { id: 'true', label: 'Matches' },
-  { id: 'false', label: 'Does not match' },
-]
+const outputHandles = computed(() => [
+  { id: 'true', label: t('flowBuilder.canvas.handleMatches') },
+  { id: 'false', label: t('flowBuilder.canvas.handleNoMatch') },
+])
 </script>
 
 <template>
   <BaseNode
-    :label="data?.label || 'CRM condition'"
+    :label="data?.label || $t('flowBuilder.nodeTypes.crm_condition')"
     header-class="bg-emerald-700"
     :output-handles="outputHandles"
     :has-input="!data?.isEntryNode"

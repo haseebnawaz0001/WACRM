@@ -13,7 +13,7 @@ import StatusDot from '@/components/shared/StatusDot.vue'
 import { Route, RefreshCw } from 'lucide-vue-next'
 import { automationsService, type AutomationRun } from '@/services/api'
 import { unwrapListResponse } from '@/lib/api-utils'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime } from '@/composables/useFormatters'
 
 const props = defineProps<{ ruleId: string }>()
 const emit = defineEmits<{ show: [run: AutomationRun] }>()
@@ -81,8 +81,8 @@ function outcome(run: AutomationRun): string {
           @click="filter = f"
         >{{ t(`automations.history.filters.${f}`) }}</button>
       </div>
-      <Button variant="ghost" size="sm" class="ml-auto" :aria-label="t('common.refresh')" @click="load">
-        <RefreshCw class="mr-1.5 h-3.5 w-3.5" />{{ t('common.refresh') }}
+      <Button variant="ghost" size="sm" class="ms-auto" :aria-label="t('common.refresh')" @click="load">
+        <RefreshCw class="me-1.5 h-3.5 w-3.5" />{{ t('common.refresh') }}
       </Button>
     </div>
 
@@ -110,7 +110,7 @@ function outcome(run: AutomationRun): string {
           >{{ outcome(run) }}</p>
         </div>
         <StatusDot :label="t(`automations.status.${run.status}`, run.status)" :tone="tone(run.status)" />
-        <span class="w-36 text-right text-xs tabular-nums text-muted-foreground max-sm:w-auto">{{ formatDateTime(run.started_at) }}</span>
+        <span class="w-36 text-end text-xs tabular-nums text-muted-foreground max-sm:w-auto">{{ formatDateTime(run.started_at) }}</span>
         <Button
           v-if="run.action_results?.list?.length"
           variant="ghost"
@@ -118,7 +118,7 @@ function outcome(run: AutomationRun): string {
           class="h-8"
           @click="emit('show', run)"
         >
-          <Route class="mr-1.5 h-3.5 w-3.5" />{{ t('automations.history.showPath') }}
+          <Route class="me-1.5 h-3.5 w-3.5" />{{ t('automations.history.showPath') }}
         </Button>
       </li>
     </ul>

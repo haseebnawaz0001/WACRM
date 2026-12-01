@@ -17,8 +17,13 @@ import { toast } from 'vue-sonner'
 import { Settings, Bell, Loader2, Globe, Phone, Upload, Play, Pause, Music, Inbox } from 'lucide-vue-next'
 import { usersService, organizationService } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import type { User } from '@/stores/auth'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
+
+// Date format patterns are shown as-is (not translated).
+const dateFormatOptions = ['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY']
 const authStore = useAuthStore()
 
 // The active org may be overridden by the X-Organization-ID header
@@ -152,7 +157,7 @@ onMounted(async () => {
     ])
 
     // Organization settings
-    const orgData = orgResponse.data.data || orgResponse.data
+    const orgData = unwrapResponse<{ name?: string; settings?: Record<string, any> }>(orgResponse)
     if (orgData) {
       generalSettings.value = {
         organization_name: orgData.name || 'My Organization',
@@ -183,7 +188,7 @@ onMounted(async () => {
     }
 
     // User notification settings
-    const user = userResponse.data.data || userResponse.data
+    const user = unwrapResponse<User>(userResponse)
     if (user.settings) {
       notificationSettings.value = {
         email_notifications: user.settings.email_notifications ?? true,
@@ -223,7 +228,7 @@ async function saveGeneralSettings() {
     generalSettings.value.meta_app_secret = ''
     // Refresh organization settings to update has_meta_app_secret status
     const orgResponse = await organizationService.getSettings()
-    const orgData = orgResponse.data.data || orgResponse.data
+    const orgData = unwrapResponse<{ settings?: Record<string, any> }>(orgResponse)
     if (orgData) {
       generalSettings.value.has_meta_app_secret = orgData.settings?.has_meta_app_secret || false
     }
@@ -285,7 +290,7 @@ async function uploadAudio(type: 'hold_music' | 'ringback', event: Event) {
 
   try {
     const response = await organizationService.uploadOrgAudio(file, type)
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ filename: string }>(response)
     if (isHold) callingSettings.value.hold_music_file = data.filename
     else callingSettings.value.ringback_file = data.filename
     toast.success(t('settings.audioUploaded'))
@@ -329,19 +334,19 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
         <Tabs default-value="general" class="w-full">
           <TabsList class="grid w-full grid-cols-2 sm:grid-cols-4 mb-6 bg-white/[0.04] border border-white/[0.08] light:bg-gray-100 light:border-gray-200">
             <TabsTrigger value="general" class="data-[state=active]:bg-white/[0.08] data-[state=active]:text-white text-white/50 light:data-[state=active]:bg-white light:data-[state=active]:text-gray-900 light:text-gray-600">
-              <Settings class="h-4 w-4 mr-2" />
+              <Settings class="h-4 w-4 me-2" />
               {{ $t('settings.general') }}
             </TabsTrigger>
             <TabsTrigger value="notifications" class="data-[state=active]:bg-white/[0.08] data-[state=active]:text-white text-white/50 light:data-[state=active]:bg-white light:data-[state=active]:text-gray-900 light:text-gray-600">
-              <Bell class="h-4 w-4 mr-2" />
+              <Bell class="h-4 w-4 me-2" />
               {{ $t('settings.notifications') }}
             </TabsTrigger>
             <TabsTrigger value="inbox" class="data-[state=active]:bg-white/[0.08] data-[state=active]:text-white text-white/50 light:data-[state=active]:bg-white light:data-[state=active]:text-gray-900 light:text-gray-600">
-              <Inbox class="h-4 w-4 mr-2" />
+              <Inbox class="h-4 w-4 me-2" />
               {{ $t('settings.inbox') }}
             </TabsTrigger>
             <TabsTrigger value="calling" class="data-[state=active]:bg-white/[0.08] data-[state=active]:text-white text-white/50 light:data-[state=active]:bg-white light:data-[state=active]:text-gray-900 light:text-gray-600">
-              <Phone class="h-4 w-4 mr-2" />
+              <Phone class="h-4 w-4 me-2" />
               {{ $t('settings.calling') }}
             </TabsTrigger>
           </TabsList>
@@ -377,16 +382,14 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                         <SelectValue :placeholder="$t('settings.selectFormat')" />
                       </SelectTrigger>
                       <SelectContent class="bg-[#141414] border-white/[0.08] light:bg-white light:border-gray-200">
-                        <SelectItem value="YYYY-MM-DD" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">YYYY-MM-DD</SelectItem>
-                        <SelectItem value="DD/MM/YYYY" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">DD/MM/YYYY</SelectItem>
-                        <SelectItem value="MM/DD/YYYY" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">MM/DD/YYYY</SelectItem>
+                        <SelectItem v-for="fmt in dateFormatOptions" :key="fmt" :value="fmt" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">{{ fmt }}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                 </div>
                 <div class="space-y-2">
                   <Label class="text-white/70 light:text-gray-700">
-                    <Globe class="h-4 w-4 inline mr-1" />
+                    <Globe class="h-4 w-4 inline me-1" />
                     {{ $t('settings.language') }}
                   </Label>
                   <LanguageSwitcher class="max-w-xs" />
@@ -417,7 +420,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                 </div>
                 <div class="flex justify-end">
                   <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="saveGeneralSettings" :disabled="isSubmitting">
-                    <Loader2 v-if="isSubmitting" class="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 v-if="isSubmitting" class="me-2 h-4 w-4 animate-spin" />
                     {{ $t('settings.save') }}
                   </Button>
                 </div>
@@ -455,12 +458,12 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                     id="meta_app_secret"
                     type="password"
                     v-model="generalSettings.meta_app_secret"
-                    :placeholder="generalSettings.has_meta_app_secret ? '••••••••••••' : 'Enter Meta App Secret'"
+                    :placeholder="generalSettings.has_meta_app_secret ? '••••••••••••' : $t('settings.metaAppSecretPlaceholder')"
                   />
                 </div>
                 <div class="flex justify-end">
                   <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="saveGeneralSettings" :disabled="isSubmitting">
-                    <Loader2 v-if="isSubmitting" class="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 v-if="isSubmitting" class="me-2 h-4 w-4 animate-spin" />
                     {{ $t('settings.save') }}
                   </Button>
                 </div>
@@ -522,7 +525,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                 </div>
                 <div class="flex justify-end pt-4">
                   <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="saveNotificationSettings" :disabled="isSubmitting">
-                    <Loader2 v-if="isSubmitting" class="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 v-if="isSubmitting" class="me-2 h-4 w-4 animate-spin" />
                     {{ $t('settings.save') }}
                   </Button>
                 </div>
@@ -662,11 +665,11 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                   <div class="flex items-center gap-2">
                     <input ref="holdMusicInput" type="file" accept=".ogg,.opus,.mp3,.wav" class="hidden" @change="uploadAudio('hold_music', $event)" />
                     <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="holdMusicInput?.click()" :disabled="isUploadingHoldMusic">
-                      <Loader2 v-if="isUploadingHoldMusic" class="mr-2 h-4 w-4 animate-spin" />
-                      <Upload v-else class="mr-2 h-4 w-4" />
+                      <Loader2 v-if="isUploadingHoldMusic" class="me-2 h-4 w-4 animate-spin" />
+                      <Upload v-else class="me-2 h-4 w-4" />
                       {{ $t('settings.uploadAudio') }}
                     </Button>
-                    <span class="text-xs text-white/30 light:text-gray-400">.ogg, .opus, .mp3, .wav (max 5MB)</span>
+                    <span class="text-xs text-white/30 light:text-gray-400">{{ $t('settings.holdMusicFormats') }}</span>
                   </div>
                 </div>
                 <!-- Ringback Tone Upload -->
@@ -696,16 +699,16 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                   <div class="flex items-center gap-2">
                     <input ref="ringbackInput" type="file" accept=".ogg,.opus,.mp3,.wav" class="hidden" @change="uploadAudio('ringback', $event)" />
                     <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="ringbackInput?.click()" :disabled="isUploadingRingback">
-                      <Loader2 v-if="isUploadingRingback" class="mr-2 h-4 w-4 animate-spin" />
-                      <Upload v-else class="mr-2 h-4 w-4" />
+                      <Loader2 v-if="isUploadingRingback" class="me-2 h-4 w-4 animate-spin" />
+                      <Upload v-else class="me-2 h-4 w-4" />
                       {{ $t('settings.uploadAudio') }}
                     </Button>
-                    <span class="text-xs text-white/30 light:text-gray-400">.ogg, .opus, .mp3, .wav (max 5MB)</span>
+                    <span class="text-xs text-white/30 light:text-gray-400">{{ $t('settings.holdMusicFormats') }}</span>
                   </div>
                 </div>
                 <div class="flex justify-end pt-4">
                   <Button variant="outline" size="sm" class="bg-white/[0.04] border-white/[0.1] text-white/70 hover:bg-white/[0.08] hover:text-white light:bg-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-50" @click="saveCallingSettings" :disabled="isSubmitting">
-                    <Loader2 v-if="isSubmitting" class="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 v-if="isSubmitting" class="me-2 h-4 w-4 animate-spin" />
                     {{ $t('settings.save') }}
                   </Button>
                 </div>

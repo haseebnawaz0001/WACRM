@@ -14,9 +14,10 @@ import FlowBuilder from '@/components/flow-builder/FlowBuilder.vue'
 import { flowsService, accountsService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Workflow, Play, ExternalLink, Loader2, Archive, RefreshCw, Upload, Copy } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
+import type { WhatsAppAccountSummary } from '@/types'
 
 const { t } = useI18n()
 
@@ -25,13 +26,14 @@ interface WhatsAppFlow {
   category: string; json_version: string; flow_json: Record<string, any>; screens: any[]; preview_url?: string
   has_local_changes: boolean; created_at: string; updated_at: string
 }
-interface Account { id: string; name: string }
-
-const flowCategories = [
-  { value: 'SIGN_UP', label: 'Sign Up' }, { value: 'SIGN_IN', label: 'Sign In' }, { value: 'APPOINTMENT_BOOKING', label: 'Appointment Booking' },
-  { value: 'LEAD_GENERATION', label: 'Lead Generation' }, { value: 'CONTACT_US', label: 'Contact Us' }, { value: 'CUSTOMER_SUPPORT', label: 'Customer Support' },
-  { value: 'SURVEY', label: 'Survey' }, { value: 'OTHER', label: 'Other' },
-]
+const flowCategoryKeys: Record<string, string> = {
+  SIGN_UP: 'flows.categories.signUp', SIGN_IN: 'flows.categories.signIn', APPOINTMENT_BOOKING: 'flows.categories.appointmentBooking',
+  LEAD_GENERATION: 'flows.categories.leadGeneration', CONTACT_US: 'flows.categories.contactUs', CUSTOMER_SUPPORT: 'flows.categories.customerSupport',
+  SURVEY: 'flows.categories.survey', OTHER: 'flows.categories.other',
+}
+const flowCategories = computed(() =>
+  Object.entries(flowCategoryKeys).map(([value, key]) => ({ value, label: t(key) }))
+)
 
 /**
  * The written name for a category, and for a status.
@@ -43,7 +45,7 @@ const flowCategories = [
  */
 function categoryLabel(value?: string) {
   if (!value) return ''
-  return flowCategories.find(c => c.value === value)?.label ?? value
+  return flowCategories.value.find(c => c.value === value)?.label ?? value
 }
 
 function statusLabel(value?: string) {
@@ -53,7 +55,7 @@ function statusLabel(value?: string) {
   return translated === key ? value : translated
 }
 
-const accounts = ref<Account[]>([])
+const accounts = ref<WhatsAppAccountSummary[]>([])
 const selectedAccount = ref<string>(localStorage.getItem('flows_selected_account') || 'all')
 
 const showCreateDialog = ref(false)
@@ -92,8 +94,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: WhatsAppFlow[] = data.flows || []
+    const data = unwrapResponse<{ flows?: WhatsAppFlow[]; total?: number }>(response)
+    const items = data.flows || []
     return { items, total: data.total ?? items.length }
   },
 })
@@ -114,7 +116,7 @@ onMounted(async () => { await fetchAccounts(); await fetchFlows() })
 async function fetchAccounts() {
   try {
     const response = await accountsService.list()
-    accounts.value = response.data.data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccountSummary[] } | null>(response)?.accounts || []
     if (selectedAccount.value !== 'all' && !accounts.value.some(a => a.name === selectedAccount.value)) {
       selectedAccount.value = 'all'; localStorage.setItem('flows_selected_account', 'all')
     }
@@ -211,7 +213,7 @@ async function duplicateFlow(flow: WhatsAppFlow) {
 async function syncFlows() {
   if (!selectedAccount.value || selectedAccount.value === 'all') { toast.error(t('flows.selectAccountToSync')); return }
   isSyncing.value = true
-  try { const response = await flowsService.sync(selectedAccount.value); const data = response.data.data; toast.success(t('flows.syncSuccess', { synced: data.synced, created: data.created, updated: data.updated })); await fetchFlows() }
+  try { const response = await flowsService.sync(selectedAccount.value); const data = unwrapResponse<{ synced: number; created: number; updated: number }>(response); toast.success(t('flows.syncSuccess', { synced: data.synced, created: data.created, updated: data.updated })); await fetchFlows() }
   catch (e) { toast.error(getErrorMessage(e, t('flows.syncFailed'))) }
   finally { isSyncing.value = false }
 }
@@ -233,8 +235,8 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('flows.title')" :description="$t('flows.subtitle')" :icon="Workflow">
       <template #actions>
-        <Button variant="outline" size="sm" @click="syncFlows" :disabled="isSyncing || !selectedAccount || selectedAccount === 'all'"><RefreshCw :class="['h-4 w-4 mr-2', isSyncing && 'animate-spin']" />{{ $t('flows.syncFromMeta') }}</Button>
-        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('flows.createFlow') }}</Button>
+        <Button variant="outline" size="sm" @click="syncFlows" :disabled="isSyncing || !selectedAccount || selectedAccount === 'all'"><RefreshCw :class="['h-4 w-4 me-2', isSyncing && 'animate-spin']" />{{ $t('flows.syncFromMeta') }}</Button>
+        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('flows.createFlow') }}</Button>
       </template>
     </PageHeader>
 
@@ -275,7 +277,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="flows"
+                :item-name="$t('resources.flows')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
@@ -288,7 +290,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
                 </template>
                 <template #cell-status="{ item: flow }">
                   <Badge v-if="flow.status?.toUpperCase() === 'DEPRECATED'" variant="destructive" class="text-xs">
-                    <Archive class="h-3 w-3 mr-1" />{{ $t('flows.deprecated') }}
+                    <Archive class="h-3 w-3 me-1" />{{ $t('flows.deprecated') }}
                   </Badge>
                   <Badge v-else variant="outline" :class="[getStatusClass(flow.status), 'text-xs']">{{ statusLabel(flow.status) }}</Badge>
                 </template>
@@ -331,7 +333,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
                 </template>
                 <template #empty-action>
                   <Button v-if="!searchQuery" variant="outline" size="sm" @click="openCreateDialog">
-                    <Plus class="h-4 w-4 mr-2" />{{ $t('flows.createFlow') }}
+                    <Plus class="h-4 w-4 me-2" />{{ $t('flows.createFlow') }}
                   </Button>
                 </template>
               </DataTable>
@@ -357,7 +359,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
           </div>
         </div>
         <div class="flex-1 overflow-hidden py-4"><FlowBuilder v-model="flowBuilderData" /></div>
-        <DialogFooter><Button variant="outline" size="sm" @click="showCreateDialog = false" :disabled="isCreating">{{ $t('common.cancel') }}</Button><Button size="sm" @click="createFlow" :disabled="isCreating"><Loader2 v-if="isCreating" class="h-4 w-4 mr-2 animate-spin" />{{ $t('flows.createFlow') }}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" size="sm" @click="showCreateDialog = false" :disabled="isCreating">{{ $t('common.cancel') }}</Button><Button size="sm" @click="createFlow" :disabled="isCreating"><Loader2 v-if="isCreating" class="h-4 w-4 me-2 animate-spin" />{{ $t('flows.createFlow') }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 
@@ -372,10 +374,10 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
             <Label class="text-sm whitespace-nowrap">{{ $t('flows.category') }}:</Label>
             <Select v-model="editFormData.category" :disabled="isUpdating"><SelectTrigger class="w-[180px]" :aria-label="$t('flows.selectCategory')"><SelectValue :placeholder="$t('flows.selectCategory')" /></SelectTrigger><SelectContent><SelectItem v-for="cat in flowCategories" :key="cat.value" :value="cat.value">{{ cat.label }}</SelectItem></SelectContent></Select>
           </div>
-          <div v-if="flowToEdit?.meta_flow_id" class="flex items-center gap-2 ml-auto"><Badge variant="outline">Meta ID: {{ flowToEdit.meta_flow_id }}</Badge></div>
+          <div v-if="flowToEdit?.meta_flow_id" class="flex items-center gap-2 ms-auto"><Badge variant="outline">{{ $t('flows.metaId', { id: flowToEdit.meta_flow_id }) }}</Badge></div>
         </div>
         <div class="flex-1 overflow-hidden py-4"><FlowBuilder v-model="editFlowBuilderData" /></div>
-        <DialogFooter><Button variant="outline" size="sm" @click="showEditDialog = false" :disabled="isUpdating">{{ $t('common.cancel') }}</Button><Button size="sm" @click="updateFlow" :disabled="isUpdating"><Loader2 v-if="isUpdating" class="h-4 w-4 mr-2 animate-spin" />{{ $t('flows.saveChanges') }}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" size="sm" @click="showEditDialog = false" :disabled="isUpdating">{{ $t('common.cancel') }}</Button><Button size="sm" @click="updateFlow" :disabled="isUpdating"><Loader2 v-if="isUpdating" class="h-4 w-4 me-2 animate-spin" />{{ $t('flows.saveChanges') }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

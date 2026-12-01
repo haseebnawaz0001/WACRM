@@ -9,41 +9,31 @@
  */
 import { computed } from 'vue'
 import { Zap } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
 import BaseNode from '@/components/calling/nodes/BaseNode.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ data: any }>()
+const { t, te } = useI18n()
 
 // Action types are stored as snake_case identifiers; the card shows them the
-// way the builder's own action picker labels them.
-const labels: Record<string, string> = {
-  add_tags: 'Add tags',
-  remove_tags: 'Remove tags',
-  set_field: 'Set field',
-  set_contact_owner: 'Set owner',
-  set_conversation_status: 'Set conversation status',
-  assign_conversation: 'Assign conversation',
-  create_task: 'Create task',
-  add_note: 'Add note',
-  notify_users: 'Notify users',
-  call_webhook: 'Call webhook',
-  create_deal: 'Create deal',
-  move_deal_stage: 'Move deal stage',
-  send_message: 'Send message',
-  send_template: 'Send template',
+// way the automation builder's action picker names them.
+function actionLabel(type: string): string {
+  const key = `automations.steps.${type}.title`
+  return te(key) ? t(key) : type
 }
 
 const actions = computed<string[]>(() => {
   const list = props.data?.config?.actions
   if (!Array.isArray(list)) return []
-  return list.map((a: any) => labels[a?.type] || a?.type).filter(Boolean)
+  return list.filter((a: any) => a?.type).map((a: any) => actionLabel(a.type))
 })
 
 const summary = computed(() => {
-  if (actions.value.length === 0) return 'No actions configured'
+  if (actions.value.length === 0) return t('flowBuilder.canvas.noActions')
   if (actions.value.length <= 2) return actions.value.join(', ')
-  return `${actions.value.slice(0, 2).join(', ')} +${actions.value.length - 2} more`
+  return t('flowBuilder.canvas.moreActions', { list: actions.value.slice(0, 2).join(', '), count: actions.value.length - 2 })
 })
 
 // The error handle only appears when the author has opted into handling
@@ -51,16 +41,16 @@ const summary = computed(() => {
 const outputHandles = computed(() =>
   props.data?.config?.show_error_handle || props.data?.config?.continue_on_error === false
     ? [
-        { id: 'default', label: 'Done' },
-        { id: 'error', label: 'Error' },
+        { id: 'default', label: t('common.done') },
+        { id: 'error', label: t('common.error') },
       ]
-    : [{ id: 'default', label: 'Done' }]
+    : [{ id: 'default', label: t('common.done') }]
 )
 </script>
 
 <template>
   <BaseNode
-    :label="data?.label || 'CRM action'"
+    :label="data?.label || $t('flowBuilder.nodeTypes.crm_action')"
     header-class="bg-emerald-600"
     :output-handles="outputHandles"
     :has-input="!data?.isEntryNode"

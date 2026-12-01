@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Workflow } from 'lucide-vue-next'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -56,8 +56,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: ChatbotFlow[] = data.flows || []
+    const data = unwrapResponse<{ flows?: ChatbotFlow[]; total?: number }>(response)
+    const items = data.flows || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to load flows:', err)
@@ -123,7 +123,7 @@ async function confirmDeleteFlow() {
     >
       <template #actions>
         <Button size="sm" @click="createFlow">
-          <Plus class="h-4 w-4 mr-2" />
+          <Plus class="h-4 w-4 me-2" />
           {{ $t('chatbotFlows.createFlow') }}
         </Button>
       </template>
@@ -158,7 +158,7 @@ async function confirmDeleteFlow() {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="flows"
+                :item-name="$t('resources.flows')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
@@ -197,7 +197,7 @@ async function confirmDeleteFlow() {
                 </template>
                 <template #empty-action>
                   <Button v-if="!searchQuery" variant="outline" size="sm" @click="createFlow">
-                    <Plus class="h-4 w-4 mr-2" />
+                    <Plus class="h-4 w-4 me-2" />
                     {{ $t('chatbotFlows.createFlow') }}
                   </Button>
                 </template>

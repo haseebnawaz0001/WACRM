@@ -14,11 +14,17 @@ import { type Team } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Users, RotateCcw, Scale, Hand } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
-import { ASSIGNMENT_STRATEGIES, getLabelFromValue } from '@/lib/constants'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
+
+// Translation keys for the assignment strategy labels in lib/constants.
+const strategyLabelKeys: Record<string, string> = {
+  round_robin: 'teams.roundRobin',
+  load_balanced: 'teams.loadBalanced',
+  manual: 'teams.manualQueue',
+}
 
 const teamsStore = useTeamsStore()
 const authStore = useAuthStore()
@@ -71,7 +77,7 @@ const columns = computed<Column<Team>[]>(() => [
   { key: 'actions', label: t('common.actions'), align: 'right' },
 ])
 
-function getStrategyLabel(strategy: string): string { return getLabelFromValue(ASSIGNMENT_STRATEGIES, strategy) }
+function getStrategyLabel(strategy: string): string { const key = strategyLabelKeys[strategy]; return key ? t(key) : strategy }
 function getStrategyIcon(strategy: string) { return { round_robin: RotateCcw, load_balanced: Scale, manual: Hand }[strategy] || RotateCcw }
 
 function openDeleteDialog(team: Team) {
@@ -102,7 +108,7 @@ async function confirmDelete() {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('teams.title')" :icon="Users" :description="$t('teams.subtitle')">
       <template #actions>
-        <RouterLink v-if="canWriteTeams" to="/settings/teams/new"><Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('teams.addTeam') }}</Button></RouterLink>
+        <RouterLink v-if="canWriteTeams" to="/settings/teams/new"><Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('teams.addTeam') }}</Button></RouterLink>
       </template>
     </PageHeader>
 
@@ -125,9 +131,9 @@ async function confirmDelete() {
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable :items="teams" :columns="columns" :is-loading="isLoading" :empty-icon="Users" :empty-title="searchQuery ? $t('teams.noMatchingTeams') : $t('teams.noTeamsYet')" :empty-description="searchQuery ? $t('teams.noMatchingTeamsDesc') : $t('teams.noTeamsYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" item-name="teams" @page-change="handlePageChange">
+              <DataTable :items="teams" :columns="columns" :is-loading="isLoading" :empty-icon="Users" :empty-title="searchQuery ? $t('teams.noMatchingTeams') : $t('teams.noTeamsYet')" :empty-description="searchQuery ? $t('teams.noMatchingTeamsDesc') : $t('teams.noTeamsYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" :item-name="$t('resources.teams')" @page-change="handlePageChange">
                 <template #empty-action>
-                  <RouterLink v-if="canWriteTeams" to="/settings/teams/new"><Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('teams.addTeam') }}</Button></RouterLink>
+                  <RouterLink v-if="canWriteTeams" to="/settings/teams/new"><Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('teams.addTeam') }}</Button></RouterLink>
                 </template>
                 <template #cell-team="{ item: team }">
                   <RouterLink :to="`/settings/teams/${team.id}`" class="flex items-center gap-3 hover:opacity-80">

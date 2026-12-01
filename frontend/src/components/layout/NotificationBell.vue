@@ -105,7 +105,7 @@ onUnmounted(() => store.disconnect())
                covering nearly half the icon it was meant to annotate. -->
           <span
             v-if="props.collapsed && store.unreadCount > 0"
-            class="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-[#0a0a0b] light:ring-white"
+            class="absolute -end-1 -top-1 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-[#0a0a0b] light:ring-white"
           />
         </span>
         <span v-if="!props.collapsed" class="text-[13px]">{{ t('notifications.title') }}</span>
@@ -113,7 +113,7 @@ onUnmounted(() => store.disconnect())
              goes: the end of the row, in the same pill. -->
         <span
           v-if="!props.collapsed && store.unreadCount > 0"
-          class="ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-emerald-500/15 px-1 text-[11px] font-semibold tabular-nums text-emerald-400 light:bg-emerald-100 light:text-emerald-700"
+          class="ms-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-emerald-500/15 px-1 text-[11px] font-semibold tabular-nums text-emerald-400 light:bg-emerald-100 light:text-emerald-700"
         >{{ badge }}</span>
       </Button>
     </PopoverTrigger>
@@ -151,7 +151,7 @@ onUnmounted(() => store.disconnect())
           <li v-for="n in store.items" :key="n.id">
             <button
               type="button"
-              class="flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
+              class="flex w-full items-start gap-3 px-3 py-2.5 text-start transition-colors hover:bg-muted/60"
               :class="!n.read_at && 'bg-emerald-500/[0.06]'"
               @click="open(n)"
             >
@@ -185,7 +185,7 @@ onUnmounted(() => store.disconnect())
             :disabled="store.isLoadingMore"
             @click="store.fetchMore()"
           >
-            <Loader2 v-if="store.isLoadingMore" class="mr-1 h-3.5 w-3.5 animate-spin" />
+            <Loader2 v-if="store.isLoadingMore" class="me-1 h-3.5 w-3.5 animate-spin" />
             {{ t('notifications.loadMore') }}
           </Button>
         </div>

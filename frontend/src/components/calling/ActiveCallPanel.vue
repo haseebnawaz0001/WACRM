@@ -20,17 +20,17 @@ const formattedDuration = computed(() => {
 
 const displayName = computed(() => {
   if (store.isOutgoingCall) {
-    return store.outgoingContactName || store.outgoingContactPhone || 'Unknown'
+    return store.outgoingContactName || store.outgoingContactPhone || t('common.unknown')
   }
   if (store.activeTransfer) {
-    return store.activeTransfer.contact?.profile_name || store.activeTransfer.caller_phone || 'Unknown'
+    return store.activeTransfer.contact?.profile_name || store.activeTransfer.caller_phone || t('common.unknown')
   }
   // Show first waiting transfer if not on call yet
   if (store.waitingTransfers.length > 0) {
-    const t = store.waitingTransfers[0]
-    return t.contact?.profile_name || t.caller_phone || 'Unknown'
+    const first = store.waitingTransfers[0]
+    return first.contact?.profile_name || first.caller_phone || t('common.unknown')
   }
-  return 'Unknown'
+  return t('common.unknown')
 })
 
 const statusText = computed(() => {
@@ -79,7 +79,7 @@ async function handleAccept(id: string) {
   <Teleport to="body">
     <div
       v-if="showPanel"
-      class="fixed bottom-6 right-6 z-50 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-4 min-w-[260px]"
+      class="fixed bottom-6 end-6 z-50 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-4 min-w-[260px]"
     >
       <!-- Caller info -->
       <div class="flex items-center gap-3 mb-3">

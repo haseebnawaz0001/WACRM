@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, ConfirmDialog, ErrorState } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import {
   Bot,
   Key,
@@ -19,6 +19,7 @@ import {
   Clock,
   ChevronRight
 } from 'lucide-vue-next'
+import { formatNumber } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 
@@ -71,7 +72,7 @@ onMounted(async () => {
   try {
     const response = await chatbotService.getSettings()
     // API response is wrapped in { status: "success", data: { settings: {...}, stats: {...} } }
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ settings?: ChatbotSettings; stats?: Stats }>(response)
     settings.value = data.settings || settings.value
     stats.value = data.stats || stats.value
   } catch (err) {
@@ -102,7 +103,7 @@ async function retryFetch() {
   error.value = false
   try {
     const response = await chatbotService.getSettings()
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ settings?: ChatbotSettings; stats?: Stats }>(response)
     settings.value = data.settings || settings.value
     stats.value = data.stats || stats.value
   } catch (err) {
@@ -168,7 +169,7 @@ const destinations = computed(() => [
             :disabled="isToggling"
             :class="settings.enabled ? 'border-red-500/50 text-red-400 hover:bg-red-500/10' : 'border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10'"
           >
-            <Power class="h-4 w-4 mr-2" />
+            <Power class="h-4 w-4 me-2" />
             {{ settings.enabled ? $t('chatbot.disable') : $t('chatbot.enable') }}
           </Button>
       </template>
@@ -216,7 +217,7 @@ const destinations = computed(() => [
             <div class="text-xs text-muted-foreground">{{ card.title }}</div>
             <Skeleton v-if="isLoading" class="mt-1.5 h-7 w-14" />
             <div v-else class="mt-0.5 text-2xl font-semibold tabular-nums">
-              {{ stats[card.key as keyof Stats].toLocaleString() }}
+              {{ formatNumber(stats[card.key as keyof Stats]) }}
             </div>
           </div>
         </div>
@@ -235,7 +236,7 @@ const destinations = computed(() => [
               <p class="truncate text-sm text-muted-foreground">{{ d.desc }}</p>
             </div>
             <span class="shrink-0 text-sm tabular-nums text-muted-foreground">{{ d.count }}</span>
-            <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />
           </RouterLink>
         </div>
 
@@ -249,7 +250,7 @@ const destinations = computed(() => [
               </div>
               <RouterLink to="/settings/chatbot">
                 <Button variant="outline" size="sm">
-                  <Settings class="h-4 w-4 mr-2" />
+                  <Settings class="h-4 w-4 me-2" />
                   {{ $t('chatbot.editSettings') }}
                 </Button>
               </RouterLink>

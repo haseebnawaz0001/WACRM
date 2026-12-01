@@ -15,7 +15,7 @@ import { toast } from 'vue-sonner'
 import { Plus, Tags, Pencil, Trash2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { TAG_COLORS } from '@/lib/constants'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
@@ -135,7 +135,7 @@ async function confirmDelete() {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('tags.title')" :description="$t('tags.subtitle')" :icon="Tags">
       <template #actions>
-        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('tags.addTag') }}</Button>
+        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('tags.addTag') }}</Button>
       </template>
     </PageHeader>
 
@@ -175,7 +175,7 @@ async function confirmDelete() {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="tags"
+                :item-name="$t('resources.tags')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: tag }">
@@ -194,7 +194,7 @@ async function confirmDelete() {
                 </template>
                 <template #empty-action>
                   <Button variant="outline" size="sm" @click="openCreateDialog">
-                    <Plus class="h-4 w-4 mr-2" />
+                    <Plus class="h-4 w-4 me-2" />
                     {{ $t('tags.addTag') }}
                   </Button>
                 </template>
@@ -229,10 +229,10 @@ async function confirmDelete() {
               <SelectValue :placeholder="$t('tags.selectColor')" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem v-for="color in TAG_COLORS" :key="color.value" :value="color.value" :text-value="color.label">
+              <SelectItem v-for="color in TAG_COLORS" :key="color.value" :value="color.value" :text-value="$t(`tags.colors.${color.value}`)">
                 <div class="flex items-center gap-2">
                   <span :class="['w-3 h-3 rounded-full', color.class.split(' ')[0]]"></span>
-                  {{ color.label }}
+                  {{ $t(`tags.colors.${color.value}`) }}
                 </div>
               </SelectItem>
             </SelectContent>

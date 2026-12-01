@@ -31,8 +31,9 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { useDebounceFn } from '@vueuse/core'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { Users, Plus, Trash2, RefreshCw } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -61,8 +62,7 @@ const previewMatches = useDebounceFn(async () => {
   }
   isCounting.value = true
   try {
-    const { data: envelope } = await segmentsService.previewCount(draftFilter.value)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.previewCount(draftFilter.value))
     previewCount.value = data.count
   } catch {
     previewCount.value = null
@@ -124,8 +124,7 @@ async function remove(segment: Segment) {
 
 async function recount(segment: Segment) {
   try {
-    const { data: envelope } = await segmentsService.count(segment.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.count(segment.id))
     segment.contact_count = data.count
     segment.counted_at = new Date().toISOString()
   } catch (error: any) {
@@ -142,8 +141,9 @@ const memberTotal = ref(0)
 async function openMembers(segment: Segment) {
   viewing.value = segment
   try {
-    const { data: envelope } = await segmentsService.contacts(segment.id, { limit: 50 })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ contacts?: ContactSearchRow[]; total: number }>(
+      await segmentsService.contacts(segment.id, { limit: 50 }),
+    )
     members.value = data.contacts || []
     memberTotal.value = data.total
   } catch {
@@ -156,8 +156,7 @@ async function openMembers(segment: Segment) {
 
 async function fetchSegments() {
   try {
-    const { data: envelope } = await segmentsService.list({ search: search.value })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ segments?: Segment[] }>(await segmentsService.list({ search: search.value }))
     segments.value = data.segments || []
     fetchError.value = false
   } catch {
@@ -173,8 +172,7 @@ watch(search, debouncedFetch)
 onMounted(async () => {
   await fetchSegments()
   try {
-    const { data: envelope } = await contactsService.filterFields()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ fields?: FilterFieldInfo[] }>(await contactsService.filterFields())
     filterFields.value = data.fields || []
   } catch {
     filterFields.value = []
@@ -189,7 +187,7 @@ onMounted(async () => {
     <PageHeader :title="t('segments.title')" :description="t('segments.description')" :icon="Users">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="startNew">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('segments.new') }}
         </Button>
       </template>
@@ -231,7 +229,7 @@ onMounted(async () => {
             <!-- Opening the members is the thing people come here to do, and
                  nothing said the name did it: a bare button inside a card looks
                  exactly like a heading. -->
-            <button class="group min-w-0 flex-1 text-left" @click="openMembers(segment)">
+            <button class="group min-w-0 flex-1 text-start" @click="openMembers(segment)">
               <div class="flex items-center gap-2">
                 <span class="truncate font-medium underline-offset-4 group-hover:underline">{{ segment.name }}</span>
                 <Badge v-if="segment.visibility === 'private'" variant="secondary" class="px-1.5 py-0 text-[11px]">
@@ -245,7 +243,7 @@ onMounted(async () => {
 
             <!-- The count carries its age: a number with no age is a number
                  people quote long after it was true. -->
-            <div class="text-right text-xs text-muted-foreground">
+            <div class="text-end text-xs text-muted-foreground">
               <p class="tabular-nums">
                 {{ segment.contact_count ?? '—' }} {{ t('segments.contacts') }}
               </p>
@@ -336,7 +334,7 @@ onMounted(async () => {
         <ul class="divide-y">
           <li v-for="contact in members" :key="contact.id" class="py-1.5 text-sm">
             {{ contact.profile_name || contact.phone_number }}
-            <span class="ml-2 text-xs text-muted-foreground">{{ contact.phone_number }}</span>
+            <span class="ms-2 text-xs text-muted-foreground">{{ contact.phone_number }}</span>
           </li>
         </ul>
         <p v-if="!members.length" class="text-sm text-muted-foreground">{{ t('segments.noMembers') }}</p>

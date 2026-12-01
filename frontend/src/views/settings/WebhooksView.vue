@@ -12,8 +12,8 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, ConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Webhook as WebhookIcon, Play } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
@@ -60,8 +60,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: Webhook[] = data.webhooks || []
+    const data = unwrapResponse<{ webhooks?: Webhook[]; available_events?: WebhookEvent[]; total?: number }>(response)
+    const items = data.webhooks || []
     availableEvents.value = data.available_events || []
     return { items, total: data.total ?? items.length }
   },
@@ -128,7 +128,7 @@ watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
     <PageHeader :title="$t('webhooks.title')" :description="$t('webhooks.subtitle')" :icon="WebhookIcon">
       <template #actions>
         <RouterLink v-if="canWrite" to="/settings/webhooks/new">
-          <Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('webhooks.addWebhook') }}</Button>
+          <Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('webhooks.addWebhook') }}</Button>
         </RouterLink>
       </template>
     </PageHeader>
@@ -152,7 +152,7 @@ watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable :items="webhooks" :columns="columns" :is-loading="isLoading" :empty-icon="WebhookIcon" :empty-title="searchQuery ? $t('webhooks.noMatchingWebhooks') : $t('webhooks.noWebhooksYet')" :empty-description="searchQuery ? $t('webhooks.noMatchingWebhooksDesc') : $t('webhooks.noWebhooksYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" item-name="webhooks" @page-change="handlePageChange">
+              <DataTable :items="webhooks" :columns="columns" :is-loading="isLoading" :empty-icon="WebhookIcon" :empty-title="searchQuery ? $t('webhooks.noMatchingWebhooks') : $t('webhooks.noWebhooksYet')" :empty-description="searchQuery ? $t('webhooks.noMatchingWebhooksDesc') : $t('webhooks.noWebhooksYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" :item-name="$t('resources.webhooks')" @page-change="handlePageChange">
                 <template #cell-name="{ item: webhook }">
                   <RouterLink :to="`/settings/webhooks/${webhook.id}`" class="font-medium hover:opacity-80">{{ webhook.name }}</RouterLink>
                 </template>
@@ -181,7 +181,7 @@ watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
                 </template>
                 <template #empty-action>
                   <RouterLink v-if="canWrite" to="/settings/webhooks/new">
-                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('webhooks.addWebhook') }}</Button>
+                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('webhooks.addWebhook') }}</Button>
                   </RouterLink>
                 </template>
               </DataTable>

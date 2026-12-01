@@ -22,7 +22,7 @@ import { contactFieldsService, type ContactField, type ContactFieldType } from '
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, ListChecks, Lock, Archive } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -237,7 +237,7 @@ async function fetchFields() {
   fetchError.value = false
   try {
     const response = await contactFieldsService.list()
-    fields.value = response.data?.data?.fields ?? []
+    fields.value = unwrapResponse<{ fields?: ContactField[] } | null>(response)?.fields ?? []
   } catch {
     fetchError.value = true
     toast.error(t('common.failedLoad', { resource: t('resources.contactFields') }))
@@ -263,7 +263,7 @@ onMounted(() => fetchFields())
     >
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="openCreate">
-          <Plus class="h-4 w-4 mr-2" />{{ $t('contactFields.addField') }}
+          <Plus class="h-4 w-4 me-2" />{{ $t('contactFields.addField') }}
         </Button>
       </template>
     </PageHeader>
@@ -288,7 +288,7 @@ onMounted(() => fetchFields())
               :empty-icon="ListChecks"
               :empty-title="$t('contactFields.noFieldsYet')"
               :empty-description="$t('contactFields.noFieldsYetDesc')"
-              item-name="fields"
+              :item-name="$t('resources.contactFields')"
             >
               <template #cell-label="{ item }">
                 <div class="flex items-center gap-2">

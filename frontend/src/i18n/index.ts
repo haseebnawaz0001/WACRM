@@ -1,6 +1,5 @@
 import { createI18n } from 'vue-i18n'
 import en from './locales/en.json'
-import { setDisplayPreferences } from '@/lib/utils'
 
 export type MessageSchema = typeof en
 
@@ -75,9 +74,25 @@ export const i18n = createI18n({
   messages,
 })
 
-// Dates follow the UI language too (plan 10, S11): switching the interface to
-// French switched the labels and left the month names in English.
-setDisplayPreferences({ locale: i18n.global.locale.value })
+/** Languages written right to left. */
+export const RTL_LOCALES = ['ar', 'he', 'fa', 'ur']
+
+export function directionFor(locale: string): 'rtl' | 'ltr' {
+  return RTL_LOCALES.includes(locale.split('-')[0]) ? 'rtl' : 'ltr'
+}
+
+/**
+ * applyDocumentLocale sets `lang` and `dir` on <html>. It runs at startup as well
+ * as on every switch: Arabic users who reload must land in a right-to-left page,
+ * not only those who pick Arabic in the menu (I18N-01).
+ */
+export function applyDocumentLocale(locale: string, doc: Document | undefined = globalThis.document) {
+  if (!doc) return
+  doc.documentElement.setAttribute('lang', locale)
+  doc.documentElement.dir = directionFor(locale)
+}
+
+applyDocumentLocale(i18n.global.locale.value)
 
 // Helper to change locale
 export function setLocale(locale: string) {
@@ -86,9 +101,8 @@ export function setLocale(locale: string) {
     return
   }
   i18n.global.locale.value = locale
-  setDisplayPreferences({ locale })
   localStorage.setItem('locale', locale)
-  document.documentElement.setAttribute('lang', locale)
+  applyDocumentLocale(locale)
 }
 
 // Get current locale

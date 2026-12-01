@@ -7,6 +7,8 @@ import { api } from '@/services/api'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Loader2, AlertCircle, CheckCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import type { User } from '@/stores/auth'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -19,7 +21,7 @@ onMounted(async () => {
   try {
     // Cookies were set by the SSO redirect — call /me to get the user object
     const response = await api.get('/me')
-    const user = response.data.data
+    const user = unwrapResponse<User>(response)
 
     // Set auth in store (only user — tokens are in httpOnly cookies)
     authStore.setAuth({ user })

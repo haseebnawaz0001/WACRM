@@ -9,10 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { dataService, type ExportColumn, type ImportResult, type OnMatch } from '@/services/api'
+import { dataService, type ExportColumn, type ExportConfig, type ImportConfig, type ImportResult, type OnMatch } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Loader2, Upload, Download, FileSpreadsheet, Check, AlertCircle } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 
 const { t, te } = useI18n()
 
@@ -84,7 +84,7 @@ async function loadExportConfig() {
   isLoadingExportConfig.value = true
   try {
     const response = await dataService.getExportConfig(props.table)
-    const data = (response.data as any)?.data || response.data
+    const data = unwrapResponse<ExportConfig>(response)
     exportColumns.value = data.columns || []
     defaultColumns.value = data.default_columns || []
     selectedColumns.value = [...defaultColumns.value]
@@ -99,7 +99,7 @@ async function loadImportConfig() {
   isLoadingImportConfig.value = true
   try {
     const response = await dataService.getImportConfig(props.table)
-    const data = (response.data as any)?.data || response.data
+    const data = unwrapResponse<ImportConfig>(response)
     importRequiredColumns.value = data.required_columns || []
     importOptionalColumns.value = data.optional_columns || []
     uniqueColumn.value = data.unique_column || ''
@@ -171,8 +171,8 @@ async function handleImport() {
   importResult.value = null
   try {
     const response = await dataService.importData(props.table, importFile.value, onMatch.value)
-    const result = (response.data as any)?.data || response.data
-    importResult.value = result as ImportResult
+    const result = unwrapResponse<ImportResult>(response)
+    importResult.value = result
 
     if (result.created > 0 || result.updated > 0) {
       toast.success(t('importExport.importSuccess', { created: result.created, updated: result.updated }))
@@ -220,11 +220,11 @@ function downloadSampleCsv() {
       <Tabs v-model="activeTab" class="w-full">
         <TabsList v-if="canExport && canImport" class="grid w-full grid-cols-2">
           <TabsTrigger value="export">
-            <Download class="h-4 w-4 mr-2" />
+            <Download class="h-4 w-4 me-2" />
             {{ $t('importExport.export') }}
           </TabsTrigger>
           <TabsTrigger value="import">
-            <Upload class="h-4 w-4 mr-2" />
+            <Upload class="h-4 w-4 me-2" />
             {{ $t('importExport.import') }}
           </TabsTrigger>
         </TabsList>
@@ -254,8 +254,8 @@ function downloadSampleCsv() {
             <div class="flex justify-end gap-2 pt-2">
               <Button variant="outline" @click="closeDialog">{{ $t('common.cancel') }}</Button>
               <Button @click="handleExport" :disabled="isExporting || selectedColumns.length === 0">
-                <Loader2 v-if="isExporting" class="h-4 w-4 mr-2 animate-spin" />
-                <Download v-else class="h-4 w-4 mr-2" />
+                <Loader2 v-if="isExporting" class="h-4 w-4 me-2 animate-spin" />
+                <Download v-else class="h-4 w-4 me-2" />
                 {{ $t('importExport.exportCsv') }}
               </Button>
             </div>
@@ -272,18 +272,18 @@ function downloadSampleCsv() {
             <div class="space-y-2">
               <div class="text-sm">
                 <span class="font-medium">{{ $t('importExport.requiredColumns') }}:</span>
-                <span class="text-muted-foreground ml-1">
+                <span class="text-muted-foreground ms-1">
                   {{ importRequiredColumns.map(c => translateColumnLabel(c)).join(', ') }}
                 </span>
               </div>
               <div v-if="importOptionalColumns.length > 0" class="text-sm">
                 <span class="font-medium">{{ $t('importExport.optionalColumns') }}:</span>
-                <span class="text-muted-foreground ml-1">
+                <span class="text-muted-foreground ms-1">
                   {{ importOptionalColumns.map(c => translateColumnLabel(c)).join(', ') }}
                 </span>
               </div>
               <Button variant="link" size="sm" class="h-auto p-0 text-xs" @click="downloadSampleCsv">
-                <FileSpreadsheet class="h-3 w-3 mr-1" />
+                <FileSpreadsheet class="h-3 w-3 me-1" />
                 {{ $t('importExport.downloadSample') }}
               </Button>
             </div>
@@ -342,8 +342,8 @@ function downloadSampleCsv() {
             <div class="flex justify-end gap-2 pt-2">
               <Button variant="outline" @click="closeDialog">{{ $t('common.cancel') }}</Button>
               <Button @click="handleImport" :disabled="isImporting || !importFile">
-                <Loader2 v-if="isImporting" class="h-4 w-4 mr-2 animate-spin" />
-                <Upload v-else class="h-4 w-4 mr-2" />
+                <Loader2 v-if="isImporting" class="h-4 w-4 me-2 animate-spin" />
+                <Upload v-else class="h-4 w-4 me-2" />
                 {{ $t('importExport.importCsv') }}
               </Button>
             </div>

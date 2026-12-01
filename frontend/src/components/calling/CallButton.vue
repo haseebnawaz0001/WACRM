@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Phone, Loader2, Clock, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   contactId: string
@@ -26,7 +27,7 @@ onMounted(async () => {
   if (permission.value) return // already known
   try {
     const resp = await outgoingCallsService.getPermission(props.contactId, props.whatsappAccount)
-    const perm = (resp.data as any).data ?? resp.data
+    const perm = unwrapResponse<{ status?: string; expires_at?: string }>(resp)
     if (perm.status === 'temporary' || perm.status === 'permanent') {
       store.callPermissions.set(props.contactId, {
         status: 'accepted',
@@ -65,7 +66,7 @@ async function handleCall() {
     let hasPermission = false
     try {
       const resp = await outgoingCallsService.getPermission(props.contactId, props.whatsappAccount)
-      const perm = (resp.data as any).data ?? resp.data
+      const perm = unwrapResponse<{ status?: string; expires_at?: string }>(resp)
       hasPermission = perm.status === 'temporary' || perm.status === 'permanent'
       if (hasPermission) {
         store.callPermissions.set(props.contactId, {
@@ -120,13 +121,13 @@ async function handleCall() {
         <!-- Permission status badge (pending/declined only) -->
         <span
           v-if="permission?.status === 'pending'"
-          class="absolute -top-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-yellow-500 text-white"
+          class="absolute -top-0.5 -end-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-yellow-500 text-white"
         >
           <Clock class="h-2 w-2" />
         </span>
         <span
           v-else-if="permission?.status === 'declined'"
-          class="absolute -top-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-white"
+          class="absolute -top-0.5 -end-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-white"
         >
           <X class="h-2 w-2" />
         </span>

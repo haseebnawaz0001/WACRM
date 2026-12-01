@@ -84,10 +84,10 @@ function goBack(event: MouseEvent) {
           :to="backLink"
           :aria-label="t('common.back')"
           :title="t('common.back')"
-          class="-ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring light:text-gray-500 light:hover:bg-gray-100 light:hover:text-gray-900"
+          class="-ms-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring light:text-gray-500 light:hover:bg-gray-100 light:hover:text-gray-900"
           @click="goBack"
         >
-          <ArrowLeft class="h-4 w-4" />
+          <ArrowLeft class="h-4 w-4 rtl:rotate-180" />
         </RouterLink>
         <component
           :is="icon"
@@ -108,7 +108,7 @@ function goBack(event: MouseEvent) {
             class="flex min-w-0 items-center gap-1 text-sm leading-5 text-white/50 light:text-gray-500"
           >
             <template v-for="(crumb, index) in trail" :key="index">
-              <ChevronRight v-if="index" class="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+              <ChevronRight v-if="index" class="h-3.5 w-3.5 shrink-0 opacity-60 rtl:rotate-180" aria-hidden="true" />
               <RouterLink
                 v-if="crumb.href"
                 :to="crumb.href"

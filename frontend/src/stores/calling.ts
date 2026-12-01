@@ -3,6 +3,7 @@ import { ref, reactive, computed } from 'vue'
 import { callLogsService, ivrFlowsService, callTransfersService, outgoingCallsService, type CallLog, type IVRFlow, type CallTransfer } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { i18n } from '@/i18n'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export const useCallingStore = defineStore('calling', () => {
   // Call Logs state
@@ -67,9 +68,9 @@ export const useCallingStore = defineStore('calling', () => {
       const page = params?.page ?? callLogsPage.value
       const limit = params?.limit ?? callLogsLimit.value
       const response = await callLogsService.list({ ...params, page, limit })
-      const data = response.data as any
-      callLogs.value = data.data?.call_logs ?? data.call_logs ?? []
-      callLogsTotal.value = data.data?.total ?? data.total ?? 0
+      const data = unwrapResponse<{ call_logs?: CallLog[]; total?: number } | null>(response)
+      callLogs.value = data?.call_logs ?? []
+      callLogsTotal.value = data?.total ?? 0
       callLogsPage.value = page
     } catch {
       // Silently handle
@@ -81,8 +82,7 @@ export const useCallingStore = defineStore('calling', () => {
   async function fetchCallLog(id: string) {
     try {
       const response = await callLogsService.get(id)
-      const data = response.data as any
-      currentCallLog.value = data.data ?? data
+      currentCallLog.value = unwrapResponse<CallLog>(response)
       return currentCallLog.value
     } catch {
       return null
@@ -94,9 +94,9 @@ export const useCallingStore = defineStore('calling', () => {
     ivrFlowsLoading.value = true
     try {
       const response = await ivrFlowsService.list(params)
-      const data = response.data as any
-      ivrFlows.value = data.data?.ivr_flows ?? data.ivr_flows ?? []
-      ivrFlowsTotal.value = data.data?.total ?? data.total ?? 0
+      const data = unwrapResponse<{ ivr_flows?: IVRFlow[]; total?: number } | null>(response)
+      ivrFlows.value = data?.ivr_flows ?? []
+      ivrFlowsTotal.value = data?.total ?? 0
     } catch {
       // Silently handle
     } finally {
@@ -107,8 +107,7 @@ export const useCallingStore = defineStore('calling', () => {
   async function fetchIVRFlow(id: string) {
     try {
       const response = await ivrFlowsService.get(id)
-      const data = response.data as any
-      currentIVRFlow.value = data.data ?? data
+      currentIVRFlow.value = unwrapResponse<IVRFlow>(response)
       return currentIVRFlow.value
     } catch {
       return null
@@ -117,16 +116,14 @@ export const useCallingStore = defineStore('calling', () => {
 
   async function createIVRFlow(flowData: Parameters<typeof ivrFlowsService.create>[0]) {
     const response = await ivrFlowsService.create(flowData)
-    const data = response.data as any
-    const flow = data.data ?? data
+    const flow = unwrapResponse<IVRFlow>(response)
     ivrFlows.value.unshift(flow)
     return flow
   }
 
   async function updateIVRFlow(id: string, flowData: Parameters<typeof ivrFlowsService.update>[1]) {
     const response = await ivrFlowsService.update(id, flowData)
-    const data = response.data as any
-    const updated = data.data ?? data
+    const updated = unwrapResponse<IVRFlow>(response)
     const idx = ivrFlows.value.findIndex(f => f.id === id)
     if (idx !== -1) {
       ivrFlows.value[idx] = updated
@@ -150,9 +147,9 @@ export const useCallingStore = defineStore('calling', () => {
     if (cachedICEServers && Date.now() < cachedICEServersUntil) return cachedICEServers
     try {
       const response = await outgoingCallsService.getICEServers()
-      const data = response.data as any
-      const servers = data.data?.ice_servers ?? data.ice_servers ?? []
-      const mapped: RTCIceServer[] = servers.map((s: any) => ({
+      const data = unwrapResponse<{ ice_servers?: RTCIceServer[] } | null>(response)
+      const servers = data?.ice_servers ?? []
+      const mapped: RTCIceServer[] = servers.map((s) => ({
         urls: s.urls,
         ...(s.username && { username: s.username, credential: s.credential }),
       }))
@@ -174,8 +171,8 @@ export const useCallingStore = defineStore('calling', () => {
   async function fetchWaitingTransfers() {
     try {
       const response = await callTransfersService.list({ status: 'waiting' })
-      const data = response.data as any
-      waitingTransfers.value = data.data?.call_transfers ?? data.call_transfers ?? []
+      const data = unwrapResponse<{ call_transfers?: CallTransfer[] } | null>(response)
+      waitingTransfers.value = data?.call_transfers ?? []
     } catch {
       // Silently handle
     }
@@ -193,7 +190,7 @@ export const useCallingStore = defineStore('calling', () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
-      throw new Error('Microphone access is required to accept calls')
+      throw new Error(i18n.global.t('callTransfers.microphoneRequired'))
     }
 
     localStream.value = stream
@@ -253,8 +250,7 @@ export const useCallingStore = defineStore('calling', () => {
 
     // Send offer to server, get answer
     const response = await callTransfersService.connect(id, sdpOffer)
-    const data = response.data as any
-    const sdpAnswer = data.data?.sdp_answer ?? data.sdp_answer
+    const sdpAnswer = unwrapResponse<{ sdp_answer?: string } | null>(response)?.sdp_answer
 
     // Set remote description
     await pc.setRemoteDescription(new RTCSessionDescription({
@@ -282,7 +278,7 @@ export const useCallingStore = defineStore('calling', () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
-      throw new Error('Microphone access is required to make calls')
+      throw new Error(i18n.global.t('outgoingCalls.microphoneRequired'))
     }
 
     localStream.value = stream
@@ -345,9 +341,9 @@ export const useCallingStore = defineStore('calling', () => {
       whatsapp_account: whatsappAccount,
       sdp_offer: sdpOffer,
     })
-    const data = response.data as any
-    const callLogId = data.data?.call_log_id ?? data.call_log_id
-    const sdpAnswer = data.data?.sdp_answer ?? data.sdp_answer
+    const data = unwrapResponse<{ call_log_id: string; sdp_answer?: string }>(response)
+    const callLogId = data.call_log_id
+    const sdpAnswer = data.sdp_answer
 
     // Set remote description
     await pc.setRemoteDescription(new RTCSessionDescription({
@@ -371,7 +367,7 @@ export const useCallingStore = defineStore('calling', () => {
 
   async function initiateTransfer(teamId: string, agentId?: string) {
     const callLogId = outgoingCallLogId.value ?? activeTransfer.value?.call_log_id
-    if (!callLogId) throw new Error('No active call to transfer')
+    if (!callLogId) throw new Error(i18n.global.t('callTransfers.noActiveCall'))
     isTransferring.value = true
     try {
       await callTransfersService.initiate({

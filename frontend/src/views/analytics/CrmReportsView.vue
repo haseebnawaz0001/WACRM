@@ -34,8 +34,9 @@ import {
 import { unwrapResponse, unwrapListResponse } from '@/lib/api-utils'
 import { useAuthStore } from '@/stores/auth'
 import { PieChart, Download } from 'lucide-vue-next'
+import { formatMoney } from '@/composables/useFormatters'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const authStore = useAuthStore()
 
 const from = ref(isoDaysAgo(30))
@@ -144,16 +145,7 @@ function percent(value: number): string {
 }
 
 function money(value: number): string {
-  // Intl throws on an unknown currency code; one bad value must not take the
-  // whole report down, so fall back to a plain number with the code after it.
-  try {
-    return new Intl.NumberFormat(locale.value, {
-      style: 'currency', currency: pipelineCurrency.value, maximumFractionDigits: 0
-    }).format(value)
-  } catch {
-    const plain = new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(value)
-    return pipelineCurrency.value ? `${plain} ${pipelineCurrency.value}` : plain
-  }
+  return formatMoney(value, pipelineCurrency.value)
 }
 
 /** A bar's width as a share of the biggest value in its list. */
@@ -232,7 +224,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.campaignReplies') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('campaign-replies')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -242,20 +234,20 @@ function sourceLabel(source: string): string {
             </p>
             <template v-else>
               <table class="w-full text-sm">
-                <thead class="text-left text-xs text-muted-foreground">
+                <thead class="text-start text-xs text-muted-foreground">
                   <tr>
                     <th class="pb-2 font-medium">{{ t('crmReports.campaign') }}</th>
-                    <th class="pb-2 text-right font-medium">{{ t('crmReports.delivered') }}</th>
-                    <th class="pb-2 text-right font-medium">{{ t('crmReports.replied') }}</th>
-                    <th class="pb-2 text-right font-medium">{{ t('crmReports.replyRate') }}</th>
+                    <th class="pb-2 text-end font-medium">{{ t('crmReports.delivered') }}</th>
+                    <th class="pb-2 text-end font-medium">{{ t('crmReports.replied') }}</th>
+                    <th class="pb-2 text-end font-medium">{{ t('crmReports.replyRate') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in campaigns.rows" :key="row.campaign_id" class="border-t">
                     <td class="py-2">{{ row.name }}</td>
-                    <td class="py-2 text-right">{{ row.delivered }}</td>
-                    <td class="py-2 text-right">{{ row.replied }}</td>
-                    <td class="py-2 text-right">{{ row.reply_rate.toFixed(1) }}%</td>
+                    <td class="py-2 text-end">{{ row.delivered }}</td>
+                    <td class="py-2 text-end">{{ row.replied }}</td>
+                    <td class="py-2 text-end">{{ row.reply_rate.toFixed(1) }}%</td>
                   </tr>
                 </tbody>
               </table>
@@ -268,7 +260,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.contactsBySource') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('contacts-by-source')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -277,20 +269,20 @@ function sourceLabel(source: string): string {
               {{ t('crmReports.noContacts') }}
             </p>
             <table v-else class="w-full text-sm">
-              <thead class="text-left text-xs text-muted-foreground">
+              <thead class="text-start text-xs text-muted-foreground">
                 <tr>
                   <th class="pb-2 font-medium">{{ t('crmReports.source') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.contacts') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.share') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.becameCustomer') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.contacts') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.share') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.becameCustomer') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
                 <tr v-for="row in contacts.totals" :key="row.source">
                   <td class="py-1.5">{{ sourceLabel(row.source) }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.contacts }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ percent(row.share) }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.became_customer }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.contacts }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ percent(row.share) }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.became_customer }}</td>
                 </tr>
               </tbody>
             </table>
@@ -301,7 +293,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.lifecycleFunnel') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('lifecycle-funnel')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -311,7 +303,7 @@ function sourceLabel(source: string): string {
                 <span>{{ step.label }}</span>
                 <span class="tabular-nums">
                   {{ step.reached }}
-                  <span v-if="index > 0" class="ml-2 text-xs text-muted-foreground">
+                  <span v-if="index > 0" class="ms-2 text-xs text-muted-foreground">
                     {{ percent(step.conversion) }}
                   </span>
                 </span>
@@ -339,7 +331,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.agentPerformance') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('agent-performance')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -350,30 +342,30 @@ function sourceLabel(source: string): string {
             <template v-else>
               <div class="overflow-x-auto">
                 <table class="w-full text-sm">
-                  <thead class="text-left text-xs text-muted-foreground">
+                  <thead class="text-start text-xs text-muted-foreground">
                     <tr>
                       <th class="pb-2 font-medium">{{ t('crmReports.agent') }}</th>
-                      <th class="pb-2 text-right font-medium">{{ t('crmReports.handled') }}</th>
-                      <th class="pb-2 text-right font-medium">{{ t('crmReports.firstResponseMedian') }}</th>
-                      <th class="pb-2 text-right font-medium">{{ t('crmReports.firstResponseP90') }}</th>
-                      <th class="pb-2 text-right font-medium">{{ t('crmReports.resolutionMedian') }}</th>
-                      <th class="pb-2 text-right font-medium">{{ t('crmReports.reopened') }}</th>
+                      <th class="pb-2 text-end font-medium">{{ t('crmReports.handled') }}</th>
+                      <th class="pb-2 text-end font-medium">{{ t('crmReports.firstResponseMedian') }}</th>
+                      <th class="pb-2 text-end font-medium">{{ t('crmReports.firstResponseP90') }}</th>
+                      <th class="pb-2 text-end font-medium">{{ t('crmReports.resolutionMedian') }}</th>
+                      <th class="pb-2 text-end font-medium">{{ t('crmReports.reopened') }}</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y">
                     <tr v-for="row in agents.rows" :key="row.user_id">
                       <td class="py-1.5">{{ row.name }}</td>
-                      <td class="py-1.5 text-right tabular-nums">{{ row.handled }}</td>
-                      <td class="py-1.5 text-right tabular-nums">
+                      <td class="py-1.5 text-end tabular-nums">{{ row.handled }}</td>
+                      <td class="py-1.5 text-end tabular-nums">
                         {{ duration(row.first_response_median_seconds) }}
                       </td>
-                      <td class="py-1.5 text-right tabular-nums">
+                      <td class="py-1.5 text-end tabular-nums">
                         {{ duration(row.first_response_p90_seconds) }}
                       </td>
-                      <td class="py-1.5 text-right tabular-nums">
+                      <td class="py-1.5 text-end tabular-nums">
                         {{ duration(row.resolution_median_seconds) }}
                       </td>
-                      <td class="py-1.5 text-right tabular-nums">{{ percent(row.reopened_rate) }}</td>
+                      <td class="py-1.5 text-end tabular-nums">{{ percent(row.reopened_rate) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -387,7 +379,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.tasksByAgent') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('tasks-by-agent')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -396,29 +388,29 @@ function sourceLabel(source: string): string {
               {{ t('crmReports.noTaskData') }}
             </p>
             <table v-else class="w-full text-sm">
-              <thead class="text-left text-xs text-muted-foreground">
+              <thead class="text-start text-xs text-muted-foreground">
                 <tr>
                   <th class="pb-2 font-medium">{{ t('crmReports.agent') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.open') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.overdue') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.dueToday') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.completed') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.onTime') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.open') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.overdue') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.dueToday') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.completed') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.onTime') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
                 <tr v-for="row in tasks" :key="row.user_id">
                   <td class="py-1.5">{{ row.name }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.open }}</td>
-                  <td class="py-1.5 text-right tabular-nums">
+                  <td class="py-1.5 text-end tabular-nums">{{ row.open }}</td>
+                  <td class="py-1.5 text-end tabular-nums">
                     <Badge v-if="row.overdue > 0" variant="destructive" class="px-1.5 py-0">
                       {{ row.overdue }}
                     </Badge>
                     <span v-else>0</span>
                   </td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.due_today }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.completed }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ percent(row.on_time_rate) }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.due_today }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.completed }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ percent(row.on_time_rate) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -432,7 +424,7 @@ function sourceLabel(source: string): string {
           <CardHeader class="flex-row items-center justify-between space-y-0">
             <CardTitle class="text-base">{{ t('crmReports.pipelineFunnel') }}</CardTitle>
             <Button v-if="canExport" variant="ghost" size="sm" @click="download('pipeline-funnel')">
-              <Download class="mr-1.5 h-4 w-4" />
+              <Download class="me-1.5 h-4 w-4" />
               {{ t('crmReports.export') }}
             </Button>
           </CardHeader>
@@ -440,7 +432,7 @@ function sourceLabel(source: string): string {
             <div class="flex flex-wrap items-center gap-4 text-sm">
               <span>
                 <span class="text-muted-foreground">{{ t('crmReports.winRate') }}:</span>
-                <strong class="ml-1 tabular-nums">{{ percent(pipeline?.win_rate || 0) }}</strong>
+                <strong class="ms-1 tabular-nums">{{ percent(pipeline?.win_rate || 0) }}</strong>
               </span>
               <span class="text-muted-foreground">
                 {{ t('crmReports.wonLost', { won: pipeline?.won || 0, lost: pipeline?.lost || 0 }) }}
@@ -453,10 +445,10 @@ function sourceLabel(source: string): string {
                 <span>{{ step.label }}</span>
                 <span class="tabular-nums">
                   {{ step.reached }}
-                  <span v-if="index > 0" class="ml-2 text-xs text-muted-foreground">
+                  <span v-if="index > 0" class="ms-2 text-xs text-muted-foreground">
                     {{ percent(step.conversion) }}
                   </span>
-                  <span v-if="step.median_days_from_previous" class="ml-2 text-xs text-muted-foreground">
+                  <span v-if="step.median_days_from_previous" class="ms-2 text-xs text-muted-foreground">
                     {{ t('crmReports.medianDays', { days: step.median_days_from_previous.toFixed(1) }) }}
                   </span>
                 </span>
@@ -475,8 +467,8 @@ function sourceLabel(source: string): string {
               <tbody class="divide-y">
                 <tr v-for="row in pipeline.lost_reasons" :key="row.reason">
                   <td class="py-1.5">{{ row.reason }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.count }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ money(row.value) }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.count }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ money(row.value) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -487,20 +479,20 @@ function sourceLabel(source: string): string {
           <CardHeader><CardTitle class="text-base">{{ t('crmReports.forecast') }}</CardTitle></CardHeader>
           <CardContent class="space-y-3">
             <table class="w-full text-sm">
-              <thead class="text-left text-xs text-muted-foreground">
+              <thead class="text-start text-xs text-muted-foreground">
                 <tr>
                   <th class="pb-2 font-medium">{{ t('crmReports.month') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.deals') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.value') }}</th>
-                  <th class="pb-2 text-right font-medium">{{ t('crmReports.weighted') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.deals') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.value') }}</th>
+                  <th class="pb-2 text-end font-medium">{{ t('crmReports.weighted') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
                 <tr v-for="row in forecast.months" :key="row.month">
                   <td class="py-1.5">{{ row.month }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ row.deals }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ money(row.value) }}</td>
-                  <td class="py-1.5 text-right tabular-nums">{{ money(row.weighted_value) }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ row.deals }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ money(row.value) }}</td>
+                  <td class="py-1.5 text-end tabular-nums">{{ money(row.weighted_value) }}</td>
                 </tr>
               </tbody>
             </table>

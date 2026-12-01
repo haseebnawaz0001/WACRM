@@ -46,7 +46,7 @@ const showTile = computed(() => !['table', 'shortcuts'].includes(props.widget.di
   <div
     class="group relative flex h-full flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.04] p-5 transition-colors card-depth hover:bg-white/[0.06] light:border-gray-200 light:bg-white light:hover:bg-gray-50"
   >
-    <div v-if="dragMode" class="widget-drag-handle absolute left-1.5 top-1.5 z-10 cursor-grab text-white/25 active:cursor-grabbing light:text-gray-300">
+    <div v-if="dragMode" class="widget-drag-handle absolute start-1.5 top-1.5 z-10 cursor-grab text-white/25 active:cursor-grabbing light:text-gray-300">
       <GripVertical class="h-4 w-4" />
     </div>
 

@@ -48,8 +48,8 @@ import {
   Users, Bookmark, Send, Download, RefreshCw, Pencil
 } from 'lucide-vue-next'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
-import { unwrapListResponse, unwrapItemResponse, getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { unwrapListResponse, unwrapItemResponse, getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -100,9 +100,10 @@ const {
       limit: q.limit,
       include: ['fields', 'unread']
     })
+    const data = unwrapResponse<{ contacts?: ContactSearchRow[]; total?: number } | null>(response)
     return {
-      items: response.data?.data?.contacts ?? [],
-      total: response.data?.data?.total ?? 0
+      items: data?.contacts ?? [],
+      total: data?.total ?? 0
     }
   },
   onError: () => toast.error(t('common.failedLoad', { resource: t('resources.contacts') }))
@@ -176,8 +177,7 @@ async function refreshSegmentCount() {
   const segment = activeSegment.value
   if (!segment) return
   try {
-    const { data: envelope } = await segmentsService.count(segment.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.count(segment.id))
     segment.contact_count = data.count
     segment.counted_at = new Date().toISOString()
   } catch {
@@ -318,9 +318,9 @@ async function loadFieldMetadata() {
       contactFieldsService.list(),
       contactsService.filterFields()
     ])
-    const all: ContactField[] = fieldsRes.data?.data?.fields ?? []
+    const all = unwrapResponse<{ fields?: ContactField[] } | null>(fieldsRes)?.fields ?? []
     listFields.value = all.filter((f) => f.show_in_list && !f.archived_at)
-    filterFields.value = filtersRes.data?.data?.fields ?? []
+    filterFields.value = unwrapResponse<{ fields?: FilterFieldInfo[] } | null>(filtersRes)?.fields ?? []
   } catch {
     // The list is still usable without field columns or a filter builder, so
     // this degrades rather than blocking the page.
@@ -349,15 +349,15 @@ onMounted(async () => {
     >
       <template #actions>
         <Button variant="outline" size="sm" @click="showFilters = !showFilters">
-          <SlidersHorizontal class="h-4 w-4 mr-2" />
+          <SlidersHorizontal class="h-4 w-4 me-2" />
           {{ $t('filters.title') }}
-          <Badge v-if="activeFilterCount" variant="secondary" class="ml-2 h-5 px-1.5 text-xs">
+          <Badge v-if="activeFilterCount" variant="secondary" class="ms-2 h-5 px-1.5 text-xs">
             {{ activeFilterCount }}
           </Badge>
         </Button>
         <RouterLink v-if="canManageFields" to="/settings/contact-fields">
           <Button variant="outline" size="sm">
-            <ListChecks class="h-4 w-4 mr-2" />{{ $t('contactFields.title') }}
+            <ListChecks class="h-4 w-4 me-2" />{{ $t('contactFields.title') }}
           </Button>
         </RouterLink>
 
@@ -365,10 +365,10 @@ onMounted(async () => {
              lived on the Settings page that this replaced, and a Contacts
              module you cannot add a contact to is not the Contacts module. -->
         <Button v-if="canImportExport" variant="outline" size="sm" @click="importExportOpen = true">
-          <ArrowDownUp class="h-4 w-4 mr-2" />{{ $t('importExport.title') }}
+          <ArrowDownUp class="h-4 w-4 me-2" />{{ $t('importExport.title') }}
         </Button>
         <Button v-if="canWrite" size="sm" @click="createOpen = true">
-          <Plus class="h-4 w-4 mr-2" />{{ $t('contacts.addContact') }}
+          <Plus class="h-4 w-4 me-2" />{{ $t('contacts.addContact') }}
         </Button>
       </template>
     </PageHeader>
@@ -401,7 +401,7 @@ onMounted(async () => {
             size="sm"
             @click="selectSegment('')"
           >
-            <Users class="h-3.5 w-3.5 mr-1.5" />{{ $t('contacts.allContacts') }}
+            <Users class="h-3.5 w-3.5 me-1.5" />{{ $t('contacts.allContacts') }}
           </Button>
           <Button
             v-for="segment in segments"
@@ -410,9 +410,9 @@ onMounted(async () => {
             size="sm"
             @click="selectSegment(segment.id)"
           >
-            <Bookmark class="h-3.5 w-3.5 mr-1.5" />
+            <Bookmark class="h-3.5 w-3.5 me-1.5" />
             {{ segment.name }}
-            <Badge variant="outline" class="ml-2 h-5 px-1.5 text-xs">
+            <Badge variant="outline" class="ms-2 h-5 px-1.5 text-xs">
               {{ segment.contact_count ?? '—' }}
             </Badge>
           </Button>
@@ -432,17 +432,17 @@ onMounted(async () => {
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <Button variant="ghost" size="sm" @click="refreshSegmentCount">
-                <RefreshCw class="h-3.5 w-3.5 mr-1.5" />{{ $t('segments.recount') }}
+                <RefreshCw class="h-3.5 w-3.5 me-1.5" />{{ $t('segments.recount') }}
               </Button>
               <Button variant="outline" size="sm" @click="exportSegment">
-                <Download class="h-3.5 w-3.5 mr-1.5" />{{ $t('common.export') }}
+                <Download class="h-3.5 w-3.5 me-1.5" />{{ $t('common.export') }}
               </Button>
               <Button v-if="canSendCampaigns" size="sm" @click="sendCampaign">
-                <Send class="h-3.5 w-3.5 mr-1.5" />{{ $t('segments.sendCampaign') }}
+                <Send class="h-3.5 w-3.5 me-1.5" />{{ $t('segments.sendCampaign') }}
               </Button>
               <RouterLink to="/segments">
                 <Button variant="ghost" size="sm">
-                  <Pencil class="h-3.5 w-3.5 mr-1.5" />{{ $t('common.edit') }}
+                  <Pencil class="h-3.5 w-3.5 me-1.5" />{{ $t('common.edit') }}
                 </Button>
               </RouterLink>
             </div>
@@ -454,7 +454,7 @@ onMounted(async () => {
           <div class="flex items-center gap-2">
             <Button size="sm" @click="applyFilters">{{ $t('filters.apply') }}</Button>
             <Button v-if="activeFilterCount" variant="ghost" size="sm" @click="clearFilters">
-              <X class="h-3.5 w-3.5 mr-1" />{{ $t('filters.clear') }}
+              <X class="h-3.5 w-3.5 me-1" />{{ $t('filters.clear') }}
             </Button>
           </div>
         </div>

@@ -131,7 +131,7 @@ function colorOf(name: string) {
               {{ placeholder ?? t('contacts.selectTags') }}
             </span>
             <span v-else>{{ modelValue.length }} {{ t('contacts.tagsSelected') }}</span>
-            <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            <ChevronsUpDown class="ms-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
           </slot>
         </PopoverTrigger>
@@ -171,7 +171,7 @@ function colorOf(name: string) {
         <button
           v-if="!disabled && !readonly"
           type="button"
-          class="ml-1 rounded-full p-0.5 transition-colors hover:bg-black/10 dark:hover:bg-white/10"
+          class="ms-1 rounded-full p-0.5 transition-colors hover:bg-black/10 dark:hover:bg-white/10"
           :disabled="busy"
           :aria-label="t('contacts.removeTag')"
           @click.stop="remove(name)"

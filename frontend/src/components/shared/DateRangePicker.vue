@@ -62,7 +62,7 @@ const { t } = useI18n()
   >
     <PopoverTrigger as-child>
       <Button variant="outline" size="sm">
-        <CalendarIcon class="h-4 w-4 mr-1" />
+        <CalendarIcon class="h-4 w-4 me-1" />
         {{ formatDateRangeDisplay || t('common.select') }}
       </Button>
     </PopoverTrigger>

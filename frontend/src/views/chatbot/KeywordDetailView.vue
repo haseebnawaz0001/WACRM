@@ -41,7 +41,7 @@ import {
   Save,
   Plus,
 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { automationsService } from '@/services/api'
 import CrmActionList from '@/components/crmactions/CrmActionList.vue'
 import type { CrmActionSpec } from '@/components/crmactions/schema'
@@ -94,7 +94,8 @@ async function loadKeyword() {
   isNotFound.value = false
   try {
     const response = await chatbotService.getKeyword(keywordId.value)
-    const data = (response.data as any).data?.rule || (response.data as any).data || response.data
+    const payload = unwrapResponse<Record<string, any> & { rule?: Record<string, any> }>(response)
+    const data = payload?.rule || payload
     keyword.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -175,7 +176,8 @@ async function save() {
 
     if (isNew.value) {
       const response = await chatbotService.createKeyword(data)
-      const created = (response.data as any).data?.rule || (response.data as any).data || response.data
+      const body = unwrapResponse<{ id: string; rule?: { id: string } }>(response)
+      const created = body?.rule || body
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.KeywordRule', 'Keyword Rule') }))
       router.replace(`/chatbot/keywords/${created.id}`)
@@ -217,8 +219,8 @@ const availableActionTypes = ref<string[]>([])
 
 onMounted(async () => {
   automationsService.catalog()
-    .then(({ data }) => {
-      availableActionTypes.value = ((data as any)?.data ?? data)?.actions || []
+    .then((response) => {
+      availableActionTypes.value = unwrapResponse<{ actions?: string[] } | null>(response)?.actions || []
     })
     .catch(() => { availableActionTypes.value = [] })
 
@@ -245,10 +247,10 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
         <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>
@@ -323,7 +325,7 @@ onMounted(async () => {
               @click="addButton"
               :disabled="form.buttons.length >= 10"
             >
-              <Plus class="h-3 w-3 mr-1" />
+              <Plus class="h-3 w-3 me-1" />
               {{ $t('keywords.addButton', 'Add Button') }}
             </Button>
           </div>

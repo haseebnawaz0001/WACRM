@@ -2,10 +2,10 @@
 import { ref, watch, onMounted, onUnmounted, nextTick, computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useContactsStore, type Message } from '@/stores/contacts'
+import { useContactsStore, type Message, type Reaction } from '@/stores/contacts'
 import { useAuthStore } from '@/stores/auth'
 import { useUsersStore } from '@/stores/users'
-import { useTransfersStore } from '@/stores/transfers'
+import { useTransfersStore, type AgentTransfer } from '@/stores/transfers'
 import { wsService } from '@/services/websocket'
 import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, timelineService, tasksService, inboxService, contactFieldsService, dealsService, type CustomAction, type ActionResult, type CannedResponse, type TimelineItem, type ContactField, type InboxRow, type InboxCounts } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
@@ -105,6 +105,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { formatDate, formatTime, dayKey } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 /**
@@ -155,12 +156,11 @@ async function fetchQueue() {
   if (!isQueueView.value) return
   isQueueLoading.value = true
   try {
-    const { data: envelope } = await inboxService.list({
+    const data = unwrapResponse<{ conversations?: InboxRow[] }>(await inboxService.list({
       view: listView.value,
       status: queueStatus.value || undefined,
       limit: 100
-    })
-    const data = (envelope as any)?.data ?? envelope
+    }))
     queueRows.value = data.conversations || []
   } catch {
     queueRows.value = []
@@ -171,8 +171,7 @@ async function fetchQueue() {
 
 async function fetchQueueCounts() {
   try {
-    const { data: envelope } = await inboxService.counts()
-    queueCounts.value = ((envelope as any)?.data ?? envelope) as InboxCounts
+    queueCounts.value = unwrapResponse<InboxCounts>(await inboxService.counts())
   } catch {
     queueCounts.value = null
   }
@@ -311,7 +310,7 @@ function snoozeNextMonday(hour: number) {
 }
 
 function presetTime(at: Date) {
-  return at.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  return formatDate(at, 'weekdayTime')
 }
 
 async function applySnooze(until: Date) {
@@ -351,13 +350,13 @@ async function pickNext() {
   if (isPicking.value) return
   isPicking.value = true
   try {
-    const { data: envelope } = await chatbotService.pickNextTransfer()
-    const picked = ((envelope as any)?.data ?? envelope)?.transfer
+    const picked = unwrapResponse<{ transfer?: AgentTransfer } | null>(await chatbotService.pickNextTransfer())?.transfer
     let contactId: string | undefined = picked?.contact_id
 
     if (!contactId) {
-      const { data: listEnvelope } = await inboxService.list({ view: 'unassigned', sort: 'waiting', limit: 1 })
-      const waiting = (((listEnvelope as any)?.data ?? listEnvelope)?.conversations || []) as InboxRow[]
+      const waiting = unwrapResponse<{ conversations?: InboxRow[] } | null>(
+        await inboxService.list({ view: 'unassigned', sort: 'waiting', limit: 1 }),
+      )?.conversations || []
       const next = waiting.find(r => !r.assignee_id)
       if (!next) {
         toast.info(t('inbox.queueEmpty'))
@@ -952,7 +951,7 @@ function getActionIcon(iconName: string) {
 async function fetchCustomActions() {
   try {
     const response = await customActionsService.list()
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ custom_actions?: CustomAction[] }>(response)
     customActions.value = (data.custom_actions || []).filter((a: CustomAction) => a.is_active)
   } catch (error) {
     // Silently fail - custom actions are optional
@@ -977,7 +976,7 @@ async function executeCustomAction(action: CustomAction) {
   executingActionId.value = action.id
   try {
     const response = await customActionsService.execute(action.id, contactsStore.currentContact.id)
-    let result: ActionResult = (response.data as any).data || response.data
+    let result = unwrapResponse<ActionResult>(response)
 
     // JavaScript actions are now executed server-side via goja.
     // The response already contains structured result fields (toast, clipboard, redirect_url, message).
@@ -1022,7 +1021,7 @@ async function executeCustomAction(action: CustomAction) {
       toast.error(result.message || t('chat.actionFailed'))
     }
   } catch (error: any) {
-    const message = error.response?.data?.message || 'Failed to execute action'
+    const message = error.response?.data?.message || t('chat.actionFailed')
     toast.error(message)
   } finally {
     executingActionId.value = null
@@ -1088,7 +1087,7 @@ onMounted(async () => {
   // Fetch org-level WhatsApp accounts for account tabs
   try {
     const res = await accountsService.list()
-    orgAccounts.value = res.data.data?.accounts || []
+    orgAccounts.value = unwrapResponse<{ accounts?: any[] }>(res)?.accounts || []
   } catch {
     orgAccounts.value = []
   }
@@ -1230,7 +1229,7 @@ async function selectContact(id: string) {
   // currently-loaded (paginated) list — fall back to fetching it directly.
   let contact = contactsStore.contacts.find(c => c.id === id)
   if (!contact) {
-    contact = await contactsStore.fetchContact(id)
+    contact = (await contactsStore.fetchContact(id)) ?? undefined
     if (stale()) return
   }
   if (contact) {
@@ -1328,7 +1327,7 @@ async function selectContact(id: string) {
       contactsService.getSessionData(id).catch(() => null)
     ])
     if (sessionResult) {
-      contactSessionData.value = sessionResult.data.data || sessionResult.data
+      contactSessionData.value = unwrapResponse<any>(sessionResult)
       if (contactSessionData.value?.panel_config?.sections?.length > 0) {
         isInfoPanelOpen.value = true
       }
@@ -1622,11 +1621,13 @@ async function resolveCannedOnServer(response: CannedResponse) {
   if (!contactId) return
 
   try {
-    const { data } = await cannedResponsesService.resolve(response.id, { contact_id: contactId })
+    const resolved = unwrapResponse<{ content: string; buttons?: Record<string, any>[] }>(
+      await cannedResponsesService.resolve(response.id, { contact_id: contactId }),
+    )
     // Guard against a slow answer for a response the agent has since changed
     // away from, which would otherwise overwrite the newer preview.
     if (selectedCannedResponse.value?.id !== response.id) return
-    cannedResolved.value = (data as any)?.data ?? data
+    cannedResolved.value = resolved
   } catch {
     cannedResolved.value = null
   }
@@ -1910,7 +1911,7 @@ async function sendReaction(messageId: string, emoji: string) {
       emoji
     )
     // Update will come via WebSocket, but we can update locally for immediate feedback
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ reactions: Reaction[] }>(response)
     contactsStore.updateMessageReactions(messageId, data.reactions)
   } catch (error) {
     toast.error(t('chat.reactionFailed'))
@@ -2068,49 +2069,37 @@ function getMessageStatusClass(status: string) {
 }
 
 function formatMessageTime(dateStr: string) {
-  const date = new Date(dateStr)
-  return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+  return formatTime(dateStr)
 }
 
 function formatContactTime(dateStr?: string) {
   if (!dateStr) return ''
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000)
+  const diffDays = daysAgo(dateStr)
+  if (diffDays === 0) return formatTime(dateStr)
+  if (diffDays === 1) return t('chat.yesterday')
+  if (diffDays < 7) return formatDate(dateStr, 'weekday')
+  return formatDate(dateStr, 'dayMonth')
+}
 
-  if (diffDays === 0) {
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-  } else if (diffDays === 1) {
-    return 'Yesterday'
-  } else if (diffDays < 7) {
-    return date.toLocaleDateString('en-US', { weekday: 'short' })
-  }
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+/** daysAgo counts calendar days in the org's zone, not 24-hour spans. */
+function daysAgo(dateStr: string): number {
+  const then = Date.parse(dayKey(dateStr))
+  const today = Date.parse(dayKey(new Date()))
+  return Math.round((today - then) / 86400000)
 }
 
 function getDateLabel(dateStr: string): string {
-  const date = new Date(dateStr)
-  const now = new Date()
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const messageDate = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  const diffDays = Math.floor((today.getTime() - messageDate.getTime()) / 86400000)
-
-  if (diffDays === 0) {
-    return 'Today'
-  } else if (diffDays === 1) {
-    return 'Yesterday'
-  }
-  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  const diffDays = daysAgo(dateStr)
+  if (diffDays === 0) return t('chat.today')
+  if (diffDays === 1) return t('chat.yesterday')
+  return formatDate(dateStr, 'long')
 }
 
 function shouldShowDateSeparator(index: number): boolean {
   const messages = contactsStore.messages
   if (index === 0) return true
 
-  const currentDate = new Date(messages[index].created_at)
-  const prevDate = new Date(messages[index - 1].created_at)
-
-  return currentDate.toDateString() !== prevDate.toDateString()
+  return dayKey(messages[index].created_at) !== dayKey(messages[index - 1].created_at)
 }
 
 function getMessageContent(message: Message): string {
@@ -2242,7 +2231,7 @@ function getCTAUrlData(message: Message): CTAUrlData | null {
   return {
     type: 'cta_url',
     body: message.interactive_data.body || '',
-    button_text: (message.interactive_data as any).button_text || 'Open',
+    button_text: (message.interactive_data as any).button_text || t('chat.defaultOpenButton'),
     url: (message.interactive_data as any).url || ''
   }
 }
@@ -2260,7 +2249,7 @@ function getVoiceCallData(message: Message): VoiceCallData | null {
     return null
   }
   return {
-    display_text: (message.interactive_data as any).display_text || 'Call',
+    display_text: (message.interactive_data as any).display_text || t('chat.defaultCallButton'),
     ttl_minutes: (message.interactive_data as any).ttl_minutes,
   }
 }
@@ -2272,7 +2261,7 @@ function getFlowButtonText(message: Message): string | null {
   if (!message.interactive_data) {
     return null
   }
-  return (message.interactive_data as any).button_text || 'Open'
+  return (message.interactive_data as any).button_text || t('chat.defaultOpenButton')
 }
 
 function isMediaMessage(message: Message): boolean {
@@ -2442,7 +2431,7 @@ async function sendMediaMessage() {
     <!-- Contacts List (on mobile it takes the full width until a conversation is open) -->
     <div
       :class="[
-        'w-full md:w-80 shrink-0 border-r border-white/[0.08] light:border-gray-200 flex-col bg-[#0a0a0b] light:bg-white',
+        'w-full md:w-80 shrink-0 border-e border-white/[0.08] light:border-gray-200 flex-col bg-[#0a0a0b] light:bg-white',
         contactsStore.currentContact ? 'hidden md:flex' : 'flex'
       ]"
     >
@@ -2450,12 +2439,12 @@ async function sendMediaMessage() {
       <div class="border-b border-white/[0.08] light:border-gray-200">
         <div class="flex h-16 items-center gap-1.5 px-3">
           <div class="relative flex-1">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/50 light:text-gray-500" aria-hidden="true" />
+            <Search class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/50 light:text-gray-500" aria-hidden="true" />
             <Input
               v-model="contactsStore.searchQuery"
               :placeholder="(isQueueView ? $t('inbox.searchConversations') : $t('chat.searchContacts')) + '…'"
               :aria-label="isQueueView ? $t('inbox.searchConversations') : $t('chat.searchContacts')"
-              class="pl-8 h-8 text-sm bg-white/[0.04] border-white/[0.1] text-white placeholder:text-white/50 light:bg-gray-50 light:border-gray-200 light:text-gray-900 light:placeholder:text-gray-500"
+              class="ps-8 h-8 text-sm bg-white/[0.04] border-white/[0.1] text-white placeholder:text-white/50 light:bg-gray-50 light:border-gray-200 light:text-gray-900 light:placeholder:text-gray-500"
             />
           </div>
           <!-- Add Contact -->
@@ -2493,7 +2482,7 @@ async function sendMediaMessage() {
                 }"
               >
                 <Filter class="h-4 w-4" />
-                <span v-if="count > 0" class="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
+                <span v-if="count > 0" class="absolute -top-1 -end-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
                   {{ count }}
                 </span>
               </Button>
@@ -2510,7 +2499,7 @@ async function sendMediaMessage() {
             @click="toggleTagFilter(tagName)"
           >
             {{ tagName }}
-            <X class="h-3 w-3 ml-1" />
+            <X class="h-3 w-3 ms-1" />
           </TagBadge>
         </div>
       </div>
@@ -2544,7 +2533,7 @@ async function sendMediaMessage() {
             {{ $t(`inbox.view${v.charAt(0).toUpperCase()}${v.slice(1)}`) }}
             <span
               v-if="queueCounts && (queueCounts as any)[v] > 0"
-              class="ml-1 tabular-nums text-white/50 light:text-gray-400"
+              class="ms-1 tabular-nums text-white/50 light:text-gray-400"
             >{{ (queueCounts as any)[v] }}</span>
           </button>
 
@@ -2557,7 +2546,7 @@ async function sendMediaMessage() {
               <button
                 type="button"
                 :class="[
-                  'sidebar-link ml-auto shrink-0 rounded-md p-1 transition-colors duration-150',
+                  'sidebar-link ms-auto shrink-0 rounded-md p-1 transition-colors duration-150',
                   listView === 'contacts'
                     ? 'bg-white/[0.08] text-white light:bg-gray-100 light:text-gray-900'
                     : 'text-white/50 hover:bg-white/[0.04] hover:text-white light:text-gray-500 light:hover:bg-gray-100/70 light:hover:text-gray-900'
@@ -2798,7 +2787,7 @@ async function sendMediaMessage() {
               :aria-label="$t('chat.backToConversations')"
               @click="router.push('/inbox')"
             >
-              <ArrowLeft class="h-4 w-4" />
+              <ArrowLeft class="h-4 w-4 rtl:rotate-180" />
             </Button>
             <Avatar class="max-sm:hidden h-8 w-8 shrink-0 ring-2 ring-white/[0.1] light:ring-gray-200">
               <AvatarImage :src="contactsStore.currentContact.avatar_url" />
@@ -2812,7 +2801,7 @@ async function sendMediaMessage() {
                   {{ contactsStore.currentContact.name || contactsStore.currentContact.phone_number }}
                 </p>
                 <Badge v-if="activeTransferId" class="text-[10px] h-5 bg-orange-500/20 text-orange-400 light:bg-orange-100 light:text-orange-700">
-                  Paused
+                  {{ t('chat.paused') }}
                 </Badge>
                 <Badge v-if="contactsStore.currentContact?.marketing_opt_out" class="text-[10px] h-5 bg-red-500/20 text-red-400 light:bg-red-100 light:text-red-700" :title="$t('chat.marketingOptOut')">
                   {{ $t('chat.marketingOptOut', 'Marketing Opt-out') }}
@@ -2877,7 +2866,7 @@ async function sendMediaMessage() {
                   <span
                     v-if="notesStore.notes.length > 0 && !isNotesPanelOpen"
                     id="notes-badge"
-                    class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
+                    class="absolute -top-0.5 -end-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
                   >
                     {{ notesStore.notes.length }}
                   </span>
@@ -2925,19 +2914,19 @@ async function sendMediaMessage() {
                 <DropdownMenuLabel>{{ $t('chat.contactOptions') }}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem v-if="canAssignContacts" @click="isAssignDialogOpen = true">
-                  <UserPlus class="mr-2 h-4 w-4" />
+                  <UserPlus class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.assignToAgent') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="!activeTransferId" @click="transferToAgent" :disabled="isTransferring">
-                  <UserX class="mr-2 h-4 w-4" />
+                  <UserX class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.transferToAgent') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="activeTransferId" @click="resumeChatbot" :disabled="isResuming">
-                  <Play class="mr-2 h-4 w-4" />
+                  <Play class="me-2 h-4 w-4" />
                   <span>{{ $t('chat.resumeChatbot') }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem @click="isInfoPanelOpen = !isInfoPanelOpen">
-                  <Info class="mr-2 h-4 w-4" />
+                  <Info class="me-2 h-4 w-4" />
                   <span>{{ isInfoPanelOpen ? $t('chat.hideContactDetails') : $t('chat.viewContactDetails') }}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -3061,7 +3050,7 @@ async function sendMediaMessage() {
                   @click="scrollToMessage(message.reply_to_message_id)"
                 >
                   <p class="font-medium">
-                    {{ message.reply_to_message.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || 'Customer') : 'You' }}
+                    {{ message.reply_to_message.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || t('chat.customer')) : t('chat.you') }}
                   </p>
                   <p class="truncate">
                     {{ getReplyPreviewContent(message) }}
@@ -3072,7 +3061,7 @@ async function sendMediaMessage() {
                   <img
                     v-if="message.media_mime_type?.startsWith('image/')"
                     :src="getMediaUrl(message)"
-                    alt="Template header"
+                    :alt="t('chat.templateHeaderImage')"
                     class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3086,11 +3075,11 @@ async function sendMediaMessage() {
                   <button
                     v-else-if="isPreviewableDocument(message)"
                     type="button"
-                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
+                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-start w-full"
                     @click="openMediaPreview(message)"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || t('chat.document') }}</span>
                   </button>
                   <a
                     v-else
@@ -3099,14 +3088,14 @@ async function sendMediaMessage() {
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || t('chat.document') }}</span>
                   </a>
                 </div>
                 <!-- Image message -->
                 <div v-else-if="message.message_type === 'image' && message.media_url" class="mb-2">
                   <img
                     :src="getMediaUrl(message)"
-                    :alt="message.content?.body || 'Image'"
+                    :alt="message.content?.body || t('chat.image')"
                     class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3116,7 +3105,7 @@ async function sendMediaMessage() {
                 <div v-else-if="message.message_type === 'sticker' && message.media_url" class="mb-2">
                   <img
                     :src="getMediaUrl(message)"
-                    alt="Sticker"
+                    :alt="t('chat.sticker')"
                     class="max-w-[128px] max-h-[128px] cursor-pointer"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3145,12 +3134,12 @@ async function sendMediaMessage() {
                   <button
                     v-if="isPreviewableDocument(message)"
                     type="button"
-                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
+                    class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-start w-full"
                     @click="openMediaPreview(message)"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
                     <span class="text-sm truncate max-w-[200px]">
-                      {{ message.media_filename || 'Document' }}
+                      {{ message.media_filename || t('chat.document') }}
                     </span>
                   </button>
                   <a
@@ -3161,7 +3150,7 @@ async function sendMediaMessage() {
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
                     <span class="text-sm truncate max-w-[200px]">
-                      {{ message.media_filename || 'Document' }}
+                      {{ message.media_filename || t('chat.document') }}
                     </span>
                   </a>
                 </div>
@@ -3180,7 +3169,7 @@ async function sendMediaMessage() {
                       <p v-if="getLocationData(message)?.name" class="text-sm font-medium truncate">
                         {{ getLocationData(message)?.name }}
                       </p>
-                      <p v-else class="text-sm font-medium">Location</p>
+                      <p v-else class="text-sm font-medium">{{ t('chat.location') }}</p>
                       <p v-if="getLocationData(message)?.address" class="text-xs text-muted-foreground truncate">
                         {{ getLocationData(message)?.address }}
                       </p>
@@ -3225,7 +3214,7 @@ async function sendMediaMessage() {
                 <!-- Text content (for text messages or captions) -->
                 <span v-else-if="getMessageContent(message)" class="whitespace-pre-wrap break-words">{{ getMessageContent(message) }}<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
                 <!-- Fallback for media without URL -->
-                <span v-else-if="isMediaMessage(message) && !message.media_url" class="text-muted-foreground italic">[{{ message.message_type.charAt(0).toUpperCase() + message.message_type.slice(1) }}]<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
+                <span v-else-if="isMediaMessage(message) && !message.media_url" class="text-muted-foreground italic">{{ t('chat.mediaUnavailable', { type: message.message_type.charAt(0).toUpperCase() + message.message_type.slice(1) }) }}<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
                 <!-- Interactive buttons - WhatsApp style -->
                 <div
                   v-if="getInteractiveButtons(message).length > 0"
@@ -3334,7 +3323,7 @@ async function sendMediaMessage() {
                 </span>
               </div>
               <!-- Action buttons for incoming messages -->
-              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ml-1">
+              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ms-1">
                 <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
                   <PopoverTrigger as-child>
                     <Button variant="ghost" size="icon" class="h-6 w-6">
@@ -3376,20 +3365,20 @@ async function sendMediaMessage() {
                   <PopoverContent side="top" align="end" class="w-56 p-1">
                     <p class="px-2 py-1.5 text-xs text-muted-foreground">{{ $t('chat.messageActions') }}</p>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createTaskFromMessage(message)"
                     >
                       {{ $t('chat.messageActionTask') }}
                     </button>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="noteAboutMessage(message)"
                     >
                       {{ $t('chat.messageActionNote') }}
                     </button>
                     <button
                       v-if="canSeeDealsFromChat"
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createDealFromMessage(message)"
                     >
                       {{ $t('chat.messageActionDeal') }}
@@ -3400,7 +3389,7 @@ async function sendMediaMessage() {
                       <button
                         v-for="field in messageActionFields"
                         :key="field.id"
-                        class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                        class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                         @click="copyMessageToField(message, field)"
                       >
                         {{ field.label }}
@@ -3410,7 +3399,7 @@ async function sendMediaMessage() {
                 </Popover>
               </div>
               <!-- Reply button for outgoing messages (shown on hover) -->
-              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ml-1">
+              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity self-center ms-1">
                 <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
                   <PopoverTrigger as-child>
                     <Button variant="ghost" size="icon" class="h-6 w-6">
@@ -3452,20 +3441,20 @@ async function sendMediaMessage() {
                   <PopoverContent side="top" align="end" class="w-56 p-1">
                     <p class="px-2 py-1.5 text-xs text-muted-foreground">{{ $t('chat.messageActions') }}</p>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createTaskFromMessage(message)"
                     >
                       {{ $t('chat.messageActionTask') }}
                     </button>
                     <button
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="noteAboutMessage(message)"
                     >
                       {{ $t('chat.messageActionNote') }}
                     </button>
                     <button
                       v-if="canSeeDealsFromChat"
-                      class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                      class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                       @click="createDealFromMessage(message)"
                     >
                       {{ $t('chat.messageActionDeal') }}
@@ -3476,7 +3465,7 @@ async function sendMediaMessage() {
                       <button
                         v-for="field in messageActionFields"
                         :key="field.id"
-                        class="w-full text-left px-2 py-1.5 text-sm rounded-md hover:bg-muted"
+                        class="w-full text-start px-2 py-1.5 text-sm rounded-md hover:bg-muted"
                         @click="copyMessageToField(message, field)"
                       >
                         {{ field.label }}
@@ -3491,7 +3480,7 @@ async function sendMediaMessage() {
                   class="h-6 w-6 text-destructive hover:text-destructive"
                   :disabled="retryingMessageId === message.id"
                   @click="retryMessage(message)"
-                  title="Retry sending"
+                  :title="t('chat.retrySending')"
                 >
                   <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
                   <RotateCw v-else class="h-3 w-3" />
@@ -3556,7 +3545,7 @@ async function sendMediaMessage() {
             <span v-if="command.takesText" class="font-mono text-white/30 light:text-gray-400"> …</span>
             — {{ $t(command.hint) }}
           </span>
-          <span class="text-[11px] text-white/30 light:text-gray-400 ml-auto">{{ $t('chat.commandEnter') }}</span>
+          <span class="text-[11px] text-white/30 light:text-gray-400 ms-auto">{{ $t('chat.commandEnter') }}</span>
         </div>
 
         <!-- Reply indicator -->
@@ -3566,7 +3555,7 @@ async function sendMediaMessage() {
         >
           <div class="flex-1 min-w-0">
             <p class="text-xs font-medium text-white/50 light:text-gray-500">
-              Replying to {{ contactsStore.replyingTo.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || 'Customer') : 'Yourself' }}
+              {{ t('chat.replyingToName', { name: contactsStore.replyingTo.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || t('chat.customer')) : t('chat.yourself') }) }}
             </p>
             <p class="text-sm truncate text-white/70 light:text-gray-700">
               {{ getMessageContent(contactsStore.replyingTo) || '[Media]' }}
@@ -3728,7 +3717,7 @@ async function sendMediaMessage() {
           </div>
           <div v-if="templatePreview" class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">{{ $t('chat.preview') }}</label>
-            <div class="chat-bubble chat-bubble-outgoing ml-auto" style="max-width: 100%;">
+            <div class="chat-bubble chat-bubble-outgoing ms-auto" style="max-width: 100%;">
               <img v-if="templateHeaderPreview" :src="templateHeaderPreview" class="rounded-lg mb-2 max-h-40 w-full object-cover" />
               <span class="whitespace-pre-wrap break-words text-sm">{{ templatePreview }}</span>
               <div
@@ -3749,7 +3738,7 @@ async function sendMediaMessage() {
         <div class="flex justify-end gap-2">
           <Button variant="outline" @click="templateDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button @click="sendTemplateMessage" :disabled="isSendingTemplate">
-            <Loader2 v-if="isSendingTemplate" class="h-4 w-4 mr-2 animate-spin" />
+            <Loader2 v-if="isSendingTemplate" class="h-4 w-4 me-2 animate-spin" />
             {{ $t('chat.send') }}
           </Button>
         </div>
@@ -3780,7 +3769,7 @@ async function sendMediaMessage() {
           </div>
           <div v-if="cannedPreview || cannedPreviewButtons.length" class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">{{ $t('chat.preview') }}</label>
-            <div id="canned-response-preview" class="chat-bubble chat-bubble-outgoing ml-auto" style="max-width: 100%;">
+            <div id="canned-response-preview" class="chat-bubble chat-bubble-outgoing ms-auto" style="max-width: 100%;">
               <span v-if="cannedPreview" class="whitespace-pre-wrap break-words text-sm">{{ cannedPreview }}</span>
               <PreviewButtonGroup
                 v-if="cannedPreviewButtons.length"
@@ -3793,7 +3782,7 @@ async function sendMediaMessage() {
         <div class="flex justify-end gap-2">
           <Button id="canned-response-cancel" variant="outline" @click="cannedDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button id="canned-response-send" :disabled="isSendingCanned" @click="sendCannedResponse">
-            <Loader2 v-if="isSendingCanned" class="h-4 w-4 mr-2 animate-spin" />
+            <Loader2 v-if="isSendingCanned" class="h-4 w-4 me-2 animate-spin" />
             {{ $t('chat.send') }}
           </Button>
         </div>
@@ -3813,11 +3802,11 @@ async function sendMediaMessage() {
         <div class="py-4 space-y-3">
           <!-- Search input -->
           <div class="relative">
-            <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search class="absolute start-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               v-model="assignSearchQuery"
               :placeholder="$t('chat.searchUsers') + '...'"
-              class="pl-9 h-9"
+              class="ps-9 h-9"
             />
           </div>
           <Button
@@ -3826,7 +3815,7 @@ async function sendMediaMessage() {
             class="w-full justify-start"
             @click="assignContactToUser(null); isAssignDialogOpen = false"
           >
-            <UserMinus class="mr-2 h-4 w-4" />
+            <UserMinus class="me-2 h-4 w-4" />
             {{ $t('chat.unassignContact') }}
           </Button>
           <Separator />
@@ -3839,13 +3828,13 @@ async function sendMediaMessage() {
                 class="w-full justify-start"
                 @click="assignContactToUser(user.id); isAssignDialogOpen = false"
               >
-                <User class="mr-2 h-4 w-4" />
+                <User class="me-2 h-4 w-4" />
                 <span>{{ user.full_name }}</span>
                 <Check
                   v-if="contactsStore.currentContact?.assigned_user_id === user.id"
-                  class="ml-auto h-4 w-4 text-primary"
+                  class="ms-auto h-4 w-4 text-primary"
                 />
-                <Badge v-else variant="outline" class="ml-auto text-xs">
+                <Badge v-else variant="outline" class="ms-auto text-xs">
                   {{ user.role?.name }}
                 </Badge>
               </Button>
@@ -3939,7 +3928,7 @@ async function sendMediaMessage() {
               <div>
                 <p class="font-medium text-sm truncate max-w-[200px]">{{ selectedFile.name }}</p>
                 <p class="text-xs text-muted-foreground">
-                  {{ (selectedFile.size / 1024).toFixed(1) }} KB
+                  {{ t('common.sizeKb', { size: (selectedFile.size / 1024).toFixed(1) }) }}
                 </p>
               </div>
             </div>
@@ -3961,7 +3950,7 @@ async function sendMediaMessage() {
               {{ $t('common.cancel') }}
             </Button>
             <Button @click="sendMediaMessage" :disabled="isUploadingMedia">
-              <Send v-if="!isUploadingMedia" class="mr-2 h-4 w-4" />
+              <Send v-if="!isUploadingMedia" class="me-2 h-4 w-4" />
               <span v-if="isUploadingMedia">{{ $t('chat.sending') }}...</span>
               <span v-else>{{ $t('chat.send') }}</span>
             </Button>

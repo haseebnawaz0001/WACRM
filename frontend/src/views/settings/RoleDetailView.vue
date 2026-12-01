@@ -176,10 +176,10 @@ onMounted(async () => {
             size="sm"
             @click="deleteDialogOpen = true"
           >
-            <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+            <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
           </Button>
           <Button v-if="canEditForm && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-            <Save class="h-4 w-4 mr-1" />
+            <Save class="h-4 w-4 me-1" />
             {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
           </Button>
         </div>
@@ -192,10 +192,10 @@ onMounted(async () => {
             <CardTitle class="text-sm font-medium">{{ $t('teams.details', 'Details') }}</CardTitle>
             <div class="flex items-center gap-2">
               <Badge v-if="isSystem" variant="secondary">
-                <Lock class="h-3 w-3 mr-1" />{{ $t('roles.system') }}
+                <Lock class="h-3 w-3 me-1" />{{ $t('roles.system') }}
               </Badge>
               <Badge v-if="role?.is_default" variant="outline">
-                <Star class="h-3 w-3 mr-1" />{{ $t('roles.default') }}
+                <Star class="h-3 w-3 me-1" />{{ $t('roles.default') }}
               </Badge>
             </div>
           </div>

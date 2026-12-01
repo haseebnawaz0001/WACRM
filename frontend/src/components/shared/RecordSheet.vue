@@ -61,7 +61,7 @@ const { t } = useI18n()
                  be visible without hunting for it. -->
             <Button v-if="fullPageTo" as-child variant="ghost" size="sm">
               <RouterLink :to="fullPageTo">
-                <ExternalLink class="mr-1.5 h-3.5 w-3.5" />
+                <ExternalLink class="me-1.5 h-3.5 w-3.5" />
                 {{ t('common.openFullPage') }}
               </RouterLink>
             </Button>

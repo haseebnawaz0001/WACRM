@@ -16,8 +16,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, ConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Zap, Loader2, Globe, Webhook, Code, Ticket, User, BarChart, Link, Phone, Mail, FileText, ExternalLink } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
@@ -75,8 +75,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: CustomAction[] = data.custom_actions || []
+    const data = unwrapResponse<{ custom_actions?: CustomAction[]; total?: number }>(response)
+    const items = data.custom_actions || []
     return { items, total: data.total ?? items.length }
   },
   onError: (e) => toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.customActions') })))
@@ -179,7 +179,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('customActions.title')" :description="$t('customActions.subtitle')" :icon="Zap">
       <template #actions>
-        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('customActions.addAction') }}</Button>
+        <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('customActions.addAction') }}</Button>
       </template>
     </PageHeader>
 
@@ -202,7 +202,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable :items="actions" :columns="columns" :is-loading="isLoading" :empty-icon="Zap" :empty-title="searchQuery ? $t('customActions.noMatchingActions') : $t('customActions.noActionsYet')" :empty-description="searchQuery ? $t('customActions.noMatchingActionsDesc') : $t('customActions.noActionsYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" item-name="actions" @page-change="handlePageChange">
+              <DataTable :items="actions" :columns="columns" :is-loading="isLoading" :empty-icon="Zap" :empty-title="searchQuery ? $t('customActions.noMatchingActions') : $t('customActions.noActionsYet')" :empty-description="searchQuery ? $t('customActions.noMatchingActionsDesc') : $t('customActions.noActionsYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" :item-name="$t('resources.customActions')" @page-change="handlePageChange">
                 <template #cell-icon="{ item: action }"><component :is="getIconComponent(action.icon)" class="h-5 w-5 text-muted-foreground" /></template>
                 <template #cell-name="{ item: action }"><span class="font-medium">{{ action.name }}</span></template>
                 <template #cell-type="{ item: action }"><Badge :variant="getActionTypeBadge(action.action_type).variant">{{ getActionTypeBadge(action.action_type).label }}</Badge></template>
@@ -218,7 +218,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
                   </div>
                 </template>
                 <template #empty-action>
-                  <Button variant="outline" size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('customActions.addAction') }}</Button>
+                  <Button variant="outline" size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 me-2" />{{ $t('customActions.addAction') }}</Button>
                 </template>
               </DataTable>
             </CardContent>
@@ -298,7 +298,7 @@ const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "p
         </div>
         <DialogFooter>
           <Button variant="outline" @click="isDialogOpen = false">{{ $t('common.cancel') }}</Button>
-          <Button @click="saveAction" :disabled="isSaving"><Loader2 v-if="isSaving" class="h-4 w-4 mr-2 animate-spin" />{{ isEditing ? $t('common.update') : $t('common.create') }}</Button>
+          <Button @click="saveAction" :disabled="isSaving"><Loader2 v-if="isSaving" class="h-4 w-4 me-2 animate-spin" />{{ isEditing ? $t('common.update') : $t('common.create') }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

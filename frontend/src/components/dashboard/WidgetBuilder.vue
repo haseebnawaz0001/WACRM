@@ -463,7 +463,7 @@ watch(() => props.open, open => {
   <Dialog :open="open" @update:open="v => emit('update:open', v)">
     <!-- A fixed height, so narrowing the list does not make the dialog jump. -->
     <DialogContent class="flex h-[min(780px,92vh)] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
-      <DialogHeader class="border-b border-white/[0.08] px-6 py-4 text-left light:border-gray-200">
+      <DialogHeader class="border-b border-white/[0.08] px-6 py-4 text-start light:border-gray-200">
         <DialogTitle>{{ widget ? t('dashboard.builder.titleEdit') : t('dashboard.builder.titleNew') }}</DialogTitle>
         <DialogDescription>{{ t('dashboard.builder.subtitle') }}</DialogDescription>
       </DialogHeader>
@@ -516,8 +516,8 @@ watch(() => props.open, open => {
               <!-- Choosing: find it by area or by name. -->
               <template v-else>
                 <div class="relative mt-3">
-                  <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input v-model="search" class="pl-9" :placeholder="t('dashboard.builder.searchPlaceholder')" :aria-label="t('dashboard.builder.searchPlaceholder')" />
+                  <Search class="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input v-model="search" class="ps-9" :placeholder="t('dashboard.builder.searchPlaceholder')" :aria-label="t('dashboard.builder.searchPlaceholder')" />
                 </div>
                 <div class="mt-3 flex flex-wrap gap-1.5" role="tablist" :aria-label="t('dashboard.builder.areas')">
                   <button
@@ -535,7 +535,7 @@ watch(() => props.open, open => {
                     @click="area = a"
                   >
                     {{ a === 'all' ? t('dashboard.builder.allAreas') : t(`dashboard.areas.${a}`) }}
-                    <span v-if="a !== 'all'" class="ml-0.5 tabular-nums opacity-60">{{ areaCount(a) }}</span>
+                    <span v-if="a !== 'all'" class="ms-0.5 tabular-nums opacity-60">{{ areaCount(a) }}</span>
                   </button>
                 </div>
 
@@ -552,7 +552,7 @@ watch(() => props.open, open => {
                     v-for="m in visibleMeasures"
                     :key="m.key"
                     type="button"
-                    class="group flex items-start gap-3 rounded-md border border-white/[0.08] p-3 text-left transition-colors hover:border-white/20 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 light:border-gray-200 light:hover:border-gray-300 light:hover:bg-gray-50"
+                    class="group flex items-start gap-3 rounded-md border border-white/[0.08] p-3 text-start transition-colors hover:border-white/20 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 light:border-gray-200 light:hover:border-gray-300 light:hover:bg-gray-50"
                     @click="chooseMeasure(m)"
                   >
                     <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-white/70 light:bg-gray-100 light:text-gray-600">
@@ -570,7 +570,7 @@ watch(() => props.open, open => {
                   <button
                     v-if="showLinksCard"
                     type="button"
-                    class="flex items-start gap-3 rounded-md border border-white/[0.08] p-3 text-left transition-colors hover:border-white/20 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 light:border-gray-200 light:hover:border-gray-300 light:hover:bg-gray-50"
+                    class="flex items-start gap-3 rounded-md border border-white/[0.08] p-3 text-start transition-colors hover:border-white/20 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 light:border-gray-200 light:hover:border-gray-300 light:hover:bg-gray-50"
                     @click="chooseLinks"
                   >
                     <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-white/70 light:bg-gray-100 light:text-gray-600">
@@ -602,7 +602,7 @@ watch(() => props.open, open => {
                   type="button"
                   :aria-pressed="shortcuts.includes(s.key)"
                   :class="[
-                    'flex items-center gap-2.5 rounded-md border px-3 py-2 text-left text-sm transition-colors',
+                    'flex items-center gap-2.5 rounded-md border px-3 py-2 text-start text-sm transition-colors',
                     shortcuts.includes(s.key)
                       ? 'border-emerald-500/50 bg-emerald-500/10 text-white light:border-emerald-300 light:bg-emerald-50 light:text-gray-900'
                       : 'border-white/[0.08] text-white/70 hover:border-white/20 light:border-gray-200 light:text-gray-700 light:hover:border-gray-300'
@@ -623,7 +623,7 @@ watch(() => props.open, open => {
                     type="button"
                     :aria-pressed="view === v"
                     :class="[
-                      'flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors',
+                      'flex flex-col items-start gap-1 rounded-md border p-3 text-start transition-colors',
                       view === v
                         ? 'border-emerald-500/60 bg-emerald-500/10 light:border-emerald-400 light:bg-emerald-50'
                         : 'border-white/[0.08] hover:border-white/20 light:border-gray-200 light:hover:border-gray-300'
@@ -723,7 +723,7 @@ watch(() => props.open, open => {
                 </div>
               </div>
               <Button v-if="filterDims.length" variant="outline" size="sm" class="mt-2" @click="addCondition">
-                <Plus class="mr-1.5 h-4 w-4" />{{ t('dashboard.builder.addCondition') }}
+                <Plus class="me-1.5 h-4 w-4" />{{ t('dashboard.builder.addCondition') }}
               </Button>
 
               <div v-if="canFilterContacts" class="mt-5">
@@ -757,7 +757,7 @@ watch(() => props.open, open => {
         </div>
 
         <!-- The preview -->
-        <aside class="hidden min-h-0 flex-col border-l border-white/[0.08] bg-white/[0.02] p-5 md:flex light:border-gray-200 light:bg-gray-50">
+        <aside class="hidden min-h-0 flex-col border-s border-white/[0.08] bg-white/[0.02] p-5 md:flex light:border-gray-200 light:bg-gray-50">
           <p class="text-xs font-medium uppercase tracking-wide text-white/40 light:text-gray-400">{{ t('dashboard.builder.preview') }}</p>
           <div
             v-if="mode"
@@ -793,13 +793,13 @@ watch(() => props.open, open => {
 
       <div class="flex items-center justify-between gap-3 border-t border-white/[0.08] px-6 py-3 light:border-gray-200">
         <Button v-if="mode && !widget" variant="ghost" size="sm" @click="changeWhat">
-          <ArrowLeft class="mr-1.5 h-4 w-4" />{{ t('dashboard.builder.back') }}
+          <ArrowLeft class="me-1.5 h-4 w-4 rtl:rotate-180" />{{ t('dashboard.builder.back') }}
         </Button>
         <span v-else />
         <div class="flex items-center gap-2">
           <Button variant="outline" size="sm" @click="emit('update:open', false)">{{ t('common.cancel') }}</Button>
           <Button v-if="!legacy" size="sm" :disabled="!canSave || saving" @click="save">
-            <Loader2 v-if="saving" class="mr-1.5 h-4 w-4 animate-spin" />
+            <Loader2 v-if="saving" class="me-1.5 h-4 w-4 animate-spin" />
             {{ widget ? t('dashboard.builder.save') : t('dashboard.builder.add') }}
           </Button>
         </div>

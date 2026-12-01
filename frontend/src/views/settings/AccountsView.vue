@@ -12,8 +12,8 @@ import { api } from '@/services/api'
 import { useOrganizationsStore } from '@/stores/organizations'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 import {
   Plus,
   Pencil,
@@ -25,6 +25,7 @@ import {
   Smartphone,
   Network
 } from 'lucide-vue-next'
+import type { WhatsAppAccount } from '@/types'
 
 declare global {
   interface Window {
@@ -35,21 +36,6 @@ declare global {
 const { t } = useI18n()
 const organizationsStore = useOrganizationsStore()
 const authStore = useAuthStore()
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  app_id: string
-  phone_id: string
-  business_id: string
-  api_version: string
-  is_default_incoming: boolean
-  is_default_outgoing: boolean
-  status: string
-  has_access_token: boolean
-  has_app_secret: boolean
-  created_at: string
-}
 
 const accounts = ref<WhatsAppAccount[]>([])
 const isLoading = ref(true)
@@ -93,7 +79,7 @@ async function fetchAccounts() {
   fetchError.value = false
   try {
     const response = await api.get('/accounts')
-    accounts.value = response.data.data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccount[] } | null>(response)?.accounts || []
   } catch {
     fetchError.value = true
     toast.error(t('common.failedLoad', { resource: t('resources.accounts') }))
@@ -105,10 +91,11 @@ async function fetchAccounts() {
 async function fetchWhatsAppConfig() {
   try {
     const response = await api.get('/embedded-signup/config')
+    const config = unwrapResponse<{ whatsapp_app_id: string; whatsapp_config_id: string; whatsapp_api_version?: string }>(response)
     whatsappConfig.value = {
-      app_id: response.data.data.whatsapp_app_id,
-      config_id: response.data.data.whatsapp_config_id,
-      api_version: response.data.data.whatsapp_api_version || 'v21.0'
+      app_id: config.whatsapp_app_id,
+      config_id: config.whatsapp_config_id,
+      api_version: config.whatsapp_api_version || 'v21.0'
     }
     if (whatsappConfig.value.app_id && whatsappConfig.value.config_id) {
       loadFacebookSDK()
@@ -139,12 +126,12 @@ function loadFacebookSDK() {
 
 function launchWhatsAppSignup(isCoexistence: boolean = true) {
   if (!isFBSDKLoaded.value) {
-    toast.error('Facebook SDK not loaded yet. Please wait...')
+    toast.error(t('accounts.fbSdkNotLoaded'))
     return
   }
 
   if (!whatsappConfig.value) {
-    toast.error('WhatsApp configuration not loaded')
+    toast.error(t('accounts.whatsappConfigNotLoaded'))
     return
   }
 
@@ -178,7 +165,7 @@ function launchWhatsAppSignup(isCoexistence: boolean = true) {
         const wabaId = response.authResponse.waba_id
 
         if (!code) {
-          toast.error('Incomplete data from Facebook: missing authorization code')
+          toast.error(t('accounts.fbMissingAuthCode'))
           isConnectingFB.value = false
           return
         }
@@ -186,10 +173,10 @@ function launchWhatsAppSignup(isCoexistence: boolean = true) {
         exchangeCodeForToken(code, phoneNumberId, wabaId)
       } else if (response.error) {
         console.error('Facebook SDK error:', response.error)
-        toast.error(`Facebook error: ${response.error.message || 'Unknown error'}`)
+        toast.error(t('accounts.fbError', { message: response.error.message || t('common.unknown') }))
         isConnectingFB.value = false
       } else {
-        toast.error('Facebook login was cancelled')
+        toast.error(t('accounts.fbLoginCancelled'))
         isConnectingFB.value = false
       }
     },
@@ -205,22 +192,21 @@ async function exchangeCodeForToken(code: string, phoneNumberId: string, wabaId:
       waba_id: wabaId
     })
 
-    const account = response.data.data.account
-    const pin = response.data.data.pin
+    const { account, pin } = unwrapResponse<{ account: WhatsAppAccount; pin?: string }>(response)
 
     if (account.status === 'pending_registration') {
-      toast.warning('Account created. Phone registration required.')
+      toast.warning(t('accounts.createdNeedsRegistration'))
     } else if (account.status === 'active') {
-      toast.success('WhatsApp account connected successfully!')
+      toast.success(t('accounts.connectedSuccess'))
       if (pin) {
-        toast.info(`Your 2FA PIN: ${pin}. Please save it securely.`, { duration: 10000 })
+        toast.info(t('accounts.twoFactorPin', { pin }), { duration: 10000 })
       }
     }
 
     await fetchAccounts()
   } catch (error: any) {
     console.error('Failed to exchange Facebook code for access token:', error)
-    toast.error(getErrorMessage(error, 'Failed to connect WhatsApp account'))
+    toast.error(getErrorMessage(error, t('accounts.connectFailed')))
   } finally {
     isConnectingFB.value = false
   }
@@ -262,7 +248,7 @@ async function confirmDelete() {
              hand is the fallback. -->
         <RouterLink to="/settings/accounts/new">
           <Button :variant="whatsappConfig?.app_id && whatsappConfig?.config_id ? 'outline' : 'default'" size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('accounts.addAccount') }}
           </Button>
         </RouterLink>
@@ -273,8 +259,8 @@ async function confirmDelete() {
           :disabled="isConnectingFB"
           class="bg-facebook hover:bg-facebook-hover text-white border-none shadow-none"
         >
-          <Loader2 v-if="isConnectingFB" class="h-4 w-4 mr-2 animate-spin" />
-          <Facebook v-else class="h-4 w-4 mr-2" />
+          <Loader2 v-if="isConnectingFB" class="h-4 w-4 me-2 animate-spin" />
+          <Facebook v-else class="h-4 w-4 me-2" />
           {{ $t('accounts.connectFacebook') }}
         </Button>
       </template>
@@ -305,7 +291,7 @@ async function confirmDelete() {
                 :empty-description="$t('accounts.noAccountsDesc')"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
-                item-name="accounts"
+                :item-name="$t('resources.accounts')"
               >
                 <template #empty-action>
                   <div v-if="canWrite" class="flex gap-3 justify-center">
@@ -316,13 +302,13 @@ async function confirmDelete() {
                       :disabled="isConnectingFB || !isFBSDKLoaded"
                       class="bg-facebook hover:bg-facebook-hover text-white border-none shadow-none"
                     >
-                      <Facebook v-if="!isConnectingFB" class="mr-2 h-5 w-5" />
-                      <Loader2 v-else class="mr-2 h-5 w-5 animate-spin" />
+                      <Facebook v-if="!isConnectingFB" class="me-2 h-5 w-5" />
+                      <Loader2 v-else class="me-2 h-5 w-5 animate-spin" />
                       {{ $t('accounts.connectFacebook') }}
                     </Button>
                     <RouterLink to="/settings/accounts/new">
                       <Button variant="outline" size="lg">
-                        <Plus class="mr-2 h-5 w-5" />
+                        <Plus class="me-2 h-5 w-5" />
                         {{ $t('accounts.addAccount') }}
                       </Button>
                     </RouterLink>
@@ -349,10 +335,10 @@ async function confirmDelete() {
                 <template #cell-defaults="{ item: account }">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <Badge v-if="account.is_default_incoming" variant="outline" class="text-[10px]">
-                      <Check class="h-2.5 w-2.5 mr-0.5" /> {{ $t('accounts.incoming') }}
+                      <Check class="h-2.5 w-2.5 me-0.5" /> {{ $t('accounts.incoming') }}
                     </Badge>
                     <Badge v-if="account.is_default_outgoing" variant="outline" class="text-[10px]">
-                      <Check class="h-2.5 w-2.5 mr-0.5" /> {{ $t('accounts.outgoing') }}
+                      <Check class="h-2.5 w-2.5 me-0.5" /> {{ $t('accounts.outgoing') }}
                     </Badge>
                   </div>
                 </template>
@@ -421,7 +407,7 @@ async function confirmDelete() {
             class="relative group cursor-pointer flex flex-col p-5 rounded-sm border border-emerald-500/20 bg-[#141419] hover:bg-[#181822] hover:border-emerald-500/50 hover:shadow-[0_0_20px_rgba(16,185,129,0.1)] light:bg-gray-50/50 light:border-emerald-200 light:hover:bg-gray-100/70 light:hover:border-emerald-400 light:hover:shadow-[0_0_20px_rgba(16,185,129,0.05)] transition-all duration-300 overflow-hidden"
           >
             <!-- Badge -->
-            <div class="absolute top-3 right-3">
+            <div class="absolute top-3 end-3">
               <span class="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium light:bg-emerald-50 light:text-emerald-600 light:border-emerald-200">
                 {{ $t('accounts.coexistenceRecommend') }}
               </span>
@@ -450,7 +436,7 @@ async function confirmDelete() {
             class="relative group cursor-pointer flex flex-col p-5 rounded-sm border border-[#222227] bg-[#141419] hover:bg-[#181822] hover:border-blue-500/50 hover:shadow-[0_0_20px_rgba(59,130,246,0.1)] light:bg-gray-50/50 light:border-gray-200 light:hover:bg-gray-100/70 light:hover:border-blue-400 light:hover:shadow-[0_0_20px_rgba(59,130,246,0.05)] transition-all duration-300 overflow-hidden"
           >
             <!-- Badge -->
-            <div class="absolute top-3 right-3">
+            <div class="absolute top-3 end-3">
               <span class="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/20 px-2 py-0.5 rounded-full font-medium light:bg-blue-50 light:text-blue-600 light:border-blue-200">
                 {{ $t('accounts.classicRecommend') }}
               </span>

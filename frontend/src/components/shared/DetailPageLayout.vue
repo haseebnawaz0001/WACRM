@@ -43,8 +43,8 @@ defineProps<{
     <!-- Not found -->
     <ErrorState
       v-else-if="isNotFound"
-      :title="notFoundTitle || 'Not found'"
-      :description="notFoundDescription || 'The resource you are looking for does not exist.'"
+      :title="notFoundTitle || $t('common.notFoundTitle')"
+      :description="notFoundDescription || $t('common.notFoundDescription')"
       class="flex-1"
     />
 

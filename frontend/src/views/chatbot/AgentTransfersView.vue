@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { EmptyState } from '@/components/ui/empty-state'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -7,11 +8,10 @@ import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { PageHeader, IconButton, ErrorState, ConfirmDialog } from '@/components/shared'
+import { PageHeader, IconButton, ErrorState, ConfirmDialog, DataTable } from '@/components/shared'
 import { chatbotService, type Team } from '@/services/api'
 import { useTransfersStore, type AgentTransfer, getSLAStatus } from '@/stores/transfers'
 import { useAuthStore } from '@/stores/auth'
@@ -20,7 +20,8 @@ import { useTeamsStore } from '@/stores/teams'
 import { toast } from 'vue-sonner'
 import { useRouter } from 'vue-router'
 import { UserX, Play, MessageSquare, User, Clock, Loader2, Users, UserPlus, AlertTriangle, CheckCircle2, XCircle } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDateTime } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 
@@ -125,7 +126,7 @@ async function fetchAllowQueuePickup() {
   try {
     const resp = await chatbotService.getSettings()
     // API returns { data: { settings: {...}, stats: {...} } }.
-    const settings = resp.data?.data?.settings ?? resp.data?.settings
+    const settings = unwrapResponse<{ settings?: { allow_agent_queue_pickup?: boolean } } | null>(resp)?.settings
     if (typeof settings?.allow_agent_queue_pickup === 'boolean') {
       allowQueuePickup.value = settings.allow_agent_queue_pickup
     }
@@ -178,7 +179,7 @@ async function pickNextTransfer() {
   isPicking.value = true
   try {
     const response = await chatbotService.pickNextTransfer()
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ transfer?: AgentTransfer }>(response)
 
     if (data.transfer) {
       toast.success(t('agentTransfers.transferPicked'), {
@@ -269,7 +270,7 @@ function viewChat(transfer: AgentTransfer) {
 }
 
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleString()
+  return formatDateTime(dateStr)
 }
 
 function getSourceBadge(source: string) {
@@ -321,7 +322,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
       <template v-if="!isAdminOrManager" #actions>
         <div class="flex items-center gap-4">
           <div class="text-sm text-white/50 light:text-gray-500">
-            <Users class="h-4 w-4 inline mr-1" />
+            <Users class="h-4 w-4 inline me-1" />
             {{ $t('agentTransfers.waitingInQueue', { count: transfersStore.queueCount }) }}
           </div>
           <Tooltip :disabled="allowQueuePickup">
@@ -333,8 +334,8 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   @click="pickNextTransfer"
                   :disabled="!allowQueuePickup || isPicking || transfersStore.queueCount === 0"
                 >
-                  <Loader2 v-if="isPicking" class="mr-2 h-4 w-4 animate-spin" />
-                  <Play v-else class="mr-2 h-4 w-4" />
+                  <Loader2 v-if="isPicking" class="me-2 h-4 w-4 animate-spin" />
+                  <Play v-else class="me-2 h-4 w-4" />
                   {{ $t('agentTransfers.pickNext') }}
                 </Button>
               </span>
@@ -371,41 +372,33 @@ function formatTimeRemaining(deadline: string | undefined): string {
               <p class="text-sm text-white/50 light:text-gray-500">{{ $t('agentTransfers.contactsTransferred') }}</p>
             </div>
             <div class="px-6 pb-6">
-              <div v-if="myTransfers.length === 0" class="text-center py-8 text-white/50 light:text-gray-500">
-                <div class="h-16 w-16 rounded-lg bg-red-500/20 flex items-center justify-center mx-auto mb-4">
-                  <UserX class="h-8 w-8 text-red-400" />
-                </div>
-                <p>{{ $t('agentTransfers.noActiveTransfers') }}</p>
-                <p class="text-sm mt-2">{{ $t('agentTransfers.clickPickNext') }}</p>
-              </div>
+              <EmptyState v-if="myTransfers.length === 0" :icon="UserX" :title="$t('agentTransfers.noActiveTransfers')" :description="$t('agentTransfers.clickPickNext')" />
 
-              <Table v-else>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{{ $t('agentTransfers.contact') }}</TableHead>
-                    <TableHead>{{ $t('agentTransfers.phone') }}</TableHead>
-                    <TableHead>{{ $t('agentTransfers.transferredAt') }}</TableHead>
-                    <TableHead>{{ $t('agentTransfers.source') }}</TableHead>
-                    <TableHead class="text-right">{{ $t('agentTransfers.actions') }}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  <TableRow v-for="transfer in myTransfers" :key="transfer.id">
-                    <TableCell class="font-medium">{{ transfer.contact_name }}</TableCell>
-                    <TableCell>{{ transfer.phone_number }}</TableCell>
-                    <TableCell>{{ formatDate(transfer.transferred_at) }}</TableCell>
-                    <TableCell>
-                      <Badge :variant="getSourceBadge(transfer.source).variant">
-                        {{ getSourceBadge(transfer.source).label }}
-                      </Badge>
-                    </TableCell>
-                    <TableCell class="text-right space-x-2">
-                      <IconButton :icon="MessageSquare" :label="$t('agentTransfers.viewChat')" variant="outline" size="sm" @click="viewChat(transfer)" />
-                      <IconButton :icon="Play" :label="$t('agentTransfers.resumeChatbot')" variant="outline" size="sm" :disabled="isResuming" @click="openResumeDialog(transfer)" />
-                    </TableCell>
-                  </TableRow>
-                </TableBody>
-              </Table>
+              <DataTable v-else
+                :items="myTransfers"
+                :columns="[
+                  { key: 'contact', label: $t('agentTransfers.contact') },
+                  { key: 'phone', label: $t('agentTransfers.phone') },
+                  { key: 'transferredAt', label: $t('agentTransfers.transferredAt') },
+                  { key: 'source', label: $t('agentTransfers.source') },
+                  { key: 'actions', label: $t('agentTransfers.actions'), align: 'right' }
+                ]"
+              >
+                <template #cell-contact="{ item: transfer }"><div class="font-medium">{{ transfer.contact_name }}</div></template>
+                <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
+                <template #cell-transferredAt="{ item: transfer }">{{ formatDate(transfer.transferred_at) }}</template>
+                <template #cell-source="{ item: transfer }">
+                  <Badge :variant="getSourceBadge(transfer.source).variant">
+                    {{ getSourceBadge(transfer.source).label }}
+                  </Badge>
+                </template>
+                <template #cell-actions="{ item: transfer }">
+                  <div class="space-x-2">
+                    <IconButton :icon="MessageSquare" :label="$t('agentTransfers.viewChat')" variant="outline" size="sm" @click="viewChat(transfer)" />
+                    <IconButton :icon="Play" :label="$t('agentTransfers.resumeChatbot')" variant="outline" size="sm" :disabled="isResuming" @click="openResumeDialog(transfer)" />
+                  </div>
+                </template>
+              </DataTable>
             </div>
           </div>
         </div>
@@ -416,13 +409,13 @@ function formatTimeRemaining(deadline: string | undefined): string {
             <TabsList class="mb-6">
               <TabsTrigger value="my-transfers">
                 {{ $t('agentTransfers.myTransfers') }}
-                <Badge v-if="myTransfers.length > 0" class="ml-2" variant="secondary">
+                <Badge v-if="myTransfers.length > 0" class="ms-2" variant="secondary">
                   {{ myTransfers.length }}
                 </Badge>
               </TabsTrigger>
               <TabsTrigger value="queue">
                 {{ $t('agentTransfers.queue') }}
-                <Badge v-if="queueTransfers.length > 0" class="ml-2" variant="destructive">
+                <Badge v-if="queueTransfers.length > 0" class="ms-2" variant="destructive">
                   {{ queueTransfers.length }}
                 </Badge>
               </TabsTrigger>
@@ -438,51 +431,46 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   <CardDescription>{{ $t('agentTransfers.transfersAssignedToYou') }}</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div v-if="myTransfers.length === 0" class="text-center py-8 text-muted-foreground">
-                    <UserX class="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>{{ $t('agentTransfers.noActiveTransfers') }}</p>
-                  </div>
+                  <EmptyState v-if="myTransfers.length === 0" :icon="UserX" :title="$t('agentTransfers.noActiveTransfers')" />
 
-                  <Table v-else>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{{ $t('agentTransfers.contact') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.phone') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.transferredAt') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.source') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.notes') }}</TableHead>
-                        <TableHead class="text-right">{{ $t('agentTransfers.actions') }}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      <TableRow v-for="transfer in myTransfers" :key="transfer.id">
-                        <TableCell class="font-medium">{{ transfer.contact_name }}</TableCell>
-                        <TableCell>{{ transfer.phone_number }}</TableCell>
-                        <TableCell>{{ formatDate(transfer.transferred_at) }}</TableCell>
-                        <TableCell>
-                          <Badge :variant="getSourceBadge(transfer.source).variant">
-                            {{ getSourceBadge(transfer.source).label }}
-                          </Badge>
-                        </TableCell>
-                        <TableCell class="max-w-[200px] truncate">{{ transfer.notes || '-' }}</TableCell>
-                        <TableCell class="text-right space-x-2">
-                          <Button size="sm" variant="outline" @click="viewChat(transfer)">
-                            <MessageSquare class="h-4 w-4 mr-1" />
-                            {{ $t('agentTransfers.chat') }}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            @click="openResumeDialog(transfer)"
-                            :disabled="isResuming"
-                          >
-                            <Play class="h-4 w-4 mr-1" />
-                            {{ $t('agentTransfers.resume') }}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    </TableBody>
-                  </Table>
+                  <DataTable v-else
+                    :items="myTransfers"
+                    :columns="[
+                      { key: 'contact', label: $t('agentTransfers.contact') },
+                      { key: 'phone', label: $t('agentTransfers.phone') },
+                      { key: 'transferredAt', label: $t('agentTransfers.transferredAt') },
+                      { key: 'source', label: $t('agentTransfers.source') },
+                      { key: 'notes', label: $t('agentTransfers.notes') },
+                      { key: 'actions', label: $t('agentTransfers.actions'), align: 'right' }
+                    ]"
+                  >
+                    <template #cell-contact="{ item: transfer }"><div class="font-medium">{{ transfer.contact_name }}</div></template>
+                    <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
+                    <template #cell-transferredAt="{ item: transfer }">{{ formatDate(transfer.transferred_at) }}</template>
+                    <template #cell-source="{ item: transfer }">
+                      <Badge :variant="getSourceBadge(transfer.source).variant">
+                        {{ getSourceBadge(transfer.source).label }}
+                      </Badge>
+                    </template>
+                    <template #cell-notes="{ item: transfer }"><div class="max-w-[200px] truncate">{{ transfer.notes || '-' }}</div></template>
+                    <template #cell-actions="{ item: transfer }">
+                      <div class="space-x-2">
+                        <Button size="sm" variant="outline" @click="viewChat(transfer)">
+                          <MessageSquare class="h-4 w-4 me-1" />
+                          {{ $t('agentTransfers.chat') }}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          @click="openResumeDialog(transfer)"
+                          :disabled="isResuming"
+                        >
+                          <Play class="h-4 w-4 me-1" />
+                          {{ $t('agentTransfers.resume') }}
+                        </Button>
+                      </div>
+                    </template>
+                  </DataTable>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -519,75 +507,70 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <div v-if="queueTransfers.length === 0" class="text-center py-8 text-muted-foreground">
-                    <Clock class="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>{{ $t('agentTransfers.noTransfersInQueue') }}</p>
-                  </div>
+                  <EmptyState v-if="queueTransfers.length === 0" :icon="Clock" :title="$t('agentTransfers.noTransfersInQueue')" />
 
-                  <Table v-else>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{{ $t('agentTransfers.contact') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.phone') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.team') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.sla') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.waiting') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.source') }}</TableHead>
-                        <TableHead class="text-right">{{ $t('agentTransfers.actions') }}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      <TableRow v-for="transfer in queueTransfers" :key="transfer.id">
-                        <TableCell class="font-medium">{{ transfer.contact_name }}</TableCell>
-                        <TableCell>{{ transfer.phone_number }}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            <Users class="h-3 w-3 mr-1" />
-                            {{ getTeamName(transfer.team_id) }}
+                  <DataTable v-else
+                    :items="queueTransfers"
+                    :columns="[
+                      { key: 'contact', label: $t('agentTransfers.contact') },
+                      { key: 'phone', label: $t('agentTransfers.phone') },
+                      { key: 'team', label: $t('agentTransfers.team') },
+                      { key: 'sla', label: $t('agentTransfers.sla') },
+                      { key: 'waiting', label: $t('agentTransfers.waiting') },
+                      { key: 'source', label: $t('agentTransfers.source') },
+                      { key: 'actions', label: $t('agentTransfers.actions'), align: 'right' }
+                    ]"
+                  >
+                    <template #cell-contact="{ item: transfer }"><div class="font-medium">{{ transfer.contact_name }}</div></template>
+                    <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
+                    <template #cell-team="{ item: transfer }">
+                      <Badge variant="outline">
+                        <Users class="h-3 w-3 me-1" />
+                        {{ getTeamName(transfer.team_id) }}
+                      </Badge>
+                    </template>
+                    <template #cell-sla="{ item: transfer }">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
+                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 me-1" />
+                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 me-1" />
+                            <CheckCircle2 v-else class="h-3 w-3 me-1" />
+                            {{ getSLABadge(transfer).label }}
                           </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
-                                <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 mr-1" />
-                                <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 mr-1" />
-                                <CheckCircle2 v-else class="h-3 w-3 mr-1" />
-                                {{ getSLABadge(transfer).label }}
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <div class="text-xs space-y-1">
-                                <p v-if="transfer.sla_response_deadline">{{ $t('agentTransfers.responseDeadline') }}: {{ formatDate(transfer.sla_response_deadline) }}</p>
-                                <p v-if="transfer.escalation_level > 0">{{ $t('agentTransfers.escalationLevel') }}: {{ transfer.escalation_level }}</p>
-                                <p v-if="transfer.sla_breached">{{ $t('agentTransfers.breachedAt') }}: {{ formatDate(transfer.sla_breached_at!) }}</p>
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TableCell>
-                        <TableCell>
-                          <span :class="{ 'text-destructive font-medium': getSLAStatus(transfer) === 'breached' }">
-                            {{ formatTimeRemaining(transfer.sla_response_deadline) }}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          <Badge :variant="getSourceBadge(transfer.source).variant">
-                            {{ getSourceBadge(transfer.source).label }}
-                          </Badge>
-                        </TableCell>
-                        <TableCell class="text-right space-x-2">
-                          <Button size="sm" variant="outline" @click="openAssignDialog(transfer)">
-                            <UserPlus class="h-4 w-4 mr-1" />
-                            {{ $t('agentTransfers.assign') }}
-                          </Button>
-                          <Button size="sm" variant="outline" @click="viewChat(transfer)">
-                            <MessageSquare class="h-4 w-4 mr-1" />
-                            {{ $t('agentTransfers.chat') }}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    </TableBody>
-                  </Table>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          <div class="text-xs space-y-1">
+                            <p v-if="transfer.sla_response_deadline">{{ $t('agentTransfers.responseDeadline') }}: {{ formatDate(transfer.sla_response_deadline) }}</p>
+                            <p v-if="transfer.escalation_level > 0">{{ $t('agentTransfers.escalationLevel') }}: {{ transfer.escalation_level }}</p>
+                            <p v-if="transfer.sla_breached">{{ $t('agentTransfers.breachedAt') }}: {{ formatDate(transfer.sla_breached_at!) }}</p>
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </template>
+                    <template #cell-waiting="{ item: transfer }">
+                      <span :class="{ 'text-destructive font-medium': getSLAStatus(transfer) === 'breached' }">
+                        {{ formatTimeRemaining(transfer.sla_response_deadline) }}
+                      </span>
+                    </template>
+                    <template #cell-source="{ item: transfer }">
+                      <Badge :variant="getSourceBadge(transfer.source).variant">
+                        {{ getSourceBadge(transfer.source).label }}
+                      </Badge>
+                    </template>
+                    <template #cell-actions="{ item: transfer }">
+                      <div class="space-x-2">
+                        <Button size="sm" variant="outline" @click="openAssignDialog(transfer)">
+                          <UserPlus class="h-4 w-4 me-1" />
+                          {{ $t('agentTransfers.assign') }}
+                        </Button>
+                        <Button size="sm" variant="outline" @click="viewChat(transfer)">
+                          <MessageSquare class="h-4 w-4 me-1" />
+                          {{ $t('agentTransfers.chat') }}
+                        </Button>
+                      </div>
+                    </template>
+                  </DataTable>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -600,73 +583,68 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   <CardDescription>{{ $t('agentTransfers.allCurrentlyActive') }}</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div v-if="allActiveTransfers.length === 0" class="text-center py-8 text-muted-foreground">
-                    <UserX class="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>{{ $t('agentTransfers.noActiveTransfersGlobal') }}</p>
-                  </div>
+                  <EmptyState v-if="allActiveTransfers.length === 0" :icon="UserX" :title="$t('agentTransfers.noActiveTransfersGlobal')" />
 
-                  <Table v-else>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{{ $t('agentTransfers.contact') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.phone') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.assignedTo') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.team') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.sla') }}</TableHead>
-                        <TableHead>{{ $t('agentTransfers.source') }}</TableHead>
-                        <TableHead class="text-right">{{ $t('agentTransfers.actions') }}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      <TableRow v-for="transfer in allActiveTransfers" :key="transfer.id">
-                        <TableCell class="font-medium">{{ transfer.contact_name }}</TableCell>
-                        <TableCell>{{ transfer.phone_number }}</TableCell>
-                        <TableCell>
-                          <Badge v-if="transfer.agent_name" variant="outline">
-                            <User class="h-3 w-3 mr-1" />
-                            {{ transfer.agent_name }}
+                  <DataTable v-else
+                    :items="allActiveTransfers"
+                    :columns="[
+                      { key: 'contact', label: $t('agentTransfers.contact') },
+                      { key: 'phone', label: $t('agentTransfers.phone') },
+                      { key: 'assignedTo', label: $t('agentTransfers.assignedTo') },
+                      { key: 'team', label: $t('agentTransfers.team') },
+                      { key: 'sla', label: $t('agentTransfers.sla') },
+                      { key: 'source', label: $t('agentTransfers.source') },
+                      { key: 'actions', label: $t('agentTransfers.actions'), align: 'right' }
+                    ]"
+                  >
+                    <template #cell-contact="{ item: transfer }"><div class="font-medium">{{ transfer.contact_name }}</div></template>
+                    <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
+                    <template #cell-assignedTo="{ item: transfer }">
+                      <Badge v-if="transfer.agent_name" variant="outline">
+                        <User class="h-3 w-3 me-1" />
+                        {{ transfer.agent_name }}
+                      </Badge>
+                      <Badge v-else variant="destructive">{{ $t('agentTransfers.unassigned') }}</Badge>
+                    </template>
+                    <template #cell-team="{ item: transfer }">
+                      <Badge variant="outline">
+                        <Users class="h-3 w-3 me-1" />
+                        {{ getTeamName(transfer.team_id) }}
+                      </Badge>
+                    </template>
+                    <template #cell-sla="{ item: transfer }">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
+                            <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 me-1" />
+                            <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 me-1" />
+                            <CheckCircle2 v-else class="h-3 w-3 me-1" />
+                            {{ getSLABadge(transfer).label }}
                           </Badge>
-                          <Badge v-else variant="destructive">{{ $t('agentTransfers.unassigned') }}</Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            <Users class="h-3 w-3 mr-1" />
-                            {{ getTeamName(transfer.team_id) }}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge :variant="getSLABadge(transfer).variant" class="cursor-help">
-                                <XCircle v-if="getSLABadge(transfer).icon === 'xcircle'" class="h-3 w-3 mr-1" />
-                                <AlertTriangle v-else-if="getSLABadge(transfer).icon === 'alert'" class="h-3 w-3 mr-1" />
-                                <CheckCircle2 v-else class="h-3 w-3 mr-1" />
-                                {{ getSLABadge(transfer).label }}
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <div class="text-xs space-y-1">
-                                <p v-if="transfer.picked_up_at">{{ $t('agentTransfers.pickedUpAt') }}: {{ formatDate(transfer.picked_up_at) }}</p>
-                                <p v-else-if="transfer.sla_response_deadline">{{ $t('agentTransfers.responseDeadline') }}: {{ formatDate(transfer.sla_response_deadline) }}</p>
-                                <p v-if="transfer.escalation_level > 0">{{ $t('agentTransfers.escalationLevel') }}: {{ transfer.escalation_level }}</p>
-                                <p v-if="transfer.sla_breached">{{ $t('agentTransfers.breachedAt') }}: {{ formatDate(transfer.sla_breached_at!) }}</p>
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TableCell>
-                        <TableCell>
-                          <Badge :variant="getSourceBadge(transfer.source).variant">
-                            {{ getSourceBadge(transfer.source).label }}
-                          </Badge>
-                        </TableCell>
-                        <TableCell class="text-right space-x-2">
-                          <IconButton :icon="UserPlus" :label="$t('agentTransfers.assign')" variant="outline" size="sm" @click="openAssignDialog(transfer)" />
-                          <IconButton :icon="MessageSquare" :label="$t('agentTransfers.chat')" variant="outline" size="sm" @click="viewChat(transfer)" />
-                          <IconButton :icon="Play" :label="$t('agentTransfers.resumeChatbot')" variant="outline" size="sm" :disabled="isResuming" @click="openResumeDialog(transfer)" />
-                        </TableCell>
-                      </TableRow>
-                    </TableBody>
-                  </Table>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          <div class="text-xs space-y-1">
+                            <p v-if="transfer.picked_up_at">{{ $t('agentTransfers.pickedUpAt') }}: {{ formatDate(transfer.picked_up_at) }}</p>
+                            <p v-else-if="transfer.sla_response_deadline">{{ $t('agentTransfers.responseDeadline') }}: {{ formatDate(transfer.sla_response_deadline) }}</p>
+                            <p v-if="transfer.escalation_level > 0">{{ $t('agentTransfers.escalationLevel') }}: {{ transfer.escalation_level }}</p>
+                            <p v-if="transfer.sla_breached">{{ $t('agentTransfers.breachedAt') }}: {{ formatDate(transfer.sla_breached_at!) }}</p>
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </template>
+                    <template #cell-source="{ item: transfer }">
+                      <Badge :variant="getSourceBadge(transfer.source).variant">
+                        {{ getSourceBadge(transfer.source).label }}
+                      </Badge>
+                    </template>
+                    <template #cell-actions="{ item: transfer }">
+                      <div class="space-x-2">
+                        <IconButton :icon="UserPlus" :label="$t('agentTransfers.assign')" variant="outline" size="sm" @click="openAssignDialog(transfer)" />
+                        <IconButton :icon="MessageSquare" :label="$t('agentTransfers.chat')" variant="outline" size="sm" @click="viewChat(transfer)" />
+                        <IconButton :icon="Play" :label="$t('agentTransfers.resumeChatbot')" variant="outline" size="sm" :disabled="isResuming" @click="openResumeDialog(transfer)" />
+                      </div>
+                    </template>
+                  </DataTable>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -678,7 +656,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   <CardTitle class="flex items-center justify-between">
                     <span>{{ $t('agentTransfers.transferHistory') }}</span>
                     <span v-if="historyTotalCount > 0" class="text-sm font-normal text-muted-foreground">
-                      {{ historyTransfers.length }} of {{ historyTotalCount }}
+                      {{ $t('agentTransfers.historyCount', { shown: historyTransfers.length, total: historyTotalCount }) }}
                     </span>
                   </CardTitle>
                   <CardDescription>{{ $t('agentTransfers.resumedTransfers') }}</CardDescription>
@@ -690,32 +668,25 @@ function formatTimeRemaining(deadline: string | undefined): string {
                     <p class="text-muted-foreground">{{ $t('agentTransfers.loadingHistory') }}...</p>
                   </div>
 
-                  <div v-else-if="historyTransfers.length === 0" class="text-center py-8 text-muted-foreground">
-                    <Clock class="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>{{ $t('agentTransfers.noTransferHistory') }}</p>
-                  </div>
+                  <EmptyState v-else-if="historyTransfers.length === 0" :icon="Clock" :title="$t('agentTransfers.noTransferHistory')" />
 
                   <template v-else>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>{{ $t('agentTransfers.contact') }}</TableHead>
-                          <TableHead>{{ $t('agentTransfers.phone') }}</TableHead>
-                          <TableHead>{{ $t('agentTransfers.handledBy') }}</TableHead>
-                          <TableHead>{{ $t('agentTransfers.transferredAt') }}</TableHead>
-                          <TableHead>{{ $t('agentTransfers.resumedAt') }}</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        <TableRow v-for="transfer in historyTransfers" :key="transfer.id">
-                          <TableCell class="font-medium">{{ transfer.contact_name }}</TableCell>
-                          <TableCell>{{ transfer.phone_number }}</TableCell>
-                          <TableCell>{{ transfer.agent_name || '-' }}</TableCell>
-                          <TableCell>{{ formatDate(transfer.transferred_at) }}</TableCell>
-                          <TableCell>{{ transfer.resumed_at ? formatDate(transfer.resumed_at) : '-' }}</TableCell>
-                        </TableRow>
-                      </TableBody>
-                    </Table>
+                    <DataTable
+                      :items="historyTransfers"
+                      :columns="[
+                        { key: 'contact', label: $t('agentTransfers.contact') },
+                        { key: 'phone', label: $t('agentTransfers.phone') },
+                        { key: 'handledBy', label: $t('agentTransfers.handledBy') },
+                        { key: 'transferredAt', label: $t('agentTransfers.transferredAt') },
+                        { key: 'resumedAt', label: $t('agentTransfers.resumedAt') }
+                      ]"
+                    >
+                      <template #cell-contact="{ item: transfer }"><div class="font-medium">{{ transfer.contact_name }}</div></template>
+                      <template #cell-phone="{ item: transfer }">{{ transfer.phone_number }}</template>
+                      <template #cell-handledBy="{ item: transfer }">{{ transfer.agent_name || '-' }}</template>
+                      <template #cell-transferredAt="{ item: transfer }">{{ formatDate(transfer.transferred_at) }}</template>
+                      <template #cell-resumedAt="{ item: transfer }">{{ transfer.resumed_at ? formatDate(transfer.resumed_at) : '-' }}</template>
+                    </DataTable>
 
                     <!-- Load More button -->
                     <div v-if="hasMoreHistory" class="flex justify-center mt-4">
@@ -724,7 +695,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                         @click="transfersStore.loadMoreHistory()"
                         :disabled="isLoadingHistory"
                       >
-                        <Loader2 v-if="isLoadingHistory" class="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 v-if="isLoadingHistory" class="h-4 w-4 me-2 animate-spin" />
                         {{ $t('agentTransfers.loadMore') }}
                       </Button>
                     </div>
@@ -789,7 +760,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
         <DialogFooter>
           <Button variant="outline" size="sm" @click="assignDialogOpen = false">{{ $t('common.cancel') }}</Button>
           <Button size="sm" @click="assignTransfer" :disabled="isAssigning">
-            <Loader2 v-if="isAssigning" class="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 v-if="isAssigning" class="me-2 h-4 w-4 animate-spin" />
             {{ $t('agentTransfers.save') }}
           </Button>
         </DialogFooter>

@@ -678,8 +678,8 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
             v-if="status.label"
             :type="statusAction ? 'button' : undefined"
             :class="[
-              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border py-1 pl-2.5 text-xs font-medium transition-colors duration-150',
-              statusAction ? 'pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40' : 'pr-2.5',
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border py-1 ps-2.5 text-xs font-medium transition-colors duration-150',
+              statusAction ? 'pe-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40' : 'pe-2.5',
               STATUS_PILL[status.tone]
             ]"
             :title="statusAction && status.tone === 'warn' ? t('automations.builder.fixNext') : undefined"
@@ -687,7 +687,7 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
           >
             <span :class="['h-1.5 w-1.5 shrink-0 rounded-full', STATUS_DOT[status.tone]]" aria-hidden="true" />
             {{ status.label }}
-            <ChevronRight v-if="statusAction" class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+            <ChevronRight v-if="statusAction" class="h-3.5 w-3.5 opacity-70 rtl:rotate-180" aria-hidden="true" />
           </component>
           <span v-if="saveLabel" class="hidden shrink-0 text-xs text-muted-foreground md:inline" aria-live="polite">{{ saveLabel }}</span>
         </template>
@@ -698,20 +698,20 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
             :class="panel === 'test' && tab === 'build' ? 'border-emerald-500/60 text-emerald-300 light:text-emerald-700' : ''"
             @click="openTest"
           >
-            <FlaskConical class="mr-1.5 h-4 w-4" />
+            <FlaskConical class="me-1.5 h-4 w-4" />
             <span class="max-sm:hidden">{{ t('automations.builder.tryIt') }}</span>
             <span class="sm:hidden">{{ t('automations.builder.test') }}</span>
           </Button>
           <template v-if="canWrite">
             <template v-if="isLive">
               <Button v-if="dirty" size="sm" :disabled="saveState === 'saving'" @click="saveChanges">
-                <Loader2 v-if="saveState === 'saving'" class="mr-1.5 h-4 w-4 animate-spin" />
+                <Loader2 v-if="saveState === 'saving'" class="me-1.5 h-4 w-4 animate-spin" />
                 {{ t('automations.builder.saveChanges') }}
               </Button>
             </template>
             <Button v-else size="sm" :disabled="turningOn" @click="turnOn">
-              <Loader2 v-if="turningOn" class="mr-1.5 h-4 w-4 animate-spin" />
-              <Power v-else class="mr-1.5 h-4 w-4" />
+              <Loader2 v-if="turningOn" class="me-1.5 h-4 w-4 animate-spin" />
+              <Power v-else class="me-1.5 h-4 w-4" />
               {{ t('automations.builder.turnOn') }}
             </Button>
           </template>
@@ -723,15 +723,15 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="w-48">
               <DropdownMenuItem v-if="isLive" @click="turnOff">
-                <Power class="mr-2 h-4 w-4" />{{ t('automations.builder.turnOff') }}
+                <Power class="me-2 h-4 w-4" />{{ t('automations.builder.turnOff') }}
               </DropdownMenuItem>
               <DropdownMenuItem @click="duplicateRule">
-                <Copy class="mr-2 h-4 w-4" />{{ t('automations.duplicate') }}
+                <Copy class="me-2 h-4 w-4" />{{ t('automations.duplicate') }}
               </DropdownMenuItem>
               <template v-if="canDelete">
                 <DropdownMenuSeparator />
                 <DropdownMenuItem class="text-destructive focus:text-destructive" @click="showDelete = true">
-                  <Trash2 class="mr-2 h-4 w-4" />{{ t('common.delete') }}
+                  <Trash2 class="me-2 h-4 w-4" />{{ t('common.delete') }}
                 </DropdownMenuItem>
               </template>
             </DropdownMenuContent>
@@ -755,20 +755,20 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
                 @click="tab = v"
               >{{ t(`automations.builder.tab.${v}`) }}</button>
             </nav>
-            <div v-if="tab === 'build' && canWrite" class="ml-auto flex items-center gap-0.5 pb-1">
+            <div v-if="tab === 'build' && canWrite" class="ms-auto flex items-center gap-0.5 pb-1">
               <Button
                 variant="ghost" size="icon" class="h-8 w-8" :disabled="!past.length"
                 :aria-label="t('automations.builder.undo')" :title="`${t('automations.builder.undo')} (⌘Z)`"
                 @click="undo"
               >
-                <Undo2 class="h-4 w-4" />
+                <Undo2 class="h-4 w-4 rtl:rotate-180" />
               </Button>
               <Button
                 variant="ghost" size="icon" class="h-8 w-8" :disabled="!future.length"
                 :aria-label="t('automations.builder.redo')" :title="`${t('automations.builder.redo')} (⇧⌘Z)`"
                 @click="redo"
               >
-                <Redo2 class="h-4 w-4" />
+                <Redo2 class="h-4 w-4 rtl:rotate-180" />
               </Button>
             </div>
           </div>
@@ -795,7 +795,7 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
             <Route class="h-4 w-4 shrink-0" />
             <span class="min-w-0 flex-1 truncate">{{ t(traceKind === 'test' ? 'automations.builder.showingTestPath' : 'automations.builder.showingPath', { name: traceWho }) }}</span>
             <Button variant="ghost" size="sm" class="h-7" @click="clearTrace">
-              <X class="mr-1 h-3.5 w-3.5" />{{ t('automations.test.clear') }}
+              <X class="me-1 h-3.5 w-3.5" />{{ t('automations.test.clear') }}
             </Button>
           </div>
           <AutomationCanvas
@@ -813,7 +813,7 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
         </section>
 
         <!-- Desktop inspector. -->
-        <aside class="hidden w-[400px] shrink-0 overflow-y-auto border-l border-white/[0.08] bg-card/40 light:border-gray-200 light:bg-white lg:block">
+        <aside class="hidden w-[400px] shrink-0 overflow-y-auto border-s border-white/[0.08] bg-card/40 light:border-gray-200 light:bg-white lg:block">
           <TestPanel
             v-if="panel === 'test'"
             :rule-id="rule.id"

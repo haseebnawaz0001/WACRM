@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime } from '@/composables/useFormatters'
 import { Clock, UserCircle } from 'lucide-vue-next'
 
 defineProps<{

@@ -60,6 +60,8 @@ import {
 import { Line, Bar, barLineOptions } from '@/lib/charts'
 import { toast } from 'vue-sonner'
 import { useDateRange } from '@/composables/useDateRange'
+import { formatDate, formatTime, formatMoney, formatNumber, formatDuration } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 
 const { t } = useI18n()
@@ -122,7 +124,7 @@ const selectedAccountName = computed(() => {
 const fetchAccounts = async () => {
   try {
     const response = await metaAnalyticsService.getAccounts()
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ accounts?: MetaAnalyticsAccount[] }>(response)
     accounts.value = data.accounts || []
   } catch (error) {
     console.error('Failed to load accounts:', error)
@@ -155,17 +157,17 @@ const fetchAnalytics = async () => {
     const envelope = response.data as any
     // Handle error envelope (status: "error")
     if (envelope?.status === 'error') {
-      toast.error(envelope.message || 'Failed to load analytics')
+      toast.error(envelope.message || t('metaInsights.loadFailed'))
       analyticsData.value = []
       return
     }
-    const data = envelope?.data || envelope
+    const data = unwrapResponse<{ accounts?: MetaAnalyticsResponse[]; cached?: boolean }>(response)
     analyticsData.value = data.accounts || []
     isCached.value = data.cached || false
   } catch (err: any) {
     console.error('Failed to load analytics:', err?.response?.data, err)
     const errData = err?.response?.data
-    const msg = errData?.data?.message || errData?.message || err?.message || 'Failed to load analytics'
+    const msg = errData?.data?.message || errData?.message || err?.message || t('metaInsights.loadFailed')
     toast.error(msg)
     error.value = t('metaInsights.errorLoadingInsights')
     analyticsData.value = []
@@ -513,6 +515,12 @@ function aggregateCallData(points: MetaCallDataPoint[]) {
   }
 }
 
+// Delivered as a share of sent, one decimal place.
+const messagingDeliveryRate = computed(() => {
+  const totals = (aggregatedData.value as ReturnType<typeof aggregateMessagingData> | null)?.totals
+  return totals && totals.sent > 0 ? (totals.delivered / totals.sent * 100).toFixed(1) : 0
+})
+
 // Chart data
 const messagingChartData = computed(() => {
   if (!aggregatedData.value || activeTab.value !== 'analytics') {
@@ -591,36 +599,19 @@ function callChartDataFor(data: ReturnType<typeof aggregateCallData>) {
 // Helper functions
 function formatTimestamp(ts: number): string {
   const date = new Date(ts * 1000)
-  if (selectedGranularity.value === 'HALF_HOUR') {
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-  } else if (selectedGranularity.value === 'MONTH') {
-    return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-  }
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  if (selectedGranularity.value === 'HALF_HOUR') return formatTime(date)
+  if (selectedGranularity.value === 'MONTH') return formatDate(date, 'monthYear')
+  return formatDate(date, 'dayMonth')
 }
 
 function formatCategory(category: string): string {
   return category.charAt(0) + category.slice(1).toLowerCase().replace(/_/g, ' ')
 }
 
+// Message costs run to fractions of a cent, so keep the currency's own
+// decimals rather than formatMoney's whole-unit default.
 function formatCurrency(value: number, currency: string = DEFAULT_CURRENCY): string {
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value)
-  } catch {
-    // Intl throws RangeError on a code it doesn't recognise. Never blank the
-    // whole view over one unexpected currency code.
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: DEFAULT_CURRENCY }).format(value)
-  }
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
-  const hours = Math.floor(mins / 60)
-  const remainingMins = mins % 60
-  return remainingMins > 0 ? `${hours}h ${remainingMins}m` : `${hours}h`
+  return formatMoney(value, currency, { maximumFractionDigits: undefined })
 }
 
 // The shared chart theme, like the dashboard and agent analytics. See
@@ -647,7 +638,7 @@ const chartOptions = barLineOptions()
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm" role="combobox" :aria-expanded="accountComboboxOpen" class="w-[180px] justify-between">
                 <span class="truncate">{{ selectedAccountName }}</span>
-                <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                <ChevronsUpDown class="ms-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
             <PopoverContent class="w-[180px] p-0">
@@ -660,7 +651,7 @@ const chartOptions = barLineOptions()
                       value="all"
                       @select="() => { selectedAccountId = 'all'; accountComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAccountId === 'all' ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAccountId === 'all' ? 'opacity-100' : 'opacity-0']" />
                       {{ $t('metaInsights.allAccounts') }}
                     </CommandItem>
                     <CommandItem
@@ -669,7 +660,7 @@ const chartOptions = barLineOptions()
                       :value="account.name"
                       @select="() => { selectedAccountId = account.id; accountComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAccountId === account.id ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAccountId === account.id ? 'opacity-100' : 'opacity-0']" />
                       {{ account.name }}
                     </CommandItem>
                   </CommandGroup>
@@ -723,19 +714,19 @@ const chartOptions = barLineOptions()
         <Tabs v-if="!error" v-model="activeTab" class="w-full">
           <TabsList class="grid w-full grid-cols-4 lg:w-auto lg:inline-flex">
             <TabsTrigger value="analytics">
-              <MessageSquare class="h-4 w-4 lg:mr-2" />
+              <MessageSquare class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.messaging') }}</span>
             </TabsTrigger>
             <TabsTrigger value="pricing_analytics">
-              <Wallet class="h-4 w-4 lg:mr-2" />
+              <Wallet class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.pricing') }}</span>
             </TabsTrigger>
             <TabsTrigger value="template_analytics">
-              <FileText class="h-4 w-4 lg:mr-2" />
+              <FileText class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.templates') }}</span>
             </TabsTrigger>
             <TabsTrigger value="call_analytics">
-              <Phone class="h-4 w-4 lg:mr-2" />
+              <Phone class="h-4 w-4 lg:me-2" />
               <span class="hidden lg:inline">{{ $t('metaInsights.calls') }}</span>
             </TabsTrigger>
           </TabsList>
@@ -764,21 +755,19 @@ const chartOptions = barLineOptions()
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.messagesSent') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent.toLocaleString() }}
+                    {{ formatNumber((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent) }}
                   </div>
                 </div>
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.messagesDelivered') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered.toLocaleString() }}
+                    {{ formatNumber((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered) }}
                   </div>
                 </div>
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.deliveryRate') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ ((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent > 0
-                      ? ((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered / (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent * 100).toFixed(1)
-                      : 0) }}%
+                    {{ messagingDeliveryRate }}%
                   </div>
                 </div>
               </div>
@@ -827,7 +816,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.volume.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.volume) }}
                       </div>
                     </div>
                   </div>
@@ -875,15 +864,15 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ $t('metaInsights.freeCustomerService') }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ group.agg.freeMessages.customerService.toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber(group.agg.freeMessages.customerService) }}</span>
                         </div>
                         <div class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ $t('metaInsights.freeEntryPoint') }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ group.agg.freeMessages.entryPoint.toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber(group.agg.freeMessages.entryPoint) }}</span>
                         </div>
                         <div class="flex items-center justify-between py-2 bg-green-500/10 rounded-md px-2 -mx-2">
                           <span class="text-sm font-medium text-green-400 light:text-green-600">{{ $t('metaInsights.totalFree') }}</span>
-                          <span class="font-bold text-green-400 light:text-green-600">{{ group.agg.freeMessages.total.toLocaleString() }}</span>
+                          <span class="font-bold text-green-400 light:text-green-600">{{ formatNumber(group.agg.freeMessages.total) }}</span>
                         </div>
                       </div>
                     </CardContent>
@@ -899,14 +888,14 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div v-for="(count, category) in group.agg.paidMessages.byCategory" :key="category" class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100 last:border-0">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ formatCategory(category as string) }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ (count as number).toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber((count as number)) }}</span>
                         </div>
                         <div v-if="Object.keys(group.agg.paidMessages.byCategory).length === 0" class="text-center text-white/50 light:text-gray-400 py-4">
                           {{ $t('metaInsights.noPaidMessages') }}
                         </div>
                         <div v-else class="flex items-center justify-between py-2 bg-amber-500/10 rounded-md px-2 -mx-2">
                           <span class="text-sm font-medium text-amber-400 light:text-amber-600">{{ $t('metaInsights.totalPaid') }}</span>
-                          <span class="font-bold text-amber-400 light:text-amber-600">{{ group.agg.paidMessages.total.toLocaleString() }}</span>
+                          <span class="font-bold text-amber-400 light:text-amber-600">{{ formatNumber(group.agg.paidMessages.total) }}</span>
                         </div>
                       </div>
                     </CardContent>
@@ -942,9 +931,9 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div v-for="(data, country) in group.agg.byCountry" :key="country" class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100 last:border-0">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ country }}</span>
-                          <div class="text-right">
-                            <span class="font-semibold text-white light:text-gray-900">{{ (data as {volume: number, cost: number}).volume.toLocaleString() }} {{ $t('metaInsights.msgs') }}</span>
-                            <span class="text-white/50 light:text-gray-500 ml-2">{{ formatCurrency((data as {volume: number, cost: number}).cost, group.currency) }}</span>
+                          <div class="text-end">
+                            <span class="font-semibold text-white light:text-gray-900">{{ formatNumber((data as {volume: number, cost: number}).volume) }} {{ $t('metaInsights.msgs') }}</span>
+                            <span class="text-white/50 light:text-gray-500 ms-2">{{ formatCurrency((data as {volume: number, cost: number}).cost, group.currency) }}</span>
                           </div>
                         </div>
                       </div>
@@ -987,7 +976,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.sent.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.sent) }}
                       </div>
                     </div>
                   </div>
@@ -1001,7 +990,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.delivered.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.delivered) }}
                       </div>
                     </div>
                   </div>
@@ -1015,7 +1004,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.read.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.read) }}
                       </div>
                     </div>
                   </div>
@@ -1029,7 +1018,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.replied.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.replied) }}
                       </div>
                     </div>
                   </div>
@@ -1043,7 +1032,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.clicked.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.clicked) }}
                       </div>
                     </div>
                   </div>
@@ -1074,11 +1063,11 @@ const chartOptions = barLineOptions()
                         <CardDescription>{{ $t('metaInsights.performanceByTemplate') }}</CardDescription>
                       </div>
                       <div class="relative w-full sm:w-64">
-                        <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/50 light:text-gray-400" />
+                        <Search class="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/50 light:text-gray-400" />
                         <Input
                           v-model="templateSearchQuery"
                           :placeholder="$t('metaInsights.searchTemplates')"
-                          class="pl-9"
+                          class="ps-9"
                         />
                       </div>
                     </div>
@@ -1097,19 +1086,19 @@ const chartOptions = barLineOptions()
                         <div v-if="item.name !== item.templateId" class="text-xs text-muted-foreground font-mono">{{ item.templateId }}</div>
                       </template>
                       <template #cell-sent="{ item }">
-                        {{ item.sent.toLocaleString() }}
+                        {{ formatNumber(item.sent) }}
                       </template>
                       <template #cell-delivered="{ item }">
-                        {{ item.delivered.toLocaleString() }}
+                        {{ formatNumber(item.delivered) }}
                       </template>
                       <template #cell-read="{ item }">
-                        {{ item.read.toLocaleString() }}
+                        {{ formatNumber(item.read) }}
                       </template>
                       <template #cell-replied="{ item }">
-                        {{ item.replied.toLocaleString() }}
+                        {{ formatNumber(item.replied) }}
                       </template>
                       <template #cell-clicked="{ item }">
-                        {{ item.clicked.toLocaleString() }}
+                        {{ formatNumber(item.clicked) }}
                       </template>
                       <template #cell-deliveryRate="{ item }">
                         {{ item.deliveryRate.toFixed(1) }}%
@@ -1159,7 +1148,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.calls.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.calls) }}
                       </div>
                     </div>
                   </div>
@@ -1173,7 +1162,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.incoming.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.incoming) }}
                       </div>
                     </div>
                   </div>
@@ -1187,7 +1176,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.outgoing.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.outgoing) }}
                       </div>
                     </div>
                   </div>

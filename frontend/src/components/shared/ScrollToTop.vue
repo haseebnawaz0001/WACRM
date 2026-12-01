@@ -41,8 +41,8 @@ onUnmounted(() => {
       v-show="isVisible"
       variant="secondary"
       size="icon"
-      class="fixed bottom-6 right-6 z-40 h-10 w-10 rounded-full shadow-lg shadow-black/20 ring-1 ring-white/[0.1] light:ring-gray-200 light:shadow-gray-300/30"
-      aria-label="Scroll to top"
+      class="fixed bottom-6 end-6 z-40 h-10 w-10 rounded-full shadow-lg shadow-black/20 ring-1 ring-white/[0.1] light:ring-gray-200 light:shadow-gray-300/30"
+      :aria-label="$t('common.scrollToTop')"
       @click="scrollToTop"
     >
       <ArrowUp class="h-4 w-4" />

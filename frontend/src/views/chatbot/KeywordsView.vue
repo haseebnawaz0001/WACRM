@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, SearchInput, DataTable, DeleteConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Key } from 'lucide-vue-next'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -52,8 +52,8 @@ const {
       limit: q.limit
     })
     // API response is wrapped in { status: "success", data: { rules: [...] } }
-    const data = (response.data as any).data || response.data
-    const items: KeywordRule[] = data.rules || []
+    const data = unwrapResponse<{ rules?: KeywordRule[]; total?: number }>(response)
+    const items = data.rules || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to load keyword rules:', err),
@@ -115,7 +115,7 @@ const emptyDescription = computed(() => {
       <template #actions>
         <RouterLink to="/chatbot/keywords/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('keywords.addRule') }}
           </Button>
         </RouterLink>
@@ -153,7 +153,7 @@ const emptyDescription = computed(() => {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="rules"
+                :item-name="$t('resources.keywordRules')"
                 @page-change="handlePageChange"
               >
                 <template #cell-keywords="{ item: rule }">
@@ -197,7 +197,7 @@ const emptyDescription = computed(() => {
                 <template #empty-action>
                   <RouterLink v-if="!searchQuery" to="/chatbot/keywords/new">
                     <Button variant="outline" size="sm">
-                      <Plus class="h-4 w-4 mr-2" />
+                      <Plus class="h-4 w-4 me-2" />
                       {{ $t('keywords.addRule') }}
                     </Button>
                   </RouterLink>

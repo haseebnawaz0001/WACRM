@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Loader2 } from 'lucide-vue-next'
 import { contactsService } from '@/services/api'
 import { useLatestRequest } from '@/composables/useListViewState'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export interface ContactPickerOption {
   id: string
@@ -69,9 +70,10 @@ async function search(term: string) {
   isSearching.value = true
   try {
     const found = await run(async () => {
-      const { data: envelope } = await contactsService.list({ search: term, limit: props.limit })
-      const data = (envelope as any)?.data ?? envelope
-      return (data?.contacts || (Array.isArray(data) ? data : [])) as ContactPickerOption[]
+      const data = unwrapResponse<{ contacts?: ContactPickerOption[] } | ContactPickerOption[] | null>(
+        await contactsService.list({ search: term, limit: props.limit }),
+      )
+      return Array.isArray(data) ? data : data?.contacts || []
     })
     // null means a newer search has started; leave the screen to that one.
     if (found === null) return
@@ -149,21 +151,21 @@ onBeforeUnmount(() => clearTimeout(timer))
       />
       <Loader2
         v-if="isSearching"
-        class="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground"
+        class="absolute end-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground"
       />
     </div>
     <ul v-if="results.length" role="listbox" class="max-h-40 overflow-y-auto rounded-md border">
       <li v-for="contact in results" :key="contact.id" role="option" :aria-selected="modelValue === contact.id">
         <button
           type="button"
-          class="w-full px-3 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+          class="w-full px-3 py-1.5 text-start text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
           :class="modelValue === contact.id ? 'bg-accent' : ''"
           @click="choose(contact)"
         >
           {{ labelFor(contact) }}
           <span
             v-if="contact.profile_name && contact.phone_number"
-            class="ml-1 text-xs text-muted-foreground"
+            class="ms-1 text-xs text-muted-foreground"
           >{{ contact.phone_number }}</span>
         </button>
       </li>

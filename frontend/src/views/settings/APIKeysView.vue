@@ -10,22 +10,13 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Key } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
+import type { APIKey } from '@/types'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-
-interface APIKey {
-  id: string
-  name: string
-  key_prefix: string
-  last_used_at: string | null
-  expires_at: string | null
-  is_active: boolean
-  created_at: string
-}
 
 const isDeleting = ref(false)
 
@@ -46,8 +37,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: APIKey[] = data.api_keys || []
+    const data = unwrapResponse<{ api_keys?: APIKey[]; total?: number }>(response)
+    const items = data.api_keys || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.apiKeys') }))),
@@ -99,7 +90,7 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
     <PageHeader :title="$t('apiKeys.title')" :description="$t('apiKeys.subtitle')" :icon="Key">
       <template #actions>
         <RouterLink v-if="canWrite" to="/settings/api-keys/new">
-          <Button size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('apiKeys.createApiKey') }}</Button>
+          <Button size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('apiKeys.createApiKey') }}</Button>
         </RouterLink>
       </template>
     </PageHeader>
@@ -121,11 +112,11 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable :items="apiKeys" :columns="columns" :is-loading="isLoading" :empty-icon="Key" :empty-title="searchQuery ? $t('apiKeys.noMatchingApiKeys') : $t('apiKeys.noApiKeysYet')" :empty-description="searchQuery ? $t('apiKeys.noMatchingApiKeysDesc') : $t('apiKeys.noApiKeysYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" item-name="API keys" @page-change="handlePageChange">
+              <DataTable :items="apiKeys" :columns="columns" :is-loading="isLoading" :empty-icon="Key" :empty-title="searchQuery ? $t('apiKeys.noMatchingApiKeys') : $t('apiKeys.noApiKeysYet')" :empty-description="searchQuery ? $t('apiKeys.noMatchingApiKeysDesc') : $t('apiKeys.noApiKeysYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" :item-name="$t('resources.apiKeys')" @page-change="handlePageChange">
                 <template #cell-name="{ item: key }">
                   <RouterLink :to="`/settings/api-keys/${key.id}`" class="font-medium hover:opacity-80">{{ key.name }}</RouterLink>
                 </template>
-                <template #cell-key="{ item: key }"><code class="bg-muted px-2 py-1 rounded-md text-sm">whm_{{ key.key_prefix }}...</code></template>
+                <template #cell-key="{ item: key }"><code class="bg-muted px-2 py-1 rounded-md text-sm">{{ 'whm_' + key.key_prefix }}...</code></template>
                 <template #cell-last_used="{ item: key }">{{ formatDateTime(key.last_used_at) }}</template>
                 <template #cell-expires="{ item: key }">{{ formatDateTime(key.expires_at) }}</template>
                 <template #cell-status="{ item: key }">
@@ -146,7 +137,7 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
                 </template>
                 <template #empty-action>
                   <RouterLink v-if="canWrite" to="/settings/api-keys/new">
-                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 mr-2" />{{ $t('apiKeys.createApiKey') }}</Button>
+                    <Button variant="outline" size="sm"><Plus class="h-4 w-4 me-2" />{{ $t('apiKeys.createApiKey') }}</Button>
                   </RouterLink>
                 </template>
               </DataTable>

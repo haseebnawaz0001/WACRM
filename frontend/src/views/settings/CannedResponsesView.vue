@@ -12,8 +12,8 @@ import { PageHeader, SearchInput, DeleteConfirmDialog, DataTable, IconButton, Er
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, MessageSquareText, Pencil, Trash2, Copy } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
-import { CANNED_RESPONSE_CATEGORIES, getLabelFromValue } from '@/lib/constants'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { CANNED_RESPONSE_CATEGORIES } from '@/lib/constants'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
@@ -47,8 +47,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: CannedResponse[] = data.canned_responses || []
+    const data = unwrapResponse<{ canned_responses?: CannedResponse[]; total?: number }>(response)
+    const items = data.canned_responses || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.cannedResponses') }))),
@@ -88,14 +88,17 @@ async function confirmDelete() {
 }
 
 function copyToClipboard(content: string) { navigator.clipboard.writeText(content); toast.success(t('common.copiedToClipboard')) }
-function getCategoryLabel(category: string): string { return getLabelFromValue(CANNED_RESPONSE_CATEGORIES, category) || t('cannedResponses.uncategorized') }
+function getCategoryLabel(category: string): string {
+  if (!category) return t('cannedResponses.uncategorized')
+  return CANNED_RESPONSE_CATEGORIES.some(c => c.value === category) ? t(`cannedResponses.categories.${category}`) : category
+}
 </script>
 
 <template>
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('cannedResponses.title')" :icon="MessageSquareText" :description="$t('cannedResponses.subtitle')">
       <template #actions>
-        <Button size="sm" @click="openCreate"><Plus class="h-4 w-4 mr-2" />{{ $t('cannedResponses.addResponse') }}</Button>
+        <Button size="sm" @click="openCreate"><Plus class="h-4 w-4 me-2" />{{ $t('cannedResponses.addResponse') }}</Button>
       </template>
     </PageHeader>
 
@@ -119,7 +122,7 @@ function getCategoryLabel(category: string): string { return getLabelFromValue(C
                     <SelectTrigger class="w-[150px]" :aria-label="$t('common.all')"><SelectValue :placeholder="$t('common.all')" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">{{ $t('cannedResponses.allCategories') }}</SelectItem>
-                      <SelectItem v-for="cat in CANNED_RESPONSE_CATEGORIES" :key="cat.value" :value="cat.value">{{ cat.label }}</SelectItem>
+                      <SelectItem v-for="cat in CANNED_RESPONSE_CATEGORIES" :key="cat.value" :value="cat.value">{{ $t(`cannedResponses.categories.${cat.value}`) }}</SelectItem>
                     </SelectContent>
                   </Select>
                   <SearchInput v-model="searchQuery" :placeholder="$t('cannedResponses.searchResponses') + '...'" class="w-64" />
@@ -140,7 +143,7 @@ function getCategoryLabel(category: string): string { return getLabelFromValue(C
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="responses"
+                :item-name="$t('resources.cannedResponses')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: response }">
@@ -196,7 +199,7 @@ function getCategoryLabel(category: string): string { return getLabelFromValue(C
                 </template>
                 <template #empty-action>
                   <Button variant="outline" size="sm" @click="openCreate">
-                    <Plus class="h-4 w-4 mr-2" />{{ $t('cannedResponses.addResponse') }}
+                    <Plus class="h-4 w-4 me-2" />{{ $t('cannedResponses.addResponse') }}
                   </Button>
                 </template>
               </DataTable>

@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel, getVerificationBadgeClass, getVerificationStatusLabel, formatLimitTier } from '@/lib/utils'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
@@ -46,36 +46,7 @@ import {
   Check,
   X,
 } from 'lucide-vue-next'
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  app_id: string
-  phone_id: string
-  business_id: string
-  webhook_verify_token: string
-  api_version: string
-  is_default_incoming: boolean
-  is_default_outgoing: boolean
-  auto_read_receipt: boolean
-  // The API returns this (AccountResponse.business_calling_enabled) and the
-  // edit form reads it; it was simply missing from the local type.
-  business_calling_enabled: boolean
-  status: string
-  has_access_token: boolean
-  has_app_secret: boolean
-  // True when neither this account nor the server has an app secret, so the
-  // server refuses this number's incoming webhooks.
-  inbound_blocked?: boolean
-  phone_number?: string
-  display_name?: string
-  created_by_id?: string
-  created_by_name?: string
-  updated_by_id?: string
-  updated_by_name?: string
-  created_at: string
-  updated_at: string
-}
+import type { WhatsAppAccount } from '@/types'
 
 interface TestResult {
   success: boolean
@@ -145,7 +116,7 @@ async function loadAccount() {
   isNotFound.value = false
   try {
     const response = await api.get(`/accounts/${accountId.value}`)
-    const data = response.data.data || response.data
+    const data = unwrapResponse<WhatsAppAccount>(response)
     account.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -192,7 +163,7 @@ async function save() {
 
     if (isNew.value) {
       const response = await api.post('/accounts', payload)
-      const created = response.data.data || response.data
+      const created = unwrapResponse<WhatsAppAccount>(response)
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.Account') }))
       router.replace(`/settings/accounts/${created.id}`)
@@ -226,7 +197,7 @@ async function testConnection() {
   testingConnection.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/test`)
-    testResult.value = response.data.data
+    testResult.value = unwrapResponse<TestResult>(response)
     if (testResult.value?.success) {
       toast.success(t('accounts.connectionSuccess', 'Connection successful'))
     } else {
@@ -245,7 +216,7 @@ async function subscribeApp() {
   subscribing.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/subscribe`)
-    if (response.data.data?.success) {
+    if (unwrapResponse<{ success?: boolean } | null>(response)?.success) {
       toast.success(t('accounts.subscribeSuccess', 'Subscribed successfully'))
     } else {
       toast.error(t('accounts.subscribeFailed', 'Subscribe failed'))
@@ -289,24 +260,24 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
         <Button v-if="!isNew && account" variant="outline" size="sm" :disabled="testingConnection" @click="testConnection">
-          <Loader2 v-if="testingConnection" class="h-4 w-4 animate-spin mr-1" />
-          <RefreshCw v-else class="h-4 w-4 mr-1" />
+          <Loader2 v-if="testingConnection" class="h-4 w-4 animate-spin me-1" />
+          <RefreshCw v-else class="h-4 w-4 me-1" />
           {{ $t('accounts.test', 'Test') }}
         </Button>
         <Button v-if="!isNew && account" variant="outline" size="sm" :disabled="subscribing" @click="subscribeApp">
-          <Loader2 v-if="subscribing" class="h-4 w-4 animate-spin mr-1" />
-          <Bell v-else class="h-4 w-4 mr-1" />
+          <Loader2 v-if="subscribing" class="h-4 w-4 animate-spin me-1" />
+          <Bell v-else class="h-4 w-4 me-1" />
           {{ $t('accounts.subscribe', 'Subscribe') }}
         </Button>
         <Button v-if="!isNew && account" variant="outline" size="sm" @click="isProfileDialogOpen = true">
-          <Store class="h-4 w-4 mr-1" />
+          <Store class="h-4 w-4 me-1" />
           {{ $t('accounts.businessProfile', 'Profile') }}
         </Button>
         <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>
@@ -320,7 +291,7 @@ onMounted(async () => {
             <span class="text-sm font-medium">{{ $t('accounts.connected', 'Connected') }}</span>
             <span v-if="testResult.display_phone_number" class="text-sm text-muted-foreground">— {{ testResult.display_phone_number }}</span>
             <Badge v-if="testResult.is_test_number" variant="outline" class="border-amber-600 text-amber-600">
-              <TestTube2 class="h-3 w-3 mr-1" /> {{ $t('accounts.testNumber', 'Test Number') }}
+              <TestTube2 class="h-3 w-3 me-1" /> {{ $t('accounts.testNumber', 'Test Number') }}
             </Badge>
           </div>
           <div v-if="testResult.warning" class="flex items-start gap-2 p-2 rounded-lg bg-amber-950/50 light:bg-amber-50 border border-amber-800 light:border-amber-200">
@@ -417,7 +388,7 @@ onMounted(async () => {
             </Label>
             <Input v-model="form.access_token" type="password" :disabled="!canWrite" />
             <Badge v-if="account?.has_access_token" variant="outline" class="border-green-600 text-green-600">
-              <Check class="h-3 w-3 mr-1" /> {{ $t('accounts.configured', 'Configured') }}
+              <Check class="h-3 w-3 me-1" /> {{ $t('accounts.configured', 'Configured') }}
             </Badge>
           </div>
           <div class="space-y-1.5">
@@ -427,7 +398,7 @@ onMounted(async () => {
             </Label>
             <Input v-model="form.app_secret" type="password" :disabled="!canWrite" />
             <Badge v-if="account?.has_app_secret" variant="outline" class="border-green-600 text-green-600">
-              <Check class="h-3 w-3 mr-1" /> {{ $t('accounts.configured', 'Configured') }}
+              <Check class="h-3 w-3 me-1" /> {{ $t('accounts.configured', 'Configured') }}
             </Badge>
             <div v-else-if="account?.inbound_blocked" class="flex items-start gap-2 p-2 rounded-lg bg-amber-950/50 light:bg-amber-50 border border-amber-800 light:border-amber-200">
               <AlertCircle class="h-4 w-4 text-amber-400 light:text-amber-600 mt-0.5 shrink-0" />
@@ -476,14 +447,14 @@ onMounted(async () => {
           <Label class="text-xs text-muted-foreground">{{ $t('accounts.webhookUrl', 'Webhook URL') }}</Label>
           <div class="flex items-center gap-2 mt-1">
             <code class="px-2 py-1 bg-muted rounded-md text-xs font-mono flex-1 truncate">{{ webhookUrl }}</code>
-            <IconButton :icon="Copy" label="Copy" @click="copyToClipboard(webhookUrl)" />
+            <IconButton :icon="Copy" :label="$t('common.copy')" @click="copyToClipboard(webhookUrl)" />
           </div>
         </div>
         <div>
           <Label class="text-xs text-muted-foreground">{{ $t('accounts.verifyToken', 'Verify Token') }}</Label>
           <div class="flex items-center gap-2 mt-1">
             <code class="px-2 py-1 bg-muted rounded-md text-xs font-mono flex-1 truncate">{{ account?.webhook_verify_token }}</code>
-            <IconButton :icon="Copy" label="Copy" @click="copyToClipboard(account?.webhook_verify_token || '')" />
+            <IconButton :icon="Copy" :label="$t('common.copy')" @click="copyToClipboard(account?.webhook_verify_token || '')" />
           </div>
         </div>
       </CardContent>
@@ -513,10 +484,10 @@ onMounted(async () => {
         </CardHeader>
         <CardContent>
           <ol class="list-decimal list-inside space-y-2.5 text-sm text-muted-foreground">
-            <li>{{ $t('accounts.setupStep1', 'Go to') }} <a href="https://developers.facebook.com" target="_blank" class="text-primary hover:underline">Meta Developer Console</a> {{ $t('accounts.setupStep1End', 'and create an app') }}</li>
+            <li>{{ $t('accounts.setupStep1', 'Go to') }} <a href="https://developers.facebook.com" target="_blank" class="text-primary hover:underline">{{ $t('accounts.metaDevConsole') }}</a> {{ $t('accounts.setupStep1End', 'and create an app') }}</li>
             <li>{{ $t('accounts.setupStep2', 'Add WhatsApp product to your app') }}</li>
             <li>{{ $t('accounts.setupStep3', 'Copy') }} <strong>{{ $t('accounts.setupStep3Bold1', 'Phone Number ID') }}</strong> {{ $t('accounts.setupStep3And', 'and') }} <strong>{{ $t('accounts.setupStep3Bold2', 'Business Account ID') }}</strong></li>
-            <li>{{ $t('accounts.setupStep4', 'Generate a permanent token from') }} <a href="https://business.facebook.com/settings/system-users" target="_blank" class="text-primary hover:underline">Business Settings</a></li>
+            <li>{{ $t('accounts.setupStep4', 'Generate a permanent token from') }} <a href="https://business.facebook.com/settings/system-users" target="_blank" class="text-primary hover:underline">{{ $t('accounts.businessSettingsLink') }}</a></li>
             <li>{{ $t('accounts.setupStep5', 'Configure the webhook URL and verify token in Meta dashboard') }}</li>
             <li>{{ $t('accounts.setupStep6', 'Click Test Connection to verify') }}</li>
           </ol>

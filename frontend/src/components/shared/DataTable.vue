@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/table'
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-vue-next'
 import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState } from '@/components/ui/empty-state'
 import PaginationControls from './PaginationControls.vue'
 import type { Component } from 'vue'
 import type { Column } from './types'
@@ -252,7 +253,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
     <slot name="bulk-bar" :selected="selected" :clear="clearSelection" />
     <button
       type="button"
-      class="ml-auto text-sm text-muted-foreground underline-offset-2 hover:underline"
+      class="ms-auto text-sm text-muted-foreground underline-offset-2 hover:underline"
       @click="clearSelection"
     >
       &times;
@@ -277,7 +278,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
           :key="col.key"
           :class="[
             col.width,
-            col.align === 'right' && 'text-right',
+            col.align === 'right' && 'text-end',
             col.align === 'center' && 'text-center',
             col.sortable && 'cursor-pointer select-none hover:text-foreground transition-colors',
           ]"
@@ -332,6 +333,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
             <button
               type="button"
               class="mt-2 text-sm underline underline-offset-2"
+              :aria-label="$t('common.retry')"
               @click="emit('retry')"
             >
               &#8635;
@@ -344,14 +346,11 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
       <TableRow v-else-if="sortedItems.length === 0">
         <TableCell :colspan="columnCount" class="h-24 text-center text-muted-foreground">
           <slot name="empty">
-            <div v-if="emptyIcon" class="mb-3 mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 ring-1 ring-primary/15">
-              <component :is="emptyIcon" class="h-7 w-7 text-primary/60" />
-            </div>
-            <p v-if="emptyTitle">{{ emptyTitle }}</p>
-            <p v-if="emptyDescription" class="text-sm">{{ emptyDescription }}</p>
-            <div class="mt-3">
-              <slot name="empty-action" />
-            </div>
+            <EmptyState :icon="emptyIcon" :title="emptyTitle" :description="emptyDescription" class="py-6">
+              <template v-if="$slots['empty-action']" #action>
+                <slot name="empty-action" />
+              </template>
+            </EmptyState>
           </slot>
         </TableCell>
       </TableRow>
@@ -377,7 +376,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
           v-for="col in visibleColumns"
           :key="col.key"
           :class="[
-            col.align === 'right' && 'text-right',
+            col.align === 'right' && 'text-end',
             col.align === 'center' && 'text-center',
           ]"
         >

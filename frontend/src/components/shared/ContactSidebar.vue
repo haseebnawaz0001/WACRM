@@ -91,7 +91,7 @@ function toggle(id: string) {
       <section v-else class="rounded-lg border">
         <button
           type="button"
-          class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+          class="flex w-full items-center justify-between gap-2 px-3 py-2 text-start"
           :aria-expanded="!collapsed[section.id]"
           @click="toggle(section.id)"
         >

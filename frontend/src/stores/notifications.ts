@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { notificationsService, type AppNotification } from '@/services/api'
 import { wsService } from '@/services/websocket'
+import { unwrapResponse } from '@/lib/api-utils'
 
 /**
  * Notifications store (plan 00, F5).
@@ -24,13 +25,9 @@ export const useNotificationsStore = defineStore('notifications', () => {
   const hasMore = computed(() => nextCursor.value !== null)
   const unread = computed(() => items.value.filter(n => !n.read_at))
 
-  function unwrap(response: any) {
-    return response.data?.data ?? response.data
-  }
-
   async function fetchUnreadCount() {
     try {
-      const data = unwrap(await notificationsService.unreadCount())
+      const data = unwrapResponse<{ count?: number }>(await notificationsService.unreadCount())
       unreadCount.value = data.count ?? 0
     } catch {
       // A failed count must not break the shell it is rendered in.
@@ -40,7 +37,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
   async function fetchNotifications() {
     isLoading.value = true
     try {
-      const data = unwrap(await notificationsService.list({ limit: 20 }))
+      const data = unwrapResponse<{ notifications?: AppNotification[]; next_cursor?: string }>(await notificationsService.list({ limit: 20 }))
       items.value = data.notifications || []
       nextCursor.value = data.next_cursor ?? null
       hasLoaded.value = true
@@ -56,7 +53,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     if (isLoadingMore.value || !nextCursor.value) return
     isLoadingMore.value = true
     try {
-      const data = unwrap(await notificationsService.list({ limit: 20, cursor: nextCursor.value }))
+      const data = unwrapResponse<{ notifications?: AppNotification[]; next_cursor?: string }>(await notificationsService.list({ limit: 20, cursor: nextCursor.value }))
       items.value = [...items.value, ...(data.notifications || [])]
       nextCursor.value = data.next_cursor ?? null
     } catch {

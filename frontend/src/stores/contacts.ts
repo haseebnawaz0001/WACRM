@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { contactsService, messagesService } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 // Phones are stored without leading + or whitespace (see CreateContact in
 // internal/handlers/contacts.go). Strip them from a digit-only query so a user
@@ -148,7 +149,7 @@ export const useContactsStore = defineStore('contacts', () => {
       }, { signal: controller.signal })
       if (seq !== listSeq) return
       // API returns { status: "success", data: { contacts: [...], total: number } }
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ contacts?: Contact[]; total?: number }>(response)
       contacts.value = data.contacts || []
       contactsTotal.value = data.total ?? contacts.value.length
       contactsPage.value = 1
@@ -181,7 +182,7 @@ export const useContactsStore = defineStore('contacts', () => {
     const seq = listSeq
     try {
       const response = await contactsService.get(id)
-      const data = response.data.data || response.data
+      const data = unwrapResponse<Contact>(response)
       if (!data?.id) return
 
       if (currentContact.value?.id === data.id) {
@@ -232,7 +233,7 @@ export const useContactsStore = defineStore('contacts', () => {
       // The list was reloaded (new search, new tags) while this page was in
       // flight: it belongs to the old list, so drop it.
       if (seq !== listSeq) return
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ contacts?: Contact[]; total?: number }>(response)
       const newContacts = data.contacts || []
 
       if (newContacts.length > 0) {
@@ -267,7 +268,7 @@ export const useContactsStore = defineStore('contacts', () => {
     try {
       const response = await contactsService.get(id)
       // API returns { status: "success", data: { ... } }
-      const data = response.data.data || response.data
+      const data = unwrapResponse<Contact>(response)
       if (seq !== contactSeq) return null
       currentContact.value = data
       return data
@@ -301,7 +302,7 @@ export const useContactsStore = defineStore('contacts', () => {
       const response = await messagesService.list(contactId, params, { signal: controller.signal })
       if (seq !== messagesSeq) return
       // API returns { status: "success", data: { messages: [...], has_more: boolean } }
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ messages?: Message[]; has_more?: boolean }>(response)
       messages.value = data.messages || []
       hasMoreMessages.value = data.has_more === true
     } catch (error) {
@@ -332,7 +333,7 @@ export const useContactsStore = defineStore('contacts', () => {
       // Another chat was opened (or this one reloaded) while this was in
       // flight; prepending now would mix two conversations.
       if (seq !== messagesSeq || !isMessagesFor(contactId)) return
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ messages?: Message[]; has_more?: boolean }>(response)
       const olderMessages = data.messages || []
 
       if (olderMessages.length > 0) {
@@ -364,7 +365,7 @@ export const useContactsStore = defineStore('contacts', () => {
         ...(extra?.interactive ? { interactive: extra.interactive } : {}),
       })
       // API returns { status: "success", data: { ... } }
-      const newMessage = response.data.data || response.data
+      const newMessage = unwrapResponse<Message>(response)
       // Use addMessage which has duplicate checking (WebSocket may also broadcast this)
       addMessage(newMessage)
 
@@ -392,7 +393,7 @@ export const useContactsStore = defineStore('contacts', () => {
         button_params: buttonParams,
         account_name: accountName
       }, headerFile)
-      const data = response.data.data || response.data
+      const data = unwrapResponse<Message>(response)
       // Use addMessage which has duplicate checking (WebSocket may also broadcast this)
       addMessage(data)
       return data

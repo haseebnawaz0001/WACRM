@@ -46,7 +46,7 @@ const view = computed(() => props.data.view)
       <div class="min-w-0 flex-1">
         <p class="line-clamp-2 text-[13.5px] font-medium leading-5">{{ view.title }}</p>
         <p v-if="view.problem" class="mt-0.5 line-clamp-2 text-xs leading-4 text-amber-300 light:text-amber-700">
-          <AlertTriangle class="-mt-px mr-1 inline h-3 w-3" aria-hidden="true" />{{ view.problem }}
+          <AlertTriangle class="-mt-px me-1 inline h-3 w-3" aria-hidden="true" />{{ view.problem }}
         </p>
         <p v-else-if="view.parts?.length" class="mt-0.5 line-clamp-2 break-words text-xs leading-4 text-white/50 light:text-gray-500">
           <span

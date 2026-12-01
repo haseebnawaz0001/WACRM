@@ -1,28 +1,30 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Clock } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
 import BaseNode from '@/components/calling/nodes/BaseNode.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ data: any }>()
+const { t } = useI18n()
 
 const summary = computed(() => {
   const cfg = props.data?.config?.input_config || props.data?.config || {}
   const schedule = (cfg.schedule as any[]) || []
   const active = schedule.filter((s) => s?.enabled).length
-  return `${active}/7 days active`
+  return t('flowBuilder.canvas.daysActive', { active })
 })
 
-const outputHandles = [
-  { id: 'in_hours', label: 'Open', title: 'Within business hours' },
-  { id: 'out_of_hours', label: 'Closed', title: 'Outside business hours' },
-]
+const outputHandles = computed(() => [
+  { id: 'in_hours', label: t('flowBuilder.canvas.handleOpen'), title: t('flowBuilder.canvas.withinHours') },
+  { id: 'out_of_hours', label: t('flowBuilder.canvas.handleClosed'), title: t('flowBuilder.canvas.outsideHours') },
+])
 </script>
 
 <template>
   <BaseNode
-    :label="data?.label || 'Timing'"
+    :label="data?.label || $t('flowBuilder.nodeTypes.timing')"
     header-class="bg-cyan-600"
     :output-handles="outputHandles"
     :has-input="!data?.isEntryNode"

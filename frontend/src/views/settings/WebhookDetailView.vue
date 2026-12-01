@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { webhooksService, type Webhook, type WebhookEvent } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
@@ -78,7 +78,7 @@ const breadcrumbs = computed(() => [
 async function fetchAvailableEvents() {
   try {
     const response = await webhooksService.list({ limit: 1 })
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ available_events?: WebhookEvent[] }>(response)
     availableEvents.value = data.available_events || []
   } catch {
     // Events will remain empty; form can still be used
@@ -90,7 +90,8 @@ async function loadWebhook() {
   isNotFound.value = false
   try {
     const response = await webhooksService.get(webhookId.value)
-    const data = (response.data as any).data?.webhook || (response.data as any).data || response.data
+    const body = unwrapResponse<Webhook & { webhook?: Webhook }>(response)
+    const data = body?.webhook || body
     webhook.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -164,7 +165,8 @@ async function save() {
 
     if (isNew.value) {
       const response = await webhooksService.create(payload)
-      const created = (response.data as any).data?.webhook || (response.data as any).data || response.data
+      const body = unwrapResponse<Webhook & { webhook?: Webhook }>(response)
+      const created = body?.webhook || body
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.Webhook') }))
       router.replace(`/settings/webhooks/${created.id}`)
@@ -233,13 +235,13 @@ onMounted(async () => {
       <template #actions>
         <div class="flex items-center gap-2">
           <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-            <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+            <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
           </Button>
           <Button v-if="!isNew" variant="outline" size="sm" @click="testWebhook" :disabled="isTesting">
-            <Play class="h-4 w-4 mr-1" /> {{ isTesting ? $t('webhooks.testing', 'Testing...') : $t('webhooks.testWebhook') }}
+            <Play class="h-4 w-4 me-1" /> {{ isTesting ? $t('webhooks.testing', 'Testing...') : $t('webhooks.testWebhook') }}
           </Button>
           <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-            <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+            <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
           </Button>
         </div>
       </template>
@@ -298,7 +300,7 @@ onMounted(async () => {
                 <Input v-model="newHeaderKey" :placeholder="$t('webhooks.headerName')" class="flex-1" />
                 <Input v-model="newHeaderValue" :placeholder="$t('webhooks.headerValue')" class="flex-1" />
                 <Button variant="outline" size="sm" @click="addHeader">
-                  <Plus class="h-3 w-3 mr-1" /> {{ $t('common.add') }}
+                  <Plus class="h-3 w-3 me-1" /> {{ $t('common.add') }}
                 </Button>
               </div>
             </div>

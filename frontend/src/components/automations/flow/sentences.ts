@@ -14,6 +14,7 @@ import { CONDITION, WAIT, type FlowStep } from './tree'
 import { triggerDef } from './triggers'
 import { templateParamNames } from '@/components/crmactions/schema'
 import type { useLookups } from '../useLookups'
+import { formatNumber } from '@/composables/useFormatters'
 
 type T = (key: string, ...args: any[]) => string
 type Lookups = ReturnType<typeof useLookups>
@@ -307,7 +308,7 @@ export function stepSentence(t: T, lookups: Lookups, fields: FilterFieldInfo[], 
     case 'create_deal':
       return sentence(title, [
         [val(quote(lookups, c.title, 40))],
-        c.value ? [val(Number(c.value).toLocaleString())] : [],
+        c.value ? [val(formatNumber(Number(c.value)))] : [],
         [txt(lookups.pipeline(c.pipeline_id)?.name || '')]
       ])
     case 'move_deal_stage': {

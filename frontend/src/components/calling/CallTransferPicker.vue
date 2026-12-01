@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, Users, Loader2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -24,8 +25,7 @@ onMounted(async () => {
   loading.value = true
   try {
     const response = await teamsService.list()
-    const data = response.data as any
-    teams.value = data.data?.teams ?? data.teams ?? []
+    teams.value = unwrapResponse<{ teams?: Team[] } | null>(response)?.teams ?? []
   } catch {
     // ignore
   } finally {
@@ -39,8 +39,7 @@ async function selectTeam(team: Team) {
   membersLoading.value = true
   try {
     const response = await teamsService.listMembers(team.id)
-    const data = response.data as any
-    members.value = data.data?.members ?? data.members ?? []
+    members.value = unwrapResponse<{ members?: TeamMember[] } | null>(response)?.members ?? []
   } catch {
     // ignore
   } finally {
@@ -87,7 +86,7 @@ async function doTransfer(agentId?: string) {
           <button
             v-for="team in teams"
             :key="team.id"
-            class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-accent text-left transition-colors"
+            class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-accent text-start transition-colors"
             @click="selectTeam(team)"
           >
             <div class="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -95,7 +94,7 @@ async function doTransfer(agentId?: string) {
             </div>
             <div class="min-w-0">
               <p class="text-sm font-medium truncate">{{ team.name }}</p>
-              <p class="text-xs text-muted-foreground">{{ team.member_count }} members</p>
+              <p class="text-xs text-muted-foreground">{{ t('callTransfers.memberCount', { count: team.member_count ?? 0 }, team.member_count ?? 0) }}</p>
             </div>
           </button>
         </div>
@@ -105,7 +104,7 @@ async function doTransfer(agentId?: string) {
       <div v-else>
         <div class="flex items-center gap-2 mb-3">
           <Button variant="ghost" size="sm" class="h-7 w-7 p-0" @click="goBack">
-            <ArrowLeft class="h-4 w-4" />
+            <ArrowLeft class="h-4 w-4 rtl:rotate-180" />
           </Button>
           <p class="text-sm text-muted-foreground">{{ selectedTeam?.name }}</p>
         </div>
@@ -116,7 +115,7 @@ async function doTransfer(agentId?: string) {
           :disabled="store.isTransferring"
           @click="doTransfer()"
         >
-          <Loader2 v-if="store.isTransferring" class="h-4 w-4 animate-spin mr-2" />
+          <Loader2 v-if="store.isTransferring" class="h-4 w-4 animate-spin me-2" />
           {{ t('callTransfers.transferToTeam') }}
         </Button>
 
@@ -129,7 +128,7 @@ async function doTransfer(agentId?: string) {
           <button
             v-for="member in members"
             :key="member.user_id"
-            class="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-accent text-left transition-colors"
+            class="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-accent text-start transition-colors"
             :disabled="store.isTransferring"
             @click="doTransfer(member.user_id)"
           >

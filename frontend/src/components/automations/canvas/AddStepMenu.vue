@@ -109,7 +109,7 @@ function indexOf(item: Item) {
           :data-active="indexOf(item) === active"
           :title="item.blocked || undefined"
           :class="[
-            'flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left data-[active=true]:bg-accent',
+            'flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-start data-[active=true]:bg-accent',
             item.blocked ? 'cursor-not-allowed opacity-45' : ''
           ]"
           @mouseenter="active = indexOf(item)"

@@ -31,6 +31,8 @@ import {
 // Centralized Chart.js setup (registered once)
 import { Line, Bar, Doughnut, chartColors, barLineOptions, pieOptions } from '@/lib/charts'
 import { useDateRange } from '@/composables/useDateRange'
+import { formatDate } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 interface AgentAnalyticsSummary {
   total_transfers_handled: number
@@ -139,8 +141,7 @@ const fetchAnalytics = async () => {
       params.agent_id = selectedAgentId.value
     }
     const response = await agentAnalyticsService.getSummary(params)
-    const data = response.data.data || response.data
-    analytics.value = data
+    analytics.value = unwrapResponse<AgentAnalyticsResponse>(response)
   } catch (err) {
     console.error('Failed to load agent analytics:', err)
     error.value = t('agentAnalytics.errorLoadingAnalytics')
@@ -180,10 +181,7 @@ const trendChartData = computed(() => {
   }
 
   return {
-    labels: analytics.value.trend_data.map(t => {
-      const date = new Date(t.date)
-      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    }),
+    labels: analytics.value.trend_data.map(t => formatDate(t.date, 'dayMonth')),
     datasets: [
       {
         label: t('agentAnalytics.transfersHandled'),
@@ -242,7 +240,7 @@ const comparisonChartData = computed(() => {
   }
 
   return {
-    labels: analytics.value.agent_stats.map(a => a.agent_name || 'Unknown'),
+    labels: analytics.value.agent_stats.map(a => a.agent_name || t('common.unknown')),
     datasets: [
       {
         label: t('agentAnalytics.transfersHandled'),
@@ -284,7 +282,7 @@ void _displayStats.value // Suppress unused warning
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm" role="combobox" :aria-expanded="agentComboboxOpen" class="w-[200px] justify-between">
                 <span class="truncate">{{ selectedAgentName }}</span>
-                <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                <ChevronsUpDown class="ms-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
             <PopoverContent class="w-[200px] p-0">
@@ -297,7 +295,7 @@ void _displayStats.value // Suppress unused warning
                       value="all"
                       @select="() => { selectedAgentId = 'all'; agentComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAgentId === 'all' ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAgentId === 'all' ? 'opacity-100' : 'opacity-0']" />
                       {{ $t('agentAnalytics.allAgents') }}
                     </CommandItem>
                     <CommandItem
@@ -306,7 +304,7 @@ void _displayStats.value // Suppress unused warning
                       :value="agent.full_name"
                       @select="() => { selectedAgentId = agent.id; agentComboboxOpen = false }"
                     >
-                      <Check :class="['mr-2 h-4 w-4', selectedAgentId === agent.id ? 'opacity-100' : 'opacity-0']" />
+                      <Check :class="['me-2 h-4 w-4', selectedAgentId === agent.id ? 'opacity-100' : 'opacity-0']" />
                       {{ agent.full_name }}
                     </CommandItem>
                   </CommandGroup>

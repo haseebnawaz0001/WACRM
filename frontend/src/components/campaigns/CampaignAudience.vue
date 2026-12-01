@@ -24,6 +24,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { Users, RefreshCw } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   campaignId: string
@@ -48,8 +49,7 @@ const editable = computed(() => props.editable !== false)
 async function loadSegments() {
   if (!canUseSegments.value) return
   try {
-    const { data: envelope } = await segmentsService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ segments?: Segment[] }>(await segmentsService.list())
     segments.value = data.segments || []
   } catch {
     segments.value = []
@@ -74,8 +74,7 @@ async function refreshPreview() {
   }
   isPreviewing.value = true
   try {
-    const { data: envelope } = await campaignAudienceService.preview(props.campaignId)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<AudiencePreview>(await campaignAudienceService.preview(props.campaignId))
     preview.value = data
   } catch {
     preview.value = null
@@ -111,7 +110,7 @@ onMounted(async () => {
         :disabled="isPreviewing"
         @click="refreshPreview"
       >
-        <RefreshCw class="mr-1.5 h-4 w-4" :class="isPreviewing ? 'animate-spin' : ''" />
+        <RefreshCw class="me-1.5 h-4 w-4" :class="isPreviewing ? 'animate-spin' : ''" />
         {{ t('campaignAudience.refresh') }}
       </Button>
     </CardHeader>

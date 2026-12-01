@@ -51,6 +51,7 @@ const tree = computed(() => {
 
 <script lang="ts">
 import { defineComponent, h, type PropType } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 interface TNode {
   step: {
@@ -67,6 +68,14 @@ const TreeNodes = defineComponent({
     depth: { type: Number, default: 0 }
   },
   setup(props) {
+    const { t, te } = useI18n()
+
+    // Node types the editor knows get their translated name; anything else shows as stored.
+    function nodeTypeName(type: string): string {
+      const key = `calling.nodeTypes.${type}`
+      return te(key) ? t(key) : type.replace('_', ' ')
+    }
+
     return () => {
       if (!props.nodes.length) return null
 
@@ -118,7 +127,7 @@ const TreeNodes = defineComponent({
             rowContent = h('div', { class: 'flex items-center gap-2 py-1' }, [
               h('div', {
                 class: 'flex items-center justify-center h-6 px-1.5 rounded-md bg-muted text-xs font-medium shrink-0'
-              }, 'menu'),
+              }, nodeTypeName('menu')),
               h('span', { class: 'text-sm' }, step.label || '-'),
               step.outcome ? h('span', { class: 'text-xs text-muted-foreground' }, `(${step.outcome})`) : null,
             ])
@@ -127,21 +136,21 @@ const TreeNodes = defineComponent({
               h('div', {
                 class: 'flex items-center justify-center h-6 w-6 rounded-full bg-amber-600 shrink-0'
               }, [h(ArrowRight, { class: 'h-3 w-3 text-white' })]),
-              h('span', { class: 'text-sm' }, step.label || 'Transfer'),
+              h('span', { class: 'text-sm' }, step.label || nodeTypeName('transfer')),
             ])
           } else if (step.type === 'hangup') {
             rowContent = h('div', { class: 'flex items-center gap-2 py-1' }, [
               h('div', {
                 class: 'flex items-center justify-center h-6 w-6 rounded-full bg-red-600 shrink-0 text-white text-xs'
               }, 'x'),
-              h('span', { class: 'text-sm' }, step.label || 'Hangup'),
+              h('span', { class: 'text-sm' }, step.label || nodeTypeName('hangup')),
             ])
           } else if (step.type) {
             // greeting, timing, http_callback, gather, etc.
             rowContent = h('div', { class: 'flex items-center gap-2 py-1' }, [
               h('div', {
                 class: 'flex items-center justify-center h-6 px-1.5 rounded-md bg-muted text-xs font-medium shrink-0 capitalize'
-              }, step.type.replace('_', ' ')),
+              }, nodeTypeName(step.type)),
               h('span', { class: 'text-sm' }, step.label || '-'),
             ])
           } else {
@@ -159,7 +168,7 @@ const TreeNodes = defineComponent({
           if (hasChildren) {
             elements.push(
               h('div', {
-                class: 'ml-3 pl-4 border-l-2 border-muted-foreground/30'
+                class: 'ms-3 ps-4 border-s-2 border-muted-foreground/30'
               }, [
                 h(TreeNodes, { nodes: node.children, depth: props.depth + 1 })
               ])

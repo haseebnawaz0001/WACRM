@@ -47,10 +47,18 @@ import {
   UserMinus,
   Shield,
 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+
+// Translation keys for the assignment strategy labels in lib/constants.
+const strategyLabelKeys: Record<string, string> = {
+  round_robin: 'teams.roundRobin',
+  load_balanced: 'teams.loadBalanced',
+  manual: 'teams.manualQueue',
+}
 const teamsStore = useTeamsStore()
 const usersStore = useUsersStore()
 const authStore = useAuthStore()
@@ -98,7 +106,7 @@ async function loadTeam() {
   isNotFound.value = false
   try {
     const response = await teamsService.get(teamId.value)
-    const data = (response.data as any).data?.team || response.data?.team
+    const data = unwrapResponse<{ team: Team & { members?: TeamMember[] } }>(response)?.team
     team.value = data
     members.value = data.members || []
     syncForm()
@@ -245,10 +253,10 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
         <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>
@@ -278,7 +286,7 @@ onMounted(async () => {
             <SelectTrigger :aria-label="$t('teams.assignmentStrategy')"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem v-for="s in ASSIGNMENT_STRATEGIES" :key="s.value" :value="s.value">
-                {{ s.label }}
+                {{ $t(strategyLabelKeys[s.value]) }}
               </SelectItem>
             </SelectContent>
           </Select>
@@ -317,7 +325,7 @@ onMounted(async () => {
               <p class="text-xs text-muted-foreground truncate">{{ member.email }}</p>
             </div>
             <Badge variant="outline" class="text-xs shrink-0">
-              <Shield v-if="member.role === 'manager'" class="h-3 w-3 mr-1" />
+              <Shield v-if="member.role === 'manager'" class="h-3 w-3 me-1" />
               {{ member.role }}
             </Badge>
             <Button
@@ -356,10 +364,10 @@ onMounted(async () => {
                 </div>
                 <div class="flex gap-1 shrink-0">
                   <Button variant="outline" size="sm" class="h-7 text-xs" @click="addMember(user.id, 'agent')">
-                    <UserPlus class="h-3 w-3 mr-1" /> {{ $t('teams.agent', 'Agent') }}
+                    <UserPlus class="h-3 w-3 me-1" /> {{ $t('teams.agent', 'Agent') }}
                   </Button>
                   <Button variant="outline" size="sm" class="h-7 text-xs" @click="addMember(user.id, 'manager')">
-                    <Shield class="h-3 w-3 mr-1" /> {{ $t('teams.manager', 'Manager') }}
+                    <Shield class="h-3 w-3 me-1" /> {{ $t('teams.manager', 'Manager') }}
                   </Button>
                 </div>
               </div>

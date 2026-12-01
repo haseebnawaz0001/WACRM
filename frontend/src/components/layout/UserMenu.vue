@@ -28,6 +28,8 @@ import { toast } from 'vue-sonner'
 import { getInitials, getAvatarColor } from '@/lib/utils'
 import ThemeSwitcher from './ThemeSwitcher.vue'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
+import type { AgentTransfer } from '@/stores/transfers'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 
@@ -52,7 +54,7 @@ const handleAvailabilityChange = async (checked: boolean) => {
     isCheckingTransfers.value = true
     try {
       const response = await chatbotService.listTransfers({ status: 'active' })
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ transfers?: AgentTransfer[] }>(response)
       const transfers = data.transfers || []
       const userId = authStore.user?.id
       const myActiveTransfers = transfers.filter((t: any) => t.agent_id === userId)
@@ -81,7 +83,7 @@ const setAvailability = async (checked: boolean) => {
   isUpdatingAvailability.value = true
   try {
     const response = await usersService.updateAvailability(checked)
-    const data = response.data.data
+    const data = unwrapResponse<{ break_started_at?: string | null; transfers_to_queue?: number }>(response)
     authStore.setAvailability(checked, data.break_started_at)
 
     if (checked) {
@@ -172,7 +174,7 @@ const handleLogout = () => {
             'flex items-center justify-start w-full h-auto px-2 py-1.5 gap-2 hover:bg-white/[0.04] light:hover:bg-gray-100',
             collapsed && 'md:justify-center'
           ]"
-          aria-label="User menu"
+          :aria-label="t('userMenu.userMenu')"
         >
           <Avatar class="h-7 w-7 ring-2 ring-white/[0.1] light:ring-gray-200">
             <AvatarImage :src="undefined" />
@@ -185,7 +187,7 @@ const handleLogout = () => {
               {{ getInitials(authStore.user?.full_name || 'U') }}
             </AvatarFallback>
           </Avatar>
-          <div v-if="!collapsed" class="flex flex-col items-start text-left">
+          <div v-if="!collapsed" class="flex flex-col items-start text-start">
             <span class="text-[13px] font-medium truncate max-w-[140px] text-white light:text-gray-900">
               {{ authStore.user?.full_name }}
             </span>
@@ -216,7 +218,7 @@ const handleLogout = () => {
           <Switch
             :checked="authStore.isAvailable"
             :disabled="isUpdatingAvailability || isCheckingTransfers"
-            aria-label="Toggle availability status"
+            :aria-label="t('userMenu.toggleAvailability')"
             @update:checked="handleAvailabilityChange"
           />
         </div>
@@ -227,7 +229,7 @@ const handleLogout = () => {
             class="w-full justify-start px-2 py-1 h-auto text-[13px] font-normal text-white/70 hover:text-white hover:bg-white/[0.04] light:text-gray-600 light:hover:text-gray-900 light:hover:bg-gray-100"
             @click="isUserMenuOpen = false"
           >
-            <User class="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+            <User class="me-2 h-3.5 w-3.5" aria-hidden="true" />
             <span>{{ $t('userMenu.profile') }}</span>
           </Button>
         </RouterLink>
@@ -245,7 +247,7 @@ const handleLogout = () => {
           class="w-full justify-start px-2 py-1 h-auto text-[13px] font-normal text-white/70 hover:text-white hover:bg-white/[0.04] light:text-gray-600 light:hover:text-gray-900 light:hover:bg-gray-100"
           @click="handleLogout"
         >
-          <LogOut class="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+          <LogOut class="me-2 h-3.5 w-3.5" aria-hidden="true" />
           <span>{{ $t('userMenu.logOut') }}</span>
         </Button>
       </PopoverContent>

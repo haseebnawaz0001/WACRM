@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -10,6 +11,7 @@ import {
 } from '@/components/ui/popover'
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { MessageSquareText, Search, Loader2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   externalOpen?: boolean
@@ -20,6 +22,8 @@ const emit = defineEmits<{
   (e: 'select', response: CannedResponse): void
   (e: 'close'): void
 }>()
+
+const { t, te } = useI18n()
 
 const internalOpen = ref(false)
 const isLoading = ref(false)
@@ -55,7 +59,7 @@ async function fetchResponses() {
   isLoading.value = true
   try {
     const response = await cannedResponsesService.list({ active_only: 'true' })
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ canned_responses?: CannedResponse[] }>(response)
     responses.value = data.canned_responses || []
   } catch (error) {
     console.error('Failed to fetch canned responses:', error)
@@ -90,16 +94,9 @@ const groupedResponses = computed(() => {
   return groups
 })
 
-const categoryLabels: Record<string, string> = {
-  greeting: 'Greetings',
-  support: 'Support',
-  sales: 'Sales',
-  closing: 'Closing',
-  general: 'General'
-}
-
 function getCategoryLabel(category: string): string {
-  return categoryLabels[category] || category
+  const key = `cannedResponses.categories.${category}`
+  return te(key) ? t(key) : category
 }
 
 function selectResponse(response: CannedResponse) {
@@ -119,11 +116,11 @@ function selectResponse(response: CannedResponse) {
     <PopoverContent side="top" align="start" class="w-80 p-0">
       <div class="p-3 border-b">
         <div class="relative">
-          <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search class="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             v-model="searchQuery"
-            placeholder="Search responses..."
-            class="pl-8 h-9"
+            :placeholder="t('cannedResponses.searchResponses')"
+            class="ps-8 h-9"
             @keydown.stop
           />
         </div>
@@ -135,7 +132,7 @@ function selectResponse(response: CannedResponse) {
         </div>
 
         <div v-else-if="filteredResponses.length === 0" class="py-8 text-center text-muted-foreground text-sm">
-          No canned responses found
+          {{ t('cannedResponses.noResponsesFound') }}
         </div>
 
         <div v-else class="p-2">
@@ -147,7 +144,7 @@ function selectResponse(response: CannedResponse) {
               v-for="response in items"
               :key="response.id"
               @click="selectResponse(response)"
-              class="w-full text-left px-3 py-2 rounded-md hover:bg-accent transition-colors"
+              class="w-full text-start px-3 py-2 rounded-md hover:bg-accent transition-colors"
             >
               <div class="flex items-center justify-between">
                 <span class="font-medium text-sm">{{ response.name }}</span>

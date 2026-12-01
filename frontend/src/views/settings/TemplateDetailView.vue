@@ -47,49 +47,22 @@ import {
   ChevronDown,
   Info,
 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel } from '@/lib/utils'
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  phone_id: string
-}
-
-interface Template {
-  id: string
-  whatsapp_account: string
-  meta_template_id: string
-  name: string
-  display_name: string
-  language: string
-  category: string
-  status: string
-  header_type: string
-  header_content: string
-  body_content: string
-  footer_content: string
-  buttons: any[]
-  sample_values: any[]
-  add_security_recommendation: boolean
-  code_expiration_minutes: number
-  created_by_name: string
-  updated_by_name: string
-  created_at: string
-  updated_at: string
-  quality_rating?: string
-}
+import type { WhatsAppAccount, Template } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
 
-const bodyHint = 'Use {{1}}, {{2}} for positional or {{name}}, {{email}} for named parameters.'
-const mixedVariablesHint = 'Cannot mix positional ({{1}}, {{2}}) and named ({{name}}) variables. Use one type only.'
-const duplicateVariablesHint = 'Duplicate variables found. Each variable should appear only once in the template.'
-const variablePositionHint = 'Variables cannot be at the very start or end of the template body.'
-const headerTooManyVariablesHint = 'Meta allows at most one variable in a TEXT header.'
+// Variable syntax is passed as params so the messages need no escaping.
+const varSyntax = { p1: '{{1}}', p2: '{{2}}', name: '{{name}}', email: '{{email}}' }
+const bodyHint = computed(() => t('templates.bodyVariableSyntaxHint', varSyntax))
+const mixedVariablesHint = computed(() => t('templates.mixedVariablesHint', varSyntax))
+const duplicateVariablesHint = computed(() => t('templates.duplicateVariablesHint'))
+const variablePositionHint = computed(() => t('templates.variablePositionHint'))
+const headerTooManyVariablesHint = computed(() => t('templates.headerTooManyVariables'))
 
 const templateId = computed(() => route.params.id as string)
 const isNew = computed(() => templateId.value === 'new')
@@ -268,15 +241,15 @@ watch(allVariables, (vars) => {
   )
 })
 
-const buttonTypes = [
-  { value: 'QUICK_REPLY', label: 'Quick Reply' },
-  { value: 'URL', label: 'URL' },
-  { value: 'PHONE_NUMBER', label: 'Phone Number' },
-  { value: 'COPY_CODE', label: 'Copy Code' },
-  { value: 'FLOW', label: 'Flow' },
-  { value: 'VOICE_CALL', label: 'Call on WhatsApp' },
-  { value: 'OTP', label: 'OTP' },
-]
+const buttonTypes = computed(() => [
+  { value: 'QUICK_REPLY', label: t('templates.quickReply') },
+  { value: 'URL', label: t('templates.urlButton') },
+  { value: 'PHONE_NUMBER', label: t('templates.phoneButton') },
+  { value: 'COPY_CODE', label: t('templates.copyCode') },
+  { value: 'FLOW', label: t('templates.flow') },
+  { value: 'VOICE_CALL', label: t('templates.voiceCallButton') },
+  { value: 'OTP', label: t('templates.otpButton') },
+])
 
 function addButton() {
   if (form.value.buttons.length >= 3) {
@@ -344,19 +317,19 @@ const languages = [
   { code: 'zu', name: 'Zulu' },
 ]
 
-const categories = [
-  { value: 'MARKETING', label: 'Marketing' },
-  { value: 'UTILITY', label: 'Utility' },
-  { value: 'AUTHENTICATION', label: 'Authentication' },
-]
+const categories = computed(() => [
+  { value: 'MARKETING', label: t('templates.marketing') },
+  { value: 'UTILITY', label: t('templates.utility') },
+  { value: 'AUTHENTICATION', label: t('templates.authentication') },
+])
 
-const headerTypes = [
-  { value: 'NONE', label: 'None' },
-  { value: 'TEXT', label: 'Text' },
-  { value: 'IMAGE', label: 'Image' },
-  { value: 'VIDEO', label: 'Video' },
-  { value: 'DOCUMENT', label: 'Document' },
-]
+const headerTypes = computed(() => [
+  { value: 'NONE', label: t('templates.none') },
+  { value: 'TEXT', label: t('templates.text') },
+  { value: 'IMAGE', label: t('templates.image') },
+  { value: 'VIDEO', label: t('templates.video') },
+  { value: 'DOCUMENT', label: t('templates.document') },
+])
 
 const statusVariant = computed(() => {
   if (!template.value) return 'secondary' as const
@@ -373,7 +346,7 @@ async function loadTemplate() {
   isNotFound.value = false
   try {
     const response = await templatesService.get(templateId.value)
-    const data = (response.data as any).data
+    const data = unwrapResponse<Template>(response)
     template.value = data
     syncForm()
     isDetailsOpen.value = false
@@ -388,7 +361,7 @@ async function loadTemplate() {
 async function loadAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = (response.data as any).data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccount[] } | null>(response)?.accounts || []
   } catch (err) {
     console.error('Failed to load accounts:', err)
   }
@@ -460,25 +433,24 @@ async function save() {
   if (!isAuthentication.value
     && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.value.header_type)
     && !form.value.header_content) {
-    const fallback = `Upload a sample ${form.value.header_type.toLowerCase()} before saving — Meta requires it for template approval.`
-    toast.error(t('templates.headerMediaRequired', fallback))
+    toast.error(t('templates.headerMediaRequired'))
     return
   }
   if (!isAuthentication.value) {
     if (hasMixedVariables.value) {
-      toast.error(t('templates.mixedVariables', 'Cannot mix positional ({{1}}, {{2}}) and named ({{name}}) variables. Use one type only.'))
+      toast.error(mixedVariablesHint.value)
       return
     }
     if (hasDuplicateVariables.value) {
-      toast.error(t('templates.duplicateVariables', 'Duplicate variables found. Each variable should appear only once.'))
+      toast.error(duplicateVariablesHint.value)
       return
     }
     if (hasVariableAtEdge.value) {
-      toast.error(t('templates.variableAtEdge', 'Variables cannot be at the very start or end of the template body.'))
+      toast.error(variablePositionHint.value)
       return
     }
     if (hasTooManyHeaderVariables.value) {
-      toast.error(t('templates.headerTooManyVariables', headerTooManyVariablesHint))
+      toast.error(headerTooManyVariablesHint.value)
       return
     }
   }
@@ -517,7 +489,7 @@ async function save() {
 
     if (isNew.value) {
       const response = await api.post('/templates', payload)
-      const created = (response.data as any).data
+      const created = unwrapResponse<Template>(response)
       hasChanges.value = false
       toast.success(t('templates.created', 'Template created'))
       router.replace(`/templates/${created.id}`)
@@ -567,7 +539,7 @@ async function uploadHeaderMedia() {
   headerMediaUploading.value = true
   try {
     const response = await templatesService.uploadMedia(form.value.whatsapp_account, headerMediaFile.value)
-    const data = (response.data as any).data
+    const data = unwrapResponse<{ handle: string }>(response)
     headerMediaHandle.value = data.handle
     form.value.header_content = data.handle
     toast.success(t('templates.mediaUploadedSuccess', 'Media uploaded successfully'))
@@ -601,7 +573,7 @@ async function confirmPublish() {
   isPublishing.value = true
   try {
     const response = await api.post(`/templates/${template.value.id}/publish`)
-    toast.success((response.data as any).data?.message || t('templates.publishSuccess', 'Template published'))
+    toast.success(unwrapResponse<{ message?: string } | null>(response)?.message || t('templates.publishSuccess', 'Template published'))
     publishDialogOpen.value = false
     await loadTemplate()
   } catch (err) {
@@ -634,8 +606,8 @@ const previewHeader = computed(() => replaceVariablesWithSamples(form.value.head
 async function loadFlows() {
   try {
     const response = await flowsService.list({ limit: 100 })
-    const data = (response.data as any).data || response.data
-    whatsappFlows.value = (data.flows || []).filter((f: any) => f.status === 'PUBLISHED')
+    const data = unwrapResponse<{ flows?: any[] }>(response)
+    whatsappFlows.value = (data.flows || []).filter((f) => f.status === 'PUBLISHED')
   } catch {
     // non-critical
   }
@@ -674,18 +646,18 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="canDelete && !isNew" variant="destructive-outline" size="sm" @click="deleteDialogOpen = true">
-          <Trash2 class="h-4 w-4 mr-1" /> {{ $t('common.delete') }}
+          <Trash2 class="h-4 w-4 me-1" /> {{ $t('common.delete') }}
         </Button>
         <Button v-if="!isNew" variant="outline" size="sm" @click="isPreviewOpen = true">
-          <Eye class="h-4 w-4 mr-1" /> {{ $t('templates.preview', 'Preview') }}
+          <Eye class="h-4 w-4 me-1" /> {{ $t('templates.preview', 'Preview') }}
         </Button>
         <Button v-if="canPublish" variant="outline" size="sm" @click="publishDialogOpen = true" :disabled="isPublishing">
-          <Loader2 v-if="isPublishing" class="h-4 w-4 mr-1 animate-spin" />
-          <Send v-else class="h-4 w-4 mr-1" />
+          <Loader2 v-if="isPublishing" class="h-4 w-4 me-1 animate-spin" />
+          <Send v-else class="h-4 w-4 me-1" />
           {{ template?.meta_template_id ? $t('templates.republish', 'Republish') : $t('templates.publish', 'Publish') }}
         </Button>
         <Button v-if="canWrite && (hasChanges || isNew)" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>
@@ -789,7 +761,7 @@ onMounted(async () => {
                 :accept="getAcceptedFileTypes()"
                 :disabled="!canWrite || !isEditable"
                 @change="onHeaderMediaFileChange"
-                class="w-full text-sm file:mr-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer"
+                class="w-full text-sm file:me-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer"
               />
             </div>
             <Button
@@ -798,8 +770,8 @@ onMounted(async () => {
               @click="uploadHeaderMedia"
               :disabled="!headerMediaFile || headerMediaUploading"
             >
-              <Loader2 v-if="headerMediaUploading" class="h-3.5 w-3.5 mr-1 animate-spin" />
-              <Upload v-else class="h-3.5 w-3.5 mr-1" />
+              <Loader2 v-if="headerMediaUploading" class="h-3.5 w-3.5 me-1 animate-spin" />
+              <Upload v-else class="h-3.5 w-3.5 me-1" />
               {{ $t('templates.uploadMedia', 'Upload') }}
             </Button>
           </div>
@@ -812,13 +784,13 @@ onMounted(async () => {
               <span class="text-xs text-green-200 light:text-green-800">{{ $t('templates.mediaUploadedSuccess', 'Media uploaded') }}</span>
             </div>
             <p class="text-xs text-muted-foreground mt-1 font-mono truncate">
-              Handle: {{ headerMediaHandle.substring(0, 40) }}...
+              {{ $t('templates.mediaHandle', { handle: headerMediaHandle.substring(0, 40) }) }}
             </p>
           </div>
           <p class="text-xs text-muted-foreground">
-            <span v-if="form.header_type === 'IMAGE'">JPEG or PNG, max 5MB</span>
-            <span v-else-if="form.header_type === 'VIDEO'">MP4, max 16MB</span>
-            <span v-else-if="form.header_type === 'DOCUMENT'">PDF, max 100MB</span>
+            <span v-if="form.header_type === 'IMAGE'">{{ $t('templates.imageFormats') }}</span>
+            <span v-else-if="form.header_type === 'VIDEO'">{{ $t('templates.videoFormats') }}</span>
+            <span v-else-if="form.header_type === 'DOCUMENT'">{{ $t('templates.documentFormats') }}</span>
           </p>
         </div>
 
@@ -828,29 +800,31 @@ onMounted(async () => {
           <div class="space-y-2">
             <Label class="text-xs">{{ $t('templates.codeDelivery', 'Code Delivery Method') }}</Label>
             <Select :model-value="authOtpType" @update:model-value="setAuthOtpType" :disabled="!canWrite || !isEditable">
-              <SelectTrigger class="h-8 text-xs" aria-label="Select delivery method">
-                <SelectValue placeholder="Select delivery method" />
+              <SelectTrigger class="h-8 text-xs" :aria-label="$t('templates.selectDeliveryMethod')">
+                <SelectValue :placeholder="$t('templates.selectDeliveryMethod')" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="COPY_CODE">Copy Code</SelectItem>
-                <SelectItem value="ONE_TAP">One-Tap Autofill (Android only)</SelectItem>
-                <SelectItem value="ZERO_TAP">Zero-Tap (Android only)</SelectItem>
+                <SelectItem value="COPY_CODE">{{ $t('templates.copyCode') }}</SelectItem>
+                <SelectItem value="ONE_TAP">{{ $t('templates.oneTapAutofillAndroid') }}</SelectItem>
+                <SelectItem value="ZERO_TAP">{{ $t('templates.zeroTapAndroid') }}</SelectItem>
               </SelectContent>
             </Select>
             <p class="text-xs text-muted-foreground">
-              <span v-if="authOtpType === 'COPY_CODE'">User taps a button to copy the code to clipboard.</span>
-              <span v-else-if="authOtpType === 'ONE_TAP'">User taps a button to autofill the code in your app. Requires app configuration.</span>
-              <span v-else-if="authOtpType === 'ZERO_TAP'">Code is delivered to your app automatically. Requires app configuration.</span>
+              <span v-if="authOtpType === 'COPY_CODE'">{{ $t('templates.copyCodeDesc') }}</span>
+              <span v-else-if="authOtpType === 'ONE_TAP'">{{ $t('templates.oneTapDesc') }}</span>
+              <span v-else-if="authOtpType === 'ZERO_TAP'">{{ $t('templates.zeroTapDesc') }}</span>
             </p>
           </div>
 
           <div class="space-y-1.5">
             <Label class="text-xs">{{ $t('templates.bodyContent', 'Body Content') }}</Label>
             <div class="rounded-md border bg-muted/50 p-3 text-sm text-muted-foreground">
-              <span class="font-mono">{'{{1}}'}</span> is your verification code.
-              <span v-if="form.add_security_recommendation" class="block mt-1">For your security, do not share this code.</span>
+              <i18n-t keypath="templates.authBodyPreset" tag="span">
+                <template #code><span class="font-mono" v-text="varSyntax.p1" /></template>
+              </i18n-t>
+              <span v-if="form.add_security_recommendation" class="block mt-1">{{ $t('templates.authSecurityPreset') }}</span>
             </div>
-            <p class="text-xs text-muted-foreground">Authentication templates use fixed preset text defined by Meta.</p>
+            <p class="text-xs text-muted-foreground">{{ $t('templates.authPresetHint') }}</p>
           </div>
           <div class="flex items-center gap-2">
             <input
@@ -874,7 +848,7 @@ onMounted(async () => {
               />
               <Label for="code-expiration" class="text-xs cursor-pointer">{{ $t('templates.addCodeExpiration', 'Add expiration time for the code') }}</Label>
             </div>
-            <div v-if="form.code_expiration_minutes > 0" class="flex items-center gap-2 ml-6">
+            <div v-if="form.code_expiration_minutes > 0" class="flex items-center gap-2 ms-6">
               <Input
                 type="number"
                 :model-value="form.code_expiration_minutes"
@@ -884,10 +858,10 @@ onMounted(async () => {
                 class="h-8 text-xs w-24"
                 :disabled="!canWrite || !isEditable"
               />
-              <span class="text-xs text-muted-foreground">minutes (1-90)</span>
+              <span class="text-xs text-muted-foreground">{{ $t('templates.expirationMinutesRange') }}</span>
             </div>
-            <p v-if="form.code_expiration_minutes > 0" class="text-xs text-muted-foreground ml-6">
-              Footer: "This code expires in {{ form.code_expiration_minutes }} minutes."
+            <p v-if="form.code_expiration_minutes > 0" class="text-xs text-muted-foreground ms-6">
+              {{ $t('templates.expirationFooterPreview', { minutes: form.code_expiration_minutes }) }}
             </p>
           </div>
           <!-- Zero-Tap Terms of Service -->
@@ -901,9 +875,9 @@ onMounted(async () => {
                 class="h-4 w-4 mt-0.5 rounded-md border-gray-300"
               />
               <Label for="zero-tap-tos" class="text-xs cursor-pointer leading-relaxed">
-                By selecting zero-tap, I understand that my business's use of zero-tap authentication is subject to the
-                <a href="https://www.whatsapp.com/legal/business-terms/" target="_blank" class="underline text-primary">WhatsApp Business Terms of Service</a>.
-                It is my business's responsibility to ensure its customers expect that the code will be automatically filled in on their behalf when they choose to receive the zero-tap code through WhatsApp.
+                <i18n-t keypath="templates.zeroTapTerms" tag="span">
+                  <template #terms><a href="https://www.whatsapp.com/legal/business-terms/" target="_blank" class="underline text-primary">{{ $t('templates.whatsappBusinessTerms') }}</a></template>
+                </i18n-t>
               </Label>
             </div>
           </div>
@@ -912,7 +886,7 @@ onMounted(async () => {
           <div v-if="authOtpType === 'ONE_TAP'" class="space-y-3 border rounded-lg p-3">
             <div class="space-y-1">
               <Label class="text-xs">{{ $t('templates.autofillText', 'Autofill Text') }}</Label>
-              <Input v-model="form.buttons[0].autofill_text" placeholder="Autofill" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
+              <Input v-model="form.buttons[0].autofill_text" :placeholder="$t('templates.autofill')" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
             </div>
             <div class="space-y-2">
               <div class="flex items-center justify-between">
@@ -922,16 +896,16 @@ onMounted(async () => {
                   type="button" variant="outline" size="xs" class="h-6 text-xs"
                   @click="addSupportedApp"
                 >
-                  <Plus class="h-3 w-3 mr-1" /> Add App
+                  <Plus class="h-3 w-3 me-1" /> {{ $t('templates.addApp') }}
                 </Button>
               </div>
               <div v-for="(app, i) in form.buttons[0]?.supported_apps || []" :key="i" class="flex items-end gap-2">
                 <div class="flex-1 space-y-1">
-                  <Label class="text-xs">Package Name *</Label>
+                  <Label class="text-xs">{{ $t('templates.packageName') }} *</Label>
                   <Input v-model="app.package_name" placeholder="com.example.app" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
                 </div>
                 <div class="flex-1 space-y-1">
-                  <Label class="text-xs">Signature Hash *</Label>
+                  <Label class="text-xs">{{ $t('templates.signatureHash') }} *</Label>
                   <Input v-model="app.signature_hash" placeholder="K8a/AINcGX7" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
                 </div>
                 <Button
@@ -955,16 +929,16 @@ onMounted(async () => {
                   type="button" variant="outline" size="xs" class="h-6 text-xs"
                   @click="addSupportedApp"
                 >
-                  <Plus class="h-3 w-3 mr-1" /> Add App
+                  <Plus class="h-3 w-3 me-1" /> {{ $t('templates.addApp') }}
                 </Button>
               </div>
               <div v-for="(app, i) in form.buttons[0]?.supported_apps || []" :key="i" class="flex items-end gap-2">
                 <div class="flex-1 space-y-1">
-                  <Label class="text-xs">Package Name *</Label>
+                  <Label class="text-xs">{{ $t('templates.packageName') }} *</Label>
                   <Input v-model="app.package_name" placeholder="com.example.app" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
                 </div>
                 <div class="flex-1 space-y-1">
-                  <Label class="text-xs">Signature Hash *</Label>
+                  <Label class="text-xs">{{ $t('templates.signatureHash') }} *</Label>
                   <Input v-model="app.signature_hash" placeholder="K8a/AINcGX7" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
                 </div>
                 <Button
@@ -1024,7 +998,7 @@ onMounted(async () => {
               @click="addButton"
               :disabled="form.buttons.length >= 3"
             >
-              <Plus class="h-3 w-3 mr-1" />
+              <Plus class="h-3 w-3 me-1" />
               {{ $t('templates.addButton', 'Add') }}
             </Button>
           </div>
@@ -1089,8 +1063,8 @@ onMounted(async () => {
                     <SelectValue placeholder="navigate" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="navigate">Navigate</SelectItem>
-                    <SelectItem value="data_exchange">Data Exchange</SelectItem>
+                    <SelectItem value="navigate">{{ $t('templates.flowActionNavigate') }}</SelectItem>
+                    <SelectItem value="data_exchange">{{ $t('templates.flowActionDataExchange') }}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1116,25 +1090,25 @@ onMounted(async () => {
               <div class="space-y-1">
                 <Label class="text-xs">{{ $t('templates.otpType', 'OTP Type') }}</Label>
                 <Select v-model="button.otp_type" :disabled="!canWrite || !isEditable">
-                  <SelectTrigger class="h-8 text-xs" aria-label="Copy Code">
-                    <SelectValue placeholder="Copy Code" />
+                  <SelectTrigger class="h-8 text-xs" :aria-label="$t('templates.otpType')">
+                    <SelectValue :placeholder="$t('templates.copyCode')" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="COPY_CODE">Copy Code</SelectItem>
-                    <SelectItem value="ONE_TAP">One Tap</SelectItem>
-                    <SelectItem value="ZERO_TAP">Zero Tap</SelectItem>
+                    <SelectItem value="COPY_CODE">{{ $t('templates.copyCode') }}</SelectItem>
+                    <SelectItem value="ONE_TAP">{{ $t('templates.oneTap') }}</SelectItem>
+                    <SelectItem value="ZERO_TAP">{{ $t('templates.zeroTap') }}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div v-if="button.otp_type === 'ONE_TAP'" class="space-y-1">
                 <Label class="text-xs">{{ $t('templates.autofillText', 'Autofill Text') }}</Label>
-                <Input v-model="button.autofill_text" placeholder="Autofill" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
+                <Input v-model="button.autofill_text" :placeholder="$t('templates.autofill')" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
               </div>
               <div v-if="button.otp_type === 'ONE_TAP' || button.otp_type === 'ZERO_TAP'" class="space-y-1">
                 <Label class="text-xs">{{ $t('templates.packageName', 'Package Name') }}</Label>
                 <Input v-model="button.package_name" placeholder="com.example.app" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
                 <Label class="text-xs">{{ $t('templates.signatureHash', 'Signature Hash') }}</Label>
-                <Input v-model="button.signature_hash" placeholder="App signature hash" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
+                <Input v-model="button.signature_hash" :placeholder="$t('templates.signatureHashPlaceholder')" class="h-8 text-xs" :disabled="!canWrite || !isEditable" />
               </div>
             </div>
           </div>
@@ -1229,7 +1203,7 @@ onMounted(async () => {
             <div v-if="template.buttons && template.buttons.length > 0" class="border-t">
               <div v-for="(btn, idx) in template.buttons" :key="idx" class="border-b last:border-b-0">
                 <button class="w-full py-2 text-sm text-blue-500 hover:bg-gray-600 light:hover:bg-gray-50">
-                  {{ btn.text || btn.title || 'Button' }}
+                  {{ btn.text || btn.title || $t('templates.button') }}
                 </button>
               </div>
             </div>
@@ -1255,7 +1229,7 @@ onMounted(async () => {
             <span>{{ languages.find(l => l.code === template!.language)?.name || template.language }}</span>
           </div>
           <div v-if="template.meta_template_id" class="flex justify-between">
-            <span class="text-muted-foreground">Meta ID:</span>
+            <span class="text-muted-foreground">{{ $t('templates.metaId') }}:</span>
             <span class="font-mono text-xs">{{ template.meta_template_id }}</span>
           </div>
         </div>

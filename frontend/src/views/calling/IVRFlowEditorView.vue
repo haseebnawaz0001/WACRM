@@ -6,7 +6,7 @@ import { useVueFlow, MarkerType, type NodeMouseEvent, type Edge, type EdgeMouseE
 import FlowCanvas from '@/components/shared/FlowCanvas.vue'
 import { useCallingStore } from '@/stores/calling'
 import { useTeamsStore } from '@/stores/teams'
-import { ivrFlowsService, type IVRNode, type IVREdge, type IVRFlowData, type IVRNodeType } from '@/services/api'
+import { ivrFlowsService, type IVRFlow, type IVRNode, type IVREdge, type IVRFlowData, type IVRNodeType } from '@/services/api'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Save, Workflow, Volume2, Grid3X3, Hash, Globe, Users, ExternalLink, Clock, PhoneOff, UserCheck } from 'lucide-vue-next'
@@ -29,6 +29,7 @@ import GotoFlowNode from '@/components/calling/nodes/GotoFlowNode.vue'
 import TimingNode from '@/components/calling/nodes/TimingNode.vue'
 import CRMConditionNode from '@/components/calling/nodes/CRMConditionNode.vue'
 import HangupNode from '@/components/calling/nodes/HangupNode.vue'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -67,16 +68,16 @@ const nodeTypes: any = {
 }
 
 // Node palette
-const palette: { type: IVRNodeType; label: string; icon: any; color: string }[] = [
-  { type: 'greeting', label: 'Greeting', icon: Volume2, color: 'bg-green-600' },
-  { type: 'menu', label: 'Menu', icon: Grid3X3, color: 'bg-purple-600' },
-  { type: 'gather', label: 'Gather', icon: Hash, color: 'bg-blue-600' },
-  { type: 'http_callback', label: 'HTTP', icon: Globe, color: 'bg-orange-600' },
-  { type: 'transfer', label: 'Transfer', icon: Users, color: 'bg-amber-600' },
-  { type: 'goto_flow', label: 'Goto Flow', icon: ExternalLink, color: 'bg-teal-600' },
-  { type: 'timing', label: 'Timing', icon: Clock, color: 'bg-cyan-600' },
-  { type: 'crm_condition', label: 'CRM Condition', icon: UserCheck, color: 'bg-indigo-600' },
-  { type: 'hangup', label: 'Hangup', icon: PhoneOff, color: 'bg-red-600' },
+const palette: { type: IVRNodeType; labelKey: string; icon: any; color: string }[] = [
+  { type: 'greeting', labelKey: 'calling.nodeTypes.greeting', icon: Volume2, color: 'bg-green-600' },
+  { type: 'menu', labelKey: 'calling.nodeTypes.menu', icon: Grid3X3, color: 'bg-purple-600' },
+  { type: 'gather', labelKey: 'calling.nodeTypes.gather', icon: Hash, color: 'bg-blue-600' },
+  { type: 'http_callback', labelKey: 'calling.nodeTypes.httpShort', icon: Globe, color: 'bg-orange-600' },
+  { type: 'transfer', labelKey: 'calling.nodeTypes.transfer', icon: Users, color: 'bg-amber-600' },
+  { type: 'goto_flow', labelKey: 'calling.nodeTypes.goto_flow', icon: ExternalLink, color: 'bg-teal-600' },
+  { type: 'timing', labelKey: 'calling.nodeTypes.timing', icon: Clock, color: 'bg-cyan-600' },
+  { type: 'crm_condition', labelKey: 'calling.nodeTypes.crm_condition', icon: UserCheck, color: 'bg-indigo-600' },
+  { type: 'hangup', labelKey: 'calling.nodeTypes.hangup', icon: PhoneOff, color: 'bg-red-600' },
 ]
 
 // Vue Flow instance
@@ -140,7 +141,7 @@ function addNodeFromPalette(type: IVRNodeType) {
     type,
     position: { x: pos.x, y: pos.y },
     data: {
-      label: type.replace('_', ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()),
+      label: t(`calling.nodeTypes.${type}`),
       config: defaultConfigs[type] || {},
       isEntryNode: isFirst,
     },
@@ -390,7 +391,7 @@ async function loadFlow() {
   try {
     await Promise.all([callingStore.fetchIVRFlows(), teamsStore.fetchTeams()])
     const res = await ivrFlowsService.get(flowId.value)
-    const flow = (res.data as any)?.data || res.data
+    const flow = unwrapResponse<IVRFlow & { created_by?: { full_name?: string }; updated_by?: { full_name?: string } }>(res)
     flowName.value = flow.name
     isActive.value = flow.is_active
     isCallStart.value = flow.is_call_start
@@ -427,23 +428,23 @@ onMounted(() => {
       :breadcrumbs="[{ label: t('calling.ivrFlows'), href: '/calling/ivr-flows' }]"
     >
       <template #title>
-        <PageTitleInput v-model="flowName" placeholder="Flow Name" :aria-label="t('calling.flowName', 'Flow name')" />
+        <PageTitleInput v-model="flowName" :placeholder="t('calling.flowName')" :aria-label="t('calling.flowName')" />
       </template>
       <template #actions>
         <label class="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
           <Switch v-model:checked="isActive" />
-          Active
+          {{ t('common.active') }}
         </label>
         <label class="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
           <Switch v-model:checked="isCallStart" :disabled="!isActive" />
-          Incoming Call Start
+          {{ t('calling.incomingCallStart') }}
         </label>
         <label class="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
           <Switch v-model:checked="isOutgoingEnd" :disabled="!isActive" />
-          Outgoing Post-Call
+          {{ t('calling.outgoingEnd') }}
         </label>
         <Button :disabled="saving" size="sm" @click="saveFlow">
-          <Save class="h-4 w-4 mr-1" />
+          <Save class="h-4 w-4 me-1" />
           {{ saving ? t('calling.flowSaving') : t('calling.flowSave') }}
         </Button>
       </template>
@@ -461,7 +462,7 @@ onMounted(() => {
       >
         <div :class="['w-2 h-2 rounded-full', p.color]" />
         <component :is="p.icon" class="w-3 h-3" />
-        {{ p.label }}
+        {{ t(p.labelKey) }}
       </Button>
     </div>
 
@@ -500,7 +501,7 @@ onMounted(() => {
       </div>
 
       <!-- Right Panel -->
-      <div class="w-[420px] min-w-0 border-l bg-background shrink-0 flex flex-col overflow-hidden">
+      <div class="w-[420px] min-w-0 border-s bg-background shrink-0 flex flex-col overflow-hidden">
         <!-- Node Properties (when a node is selected) -->
         <div v-if="selectedIVRNode" class="flex-1 overflow-y-auto">
           <IVRNodeProperties

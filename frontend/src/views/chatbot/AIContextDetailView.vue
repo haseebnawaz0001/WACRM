@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sparkles, Save } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -75,7 +76,8 @@ async function loadContext() {
   isNotFound.value = false
   try {
     const response = await chatbotService.getAIContext(contextId.value)
-    const data = (response.data as any).data?.context || (response.data as any).data || response.data
+    const payload = unwrapResponse<Record<string, any> & { context?: Record<string, any> }>(response)
+    const data = payload?.context || payload
     contextData.value = data
     syncForm(data)
     nextTick(() => { hasChanges.value = false })
@@ -182,7 +184,8 @@ async function save() {
 
     if (isNew.value) {
       const response = await chatbotService.createAIContext(payload)
-      const created = (response.data as any).data?.context || (response.data as any).data || response.data
+      const body = unwrapResponse<{ id: string; context?: { id: string } }>(response)
+      const created = body?.context || body
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.AIContext', 'AI Context') }))
       router.replace(`/chatbot/ai/${created.id}`)
@@ -231,7 +234,7 @@ onMounted(async () => {
     <template #actions>
       <div class="flex items-center gap-2">
         <Button v-if="hasChanges || isNew" size="sm" @click="save" :disabled="isSaving">
-          <Save class="h-4 w-4 mr-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
+          <Save class="h-4 w-4 me-1" /> {{ isSaving ? $t('common.saving', 'Saving...') : isNew ? $t('common.create') : $t('common.save') }}
         </Button>
       </div>
     </template>

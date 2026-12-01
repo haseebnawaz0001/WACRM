@@ -7,8 +7,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import { auditLogsService, type AuditLogEntry } from '@/services/api'
-import { formatDateTime, formatLabel } from '@/lib/utils'
+import { formatLabel } from '@/lib/utils'
+import { formatDateTime, formatValue } from '@/composables/useFormatters'
 import { ScrollText, Info, ExternalLink, ArrowRight } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -55,23 +57,6 @@ const breadcrumbs = computed(() => [
   { label: title.value },
 ])
 
-function formatValue(val: any): string {
-  if (val === null || val === undefined || val === '') return '—'
-  if (typeof val === 'boolean') return val ? 'Yes' : 'No'
-  if (Array.isArray(val)) {
-    if (val.length === 0) return '—'
-    if (typeof val[0] === 'object' && val[0] !== null) {
-      return val.map(item => item.text || item.name || item.title || JSON.stringify(item)).join(', ')
-    }
-    return val.join(', ') || '—'
-  }
-  if (typeof val === 'object') {
-    if (val.body) return String(val.body)
-    return JSON.stringify(val)
-  }
-  return String(val)
-}
-
 function actionVariant(action: string): string {
   switch (action) {
     case 'created': return 'bg-green-500/10 text-green-500 border-green-500/20'
@@ -84,7 +69,7 @@ function actionVariant(action: string): string {
 onMounted(async () => {
   try {
     const response = await auditLogsService.get(logId.value)
-    log.value = (response.data as any).data || response.data
+    log.value = unwrapResponse<AuditLogEntry>(response)
   } catch {
     // handled by isNotFound
   } finally {
@@ -119,7 +104,7 @@ onMounted(async () => {
               <template v-if="log.action === 'updated'">
                 <div class="flex items-start gap-2 text-muted-foreground">
                   <span class="text-red-400 line-through break-words">{{ formatValue(change.old_value) }}</span>
-                  <ArrowRight class="h-4 w-4 shrink-0 mt-0.5" />
+                  <ArrowRight class="h-4 w-4 shrink-0 mt-0.5 rtl:rotate-180" />
                   <span class="text-green-400 break-words">{{ formatValue(change.new_value) }}</span>
                 </div>
               </template>
@@ -167,7 +152,7 @@ onMounted(async () => {
           </div>
           <RouterLink v-if="resourceLink" :to="resourceLink">
             <Button variant="outline" size="sm" class="w-full mt-2">
-              <ExternalLink class="h-3.5 w-3.5 mr-1.5" />
+              <ExternalLink class="h-3.5 w-3.5 me-1.5" />
               {{ t('auditLogs.viewResource') }}
             </Button>
           </RouterLink>

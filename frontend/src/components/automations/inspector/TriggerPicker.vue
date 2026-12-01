@@ -43,10 +43,10 @@ const groups = computed(() => {
 <template>
   <div class="space-y-3">
     <div class="relative">
-      <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Search class="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
       <input
         v-model="search"
-        class="h-10 w-full rounded-sm border border-white/[0.1] bg-white/[0.04] pl-9 pr-3 text-sm outline-none placeholder:text-white/40 focus-visible:border-emerald-500/60 focus-visible:ring-2 focus-visible:ring-emerald-500/30 light:border-gray-200 light:bg-white light:placeholder:text-gray-400"
+        class="h-10 w-full rounded-sm border border-white/[0.1] bg-white/[0.04] ps-9 pe-3 text-sm outline-none placeholder:text-white/40 focus-visible:border-emerald-500/60 focus-visible:ring-2 focus-visible:ring-emerald-500/30 light:border-gray-200 light:bg-white light:placeholder:text-gray-400"
         :placeholder="t('automations.triggerPicker.search')"
         :aria-label="t('automations.triggerPicker.search')"
       >
@@ -62,7 +62,7 @@ const groups = computed(() => {
           type="button"
           :aria-pressed="modelValue === type"
           :class="[
-            'flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
+            'flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-start transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
             modelValue === type
               ? 'bg-emerald-500/10 light:bg-emerald-50'
               : 'hover:bg-white/[0.05] light:hover:bg-gray-50'

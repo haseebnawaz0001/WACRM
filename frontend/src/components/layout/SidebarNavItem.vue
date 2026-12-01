@@ -89,9 +89,9 @@ const activeChildPath = computed(() => {
         <span
           v-if="badgeCount > 0"
           :class="[
-            'ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums',
+            'ms-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums',
             'bg-emerald-500/15 text-emerald-400 light:bg-emerald-100 light:text-emerald-700',
-            collapsed && 'md:absolute md:right-0.5 md:top-0.5 md:ml-0 md:px-1 md:py-0 md:text-[10px]'
+            collapsed && 'md:absolute md:end-0.5 md:top-0.5 md:ms-0 md:px-1 md:py-0 md:text-[10px]'
           ]"
         >
           {{ badgeCount > 99 ? '99+' : badgeCount }}
@@ -108,7 +108,7 @@ const activeChildPath = computed(() => {
           :class="[
             'shrink-0 rounded p-0.5 transition-opacity duration-150',
             'focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30',
-            badgeCount > 0 ? 'ml-1' : 'ml-auto',
+            badgeCount > 0 ? 'ms-1' : 'ms-auto',
             pinned
               ? 'text-emerald-400 opacity-100 light:text-emerald-600'
               : 'text-white/50 opacity-0 hover:text-white group-hover/nav:opacity-100 light:text-gray-400 light:hover:text-gray-700'
@@ -123,13 +123,13 @@ const activeChildPath = computed(() => {
     </TooltipTrigger>
     <TooltipContent side="right" :side-offset="10">
       {{ $t(item.name) }}
-      <span v-if="badgeCount > 0" class="ml-1 text-emerald-400">{{ badgeCount > 99 ? '99+' : badgeCount }}</span>
+      <span v-if="badgeCount > 0" class="ms-1 text-emerald-400">{{ badgeCount > 99 ? '99+' : badgeCount }}</span>
     </TooltipContent>
   </Tooltip>
 
   <div
     v-if="showChildren"
-    class="ml-[1.125rem] mt-0.5 mb-1 space-y-px border-l border-white/[0.08] pl-2 light:border-gray-200"
+    class="ms-[1.125rem] mt-0.5 mb-1 space-y-px border-s border-white/[0.08] ps-2 light:border-gray-200"
   >
     <RouterLink
       v-for="child in item.children"

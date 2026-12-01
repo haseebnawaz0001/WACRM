@@ -24,6 +24,7 @@ import WidgetBuilder from '@/components/dashboard/WidgetBuilder.vue'
 import LegacyWidgetDialog from '@/components/dashboard/LegacyWidgetDialog.vue'
 import { useDateRange } from '@/composables/useDateRange'
 import { useAppToast } from '@/composables/useAppToast'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { success, error: showError } = useAppToast()
 const { t } = useI18n()
@@ -220,7 +221,7 @@ watch(isDragMode, (newVal, oldVal) => {
 const fetchWidgets = async () => {
   try {
     const response = await widgetsService.list()
-    widgets.value = (response.data as any).data?.widgets || []
+    widgets.value = unwrapResponse<{ widgets?: DashboardWidget[] } | null>(response)?.widgets || []
   } catch (error) {
     // A failure used to go to the console and nothing else, so a dashboard that
     // could not load looked exactly like a dashboard with nothing on it: a
@@ -238,7 +239,7 @@ const fetchWidgetData = async () => {
   try {
     const { from, to } = dateRange.value
     const response = await widgetsService.getAllData({ from, to })
-    widgetData.value = (response.data as any).data?.data || {}
+    widgetData.value = unwrapResponse<{ data?: Record<string, WidgetData> } | null>(response)?.data || {}
   } catch (error) {
     console.error('Failed to load widget data:', error)
     widgetData.value = {}
@@ -342,11 +343,11 @@ onUnmounted(() => {
           size="sm"
           @click="isDragMode = !isDragMode"
         >
-          <GripVertical class="h-4 w-4 mr-2" />
+          <GripVertical class="h-4 w-4 me-2" />
           {{ isDragMode ? $t('common.done') : $t('dashboard.editLayout') }}
         </Button>
         <Button v-if="canCreateWidget" size="sm" @click="openAddWidgetDialog">
-          <Plus class="h-4 w-4 mr-2" />
+          <Plus class="h-4 w-4 me-2" />
           {{ $t('dashboard.addWidget') }}
         </Button>
       </template>
@@ -386,7 +387,7 @@ onUnmounted(() => {
           <p class="font-medium">{{ $t('dashboard.noWidgets') }}</p>
           <p class="mt-1 text-sm text-muted-foreground">{{ $t('dashboard.noWidgetsDesc') }}</p>
           <Button v-if="canCreateWidget" size="sm" class="mt-4" @click="openAddWidgetDialog">
-            <Plus class="mr-2 h-4 w-4" />{{ $t('dashboard.addWidget') }}
+            <Plus class="me-2 h-4 w-4" />{{ $t('dashboard.addWidget') }}
           </Button>
         </div>
 

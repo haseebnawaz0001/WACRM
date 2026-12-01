@@ -31,14 +31,15 @@ import {
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { wsService } from '@/services/websocket'
-import { getInitials, getAvatarColor, formatDateTime } from '@/lib/utils'
+import { getInitials, getAvatarColor } from '@/lib/utils'
+import { formatDateTime, format, formatDate, formatMoney, dayKey } from '@/composables/useFormatters'
 import {
   User, MessageSquare, ListChecks, KanbanSquare, Tag,
   RefreshCw, FileText, Phone, ArrowRightLeft, Megaphone, Bot, UserCheck,
   CircleDot, AlertTriangle
 } from 'lucide-vue-next'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -149,19 +150,15 @@ const groupedItems = computed(() => {
 })
 
 function dayLabel(date: Date) {
-  const today = new Date()
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === today.toDateString()) return t('contactProfile.today')
-  if (date.toDateString() === yesterday.toDateString()) return t('contactProfile.yesterday')
-  return new Intl.DateTimeFormat(locale.value, {
-    day: 'numeric', month: 'long', year: 'numeric'
-  }).format(date)
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (dayKey(date) === dayKey(new Date())) return t('contactProfile.today')
+  if (dayKey(date) === dayKey(yesterday)) return t('contactProfile.yesterday')
+  return formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
 function timeOf(value: string) {
-  return new Intl.DateTimeFormat(locale.value, { hour: 'numeric', minute: '2-digit' })
-    .format(new Date(value))
+  return format(value, { hour: 'numeric', minute: '2-digit' })
 }
 
 /**
@@ -310,9 +307,7 @@ function openItem(item: TimelineItem) {
 }
 
 function money(deal: Deal): string {
-  return new Intl.NumberFormat(locale.value, {
-    style: 'currency', currency: deal.currency || 'USD', maximumFractionDigits: 0
-  }).format(deal.value)
+  return formatMoney(deal.value, deal.currency || 'USD')
 }
 
 const name = computed(() => contact.value?.profile_name || contact.value?.phone_number || '')
@@ -391,7 +386,7 @@ onUnmounted(() => {
     >
       <template v-if="contact" #actions>
         <Button size="sm" @click="router.push(`/inbox/${contactId}`)">
-          <MessageSquare class="mr-1.5 h-4 w-4" />
+          <MessageSquare class="me-1.5 h-4 w-4" />
           {{ t('contactProfile.openChat') }}
         </Button>
       </template>
@@ -433,7 +428,7 @@ onUnmounted(() => {
                 <dl v-if="fields.length" class="space-y-1.5 text-sm">
                   <div v-for="field in fields" :key="field.key" class="flex justify-between gap-2">
                     <dt class="text-muted-foreground">{{ field.label }}</dt>
-                    <dd class="truncate text-right">{{ field.value }}</dd>
+                    <dd class="truncate text-end">{{ field.value }}</dd>
                   </div>
                 </dl>
                 <p v-else class="text-sm text-muted-foreground">{{ t('contactProfile.noFields') }}</p>
@@ -446,7 +441,7 @@ onUnmounted(() => {
                 <button
                   v-for="deal in deals"
                   :key="deal.id"
-                  class="flex w-full items-center justify-between gap-2 rounded-md border p-2 text-left text-sm hover:bg-accent"
+                  class="flex w-full items-center justify-between gap-2 rounded-md border p-2 text-start text-sm hover:bg-accent"
                   @click="router.push('/pipeline')"
                 >
                   <span class="min-w-0">
@@ -541,7 +536,7 @@ onUnmounted(() => {
                     >
                       <span
                         v-if="index < group.items.length - 1"
-                        class="absolute left-[15px] top-[30px] h-[calc(100%-22px)] w-px bg-white/[0.09] light:bg-gray-200"
+                        class="absolute start-[15px] top-[30px] h-[calc(100%-22px)] w-px bg-white/[0.09] light:bg-gray-200"
                         aria-hidden="true"
                       />
                       <span

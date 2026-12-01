@@ -34,8 +34,10 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { ListChecks, Plus, Check, X } from 'lucide-vue-next'
+import { formatDate, formatTime, dayKey } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -54,8 +56,9 @@ const canWrite = computed(() => authStore.hasPermission('tasks', 'write'))
 
 async function fetchTasks() {
   try {
-    const { data: envelope } = await tasksService.list({ view: view.value, status: status.value, limit: 100 })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ tasks?: Task[] }>(
+      await tasksService.list({ view: view.value, status: status.value, limit: 100 }),
+    )
     tasks.value = data.tasks || []
     fetchError.value = false
   } catch {
@@ -69,8 +72,7 @@ watch([view, status], fetchTasks)
 
 async function fetchTypes() {
   try {
-    const { data: envelope } = await tasksService.types()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ task_types?: TaskType[] }>(await tasksService.types())
     types.value = data.task_types || []
   } catch {
     types.value = []
@@ -123,15 +125,10 @@ async function create() {
 // --- Display ---
 
 function due(task: Task): string {
-  const date = new Date(task.due_at)
-  const today = new Date()
-  const sameDay = date.toDateString() === today.toDateString()
-  if (sameDay) {
-    return t('tasks.todayAt', {
-      time: new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }).format(date)
-    })
+  if (dayKey(task.due_at) === dayKey(new Date())) {
+    return t('tasks.todayAt', { time: formatTime(task.due_at) })
   }
-  return new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }).format(date)
+  return formatDate(task.due_at, 'dayMonth')
 }
 
 /**
@@ -161,7 +158,7 @@ onMounted(async () => {
     <PageHeader :title="t('tasks.title')" :description="t('tasks.description')" :icon="ListChecks">
       <template #actions>
         <Button v-if="canWrite" size="sm" @click="showCreate = true">
-          <Plus class="mr-1.5 h-4 w-4" />
+          <Plus class="me-1.5 h-4 w-4" />
           {{ t('tasks.new') }}
         </Button>
       </template>
@@ -219,7 +216,7 @@ onMounted(async () => {
                     :aria-label="t('tasks.completeLabel', { title: task.title })"
                     @update:model-value="() => complete(task)"
                   />
-                  <button class="min-w-0 flex-1 text-left" @click="router.push(`/contacts/${task.contact_id}`)">
+                  <button class="min-w-0 flex-1 text-start" @click="router.push(`/contacts/${task.contact_id}`)">
                     <p class="truncate text-sm font-medium" :class="task.status === 'completed' ? 'line-through opacity-60' : ''">
                       {{ task.title }}
                     </p>

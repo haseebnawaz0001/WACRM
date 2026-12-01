@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Sparkles } from 'lucide-vue-next'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -73,8 +73,8 @@ const {
       limit: q.limit
     })
     // API response is wrapped in { status: "success", data: { contexts: [...] } }
-    const data = (response.data as any).data || response.data
-    const items: AIContext[] = data.contexts || []
+    const data = unwrapResponse<{ contexts?: AIContext[]; total?: number }>(response)
+    const items = data.contexts || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to load AI contexts:', err)
@@ -127,7 +127,7 @@ async function toggleContext(context: AIContext) {
       <template #actions>
         <RouterLink to="/chatbot/ai/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('aiContexts.addContext') }}
           </Button>
         </RouterLink>
@@ -165,7 +165,7 @@ async function toggleContext(context: AIContext) {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="contexts"
+                :item-name="$t('resources.aiContexts')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: context }">
@@ -210,7 +210,7 @@ async function toggleContext(context: AIContext) {
                 <template #empty-action>
                   <RouterLink v-if="!searchQuery" to="/chatbot/ai/new">
                     <Button variant="outline" size="sm">
-                      <Plus class="h-4 w-4 mr-2" />
+                      <Plus class="h-4 w-4 me-2" />
                       {{ $t('aiContexts.addContext') }}
                     </Button>
                   </RouterLink>

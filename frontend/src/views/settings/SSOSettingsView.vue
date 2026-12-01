@@ -16,22 +16,12 @@ import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { toast } from 'vue-sonner'
 import { ShieldCheck, Settings2, ExternalLink, Info, Copy, Check, Loader2 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import { useAuthStore } from '@/stores/auth'
+import { useOrganizationsStore } from '@/stores/organizations'
+import type { SSOProvider } from '@/types'
 
 const { t } = useI18n()
-
-interface SSOProvider {
-  provider: string
-  client_id: string
-  has_secret: boolean
-  is_enabled: boolean
-  allow_auto_create: boolean
-  default_role: string
-  allowed_domains: string
-  auth_url?: string
-  token_url?: string
-  user_info_url?: string
-}
 
 interface ProviderConfig {
   name: string
@@ -41,39 +31,39 @@ interface ProviderConfig {
   isCustom?: boolean
 }
 
-const providerConfigs: Record<string, ProviderConfig> = {
+const providerConfigs = computed<Record<string, ProviderConfig>>(() => ({
   google: {
-    name: 'Google',
-    description: 'Login with Google accounts',
+    name: t('sso.google'),
+    description: t('sso.googleDesc'),
     icon: 'M12.545,10.239v3.821h5.445c-0.712,2.315-2.647,3.972-5.445,3.972c-3.332,0-6.033-2.701-6.033-6.032s2.701-6.032,6.033-6.032c1.498,0,2.866,0.549,3.921,1.453l2.814-2.814C17.503,2.988,15.139,2,12.545,2C7.021,2,2.543,6.477,2.543,12s4.478,10,10.002,10c8.396,0,10.249-7.85,9.426-11.748L12.545,10.239z',
     docUrl: 'https://console.cloud.google.com/apis/credentials'
   },
   microsoft: {
-    name: 'Microsoft',
-    description: 'Login with Microsoft work/school accounts',
+    name: t('sso.microsoft'),
+    description: t('sso.microsoftDesc'),
     icon: 'M11 11H3V3h8v8zm10 0h-8V3h8v8zM11 21H3v-8h8v8zm10 0h-8v-8h8v8z',
     docUrl: 'https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps'
   },
   github: {
-    name: 'GitHub',
-    description: 'Login with GitHub accounts',
+    name: t('sso.github'),
+    description: t('sso.githubDesc'),
     icon: 'M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z',
     docUrl: 'https://github.com/settings/developers'
   },
   facebook: {
-    name: 'Facebook',
-    description: 'Login with Facebook accounts',
+    name: t('sso.facebook'),
+    description: t('sso.facebookDesc'),
     icon: 'M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z',
     docUrl: 'https://developers.facebook.com/apps'
   },
   custom: {
-    name: 'Custom OIDC',
-    description: 'Configure a custom OAuth2/OIDC provider',
+    name: t('sso.customOidc'),
+    description: t('sso.customOidcDesc'),
     icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z',
     docUrl: '',
     isCustom: true
   }
-}
+}))
 
 const providers = ref<SSOProvider[]>([])
 const isLoading = ref(false)
@@ -108,7 +98,7 @@ const hasChanges = computed(() =>
 )
 const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
 
-const currentProviderConfig = computed(() => providerConfigs[editingProvider.value])
+const currentProviderConfig = computed(() => providerConfigs.value[editingProvider.value])
 
 // Generate redirect URL for OAuth provider configuration
 const redirectUrl = computed(() => {
@@ -116,6 +106,40 @@ const redirectUrl = computed(() => {
   const basePath = ((window as any).__BASE_PATH__ ?? import.meta.env.BASE_URL ?? '').replace(/\/$/, '')
   return `${baseUrl}${basePath}/api/auth/sso/${editingProvider.value}/callback`
 })
+
+/**
+ * The sign-in link for this organization. When two organizations on one server
+ * set up the same provider, the plain sign-in page can't tell whose SSO to use;
+ * /login?org=<slug> can. The slug reads better than the ID, so use it when the
+ * user's organization list has loaded, and the ID until then.
+ */
+const authStore = useAuthStore()
+const orgStore = useOrganizationsStore()
+const orgRef = computed(() => {
+  // A super admin working in another org (the org switcher) sets this; the
+  // link must be for the org whose settings are on screen.
+  const id = localStorage.getItem('selected_organization_id') || authStore.organizationId
+  const mine = orgStore.myOrganizations.find(o => o.organization_id === id)
+  const listed = orgStore.organizations.find(o => o.id === id) as { slug?: string } | undefined
+  return mine?.slug || listed?.slug || id
+})
+const signInLink = computed(() => {
+  if (!orgRef.value) return ''
+  const basePath = ((window as any).__BASE_PATH__ ?? import.meta.env.BASE_URL ?? '').replace(/\/$/, '')
+  return `${window.location.origin}${basePath}/login?org=${encodeURIComponent(orgRef.value)}`
+})
+
+const copiedSignInLink = ref(false)
+async function copySignInLink() {
+  try {
+    await navigator.clipboard.writeText(signInLink.value)
+    copiedSignInLink.value = true
+    toast.success(t('sso.signInLinkCopied'))
+    setTimeout(() => { copiedSignInLink.value = false }, 2000)
+  } catch {
+    toast.error(t('common.error'))
+  }
+}
 
 const copiedRedirectUrl = ref(false)
 function copyRedirectUrl() {
@@ -132,7 +156,7 @@ async function fetchProviders() {
   fetchError.value = false
   try {
     const response = await api.get('/settings/sso')
-    providers.value = response.data.data || []
+    providers.value = unwrapResponse<SSOProvider[] | null>(response) || []
   } catch (error) {
     fetchError.value = true
     toast.error(getErrorMessage(error, t('common.failedLoad', { resource: t('resources.ssoProviders') })))
@@ -242,6 +266,7 @@ function getConfiguredProvider(providerKey: string): SSOProvider | undefined {
 
 onMounted(() => {
   fetchProviders()
+  if (!orgStore.myOrganizations.length) orgStore.fetchMyOrganizations()
 })
 </script>
 
@@ -270,6 +295,23 @@ onMounted(() => {
               <p class="text-blue-300 light:text-blue-700">
                 {{ $t('sso.configurationDesc') }}
               </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <!-- Organization sign-in link -->
+        <Card v-if="signInLink">
+          <CardHeader class="pb-3">
+            <CardTitle class="text-base">{{ $t('sso.signInLink') }}</CardTitle>
+            <CardDescription>{{ $t('sso.signInLinkHint') }}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div class="flex gap-2">
+              <Input :model-value="signInLink" readonly class="font-mono text-xs" dir="ltr" :aria-label="$t('sso.signInLink')" @focus="($event.target as HTMLInputElement).select()" />
+              <Button variant="outline" size="icon" :aria-label="$t('sso.copySignInLink')" :title="$t('sso.copySignInLink')" @click="copySignInLink">
+                <Check v-if="copiedSignInLink" class="h-4 w-4 text-green-500" />
+                <Copy v-else class="h-4 w-4" />
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -322,7 +364,7 @@ onMounted(() => {
                   class="flex-1"
                   @click="openEditDialog(key)"
                 >
-                  <Settings2 class="h-4 w-4 mr-2" />
+                  <Settings2 class="h-4 w-4 me-2" />
                   {{ getConfiguredProvider(key) ? $t('sso.configure') : $t('sso.setUp') }}
                 </Button>
                 <Button
@@ -398,7 +440,7 @@ onMounted(() => {
           <div class="space-y-2">
             <Label for="client_secret">
               {{ $t('sso.clientSecret') }}
-              <span v-if="getConfiguredProvider(editingProvider)?.has_secret" class="text-xs text-muted-foreground ml-1">
+              <span v-if="getConfiguredProvider(editingProvider)?.has_secret" class="text-xs text-muted-foreground ms-1">
                 {{ $t('sso.clientSecretKeepExisting') }}
               </span>
             </Label>
@@ -501,7 +543,7 @@ onMounted(() => {
             {{ $t('common.cancel') }}
           </Button>
           <Button size="sm" @click="saveProvider" :disabled="isSaving">
-            <Loader2 v-if="isSaving" class="h-4 w-4 mr-2 animate-spin" />{{ $t('common.save') }}
+            <Loader2 v-if="isSaving" class="h-4 w-4 me-2 animate-spin" />{{ $t('common.save') }}
           </Button>
         </DialogFooter>
       </DialogContent>

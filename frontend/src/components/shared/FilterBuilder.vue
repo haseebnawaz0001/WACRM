@@ -233,7 +233,7 @@ const listDrafts = ref<Record<number, string>>({})
 
     <div class="flex items-center gap-2 pt-1">
       <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="!fields.length" @click="addRule">
-        <Plus class="h-3.5 w-3.5 mr-1" />{{ $t('filters.addCondition') }}
+        <Plus class="h-3.5 w-3.5 me-1" />{{ $t('filters.addCondition') }}
       </Button>
       <!-- Nesting stops at the depth the backend accepts, so a filter cannot be
            built here that the server would reject. -->
@@ -244,7 +244,7 @@ const listDrafts = ref<Record<number, string>>({})
         class="h-7 px-2 text-xs"
         @click="addGroup"
       >
-        <FolderPlus class="h-3.5 w-3.5 mr-1" />{{ $t('filters.addGroup') }}
+        <FolderPlus class="h-3.5 w-3.5 me-1" />{{ $t('filters.addGroup') }}
       </Button>
       <Badge v-if="!rules.length" variant="outline" class="text-xs font-normal">
         {{ $t('filters.noConditions') }}

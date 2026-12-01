@@ -58,7 +58,7 @@ const hiddenCount = computed(() => props.columns.filter(c => c.canHide && !c.vis
         role="menuitemradio"
         @select="emit('update:density', option)"
       >
-        <Check :class="['mr-2 h-3.5 w-3.5', density === option ? 'opacity-100' : 'opacity-0']" />
+        <Check :class="['me-2 h-3.5 w-3.5', density === option ? 'opacity-100' : 'opacity-0']" />
         {{ t(`dataTable.${option}`) }}
       </DropdownMenuItem>
 
@@ -73,13 +73,13 @@ const hiddenCount = computed(() => props.columns.filter(c => c.canHide && !c.vis
         :aria-checked="column.visible"
         @select.prevent="emit('toggle-column', column.id, !column.visible)"
       >
-        <Check :class="['mr-2 h-3.5 w-3.5 shrink-0', column.visible ? 'opacity-100' : 'opacity-0']" />
+        <Check :class="['me-2 h-3.5 w-3.5 shrink-0', column.visible ? 'opacity-100' : 'opacity-0']" />
         <span class="truncate">{{ column.label }}</span>
       </DropdownMenuItem>
 
       <DropdownMenuSeparator />
       <DropdownMenuItem @click="emit('reset')">
-        <RotateCcw class="mr-2 h-3.5 w-3.5" />
+        <RotateCcw class="me-2 h-3.5 w-3.5" />
         {{ t('dataTable.reset') }}
       </DropdownMenuItem>
     </DropdownMenuContent>

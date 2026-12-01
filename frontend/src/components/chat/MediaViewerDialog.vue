@@ -174,15 +174,15 @@ function closeOnBackdrop() { open.value = false }
       <!-- Screen-reader only: satisfies aria-describedby without visible chrome. -->
       <DialogDescription class="sr-only">{{ $t('chat.mediaViewer.description') }}</DialogDescription>
 
-      <!-- Toolbar (pr-14 leaves room for DialogContent's built-in close X) -->
-      <div class="flex items-center gap-1 shrink-0 px-3 py-2 pr-14 text-white">
+      <!-- Toolbar (pe-14 leaves room for DialogContent's built-in close X) -->
+      <div class="flex items-center gap-1 shrink-0 px-3 py-2 pe-14 text-white">
         <!-- The filename doubles as the dialog's accessible name (inbound images
              carry no filename, hence the generic fallback). -->
         <DialogTitle class="text-sm font-normal truncate max-w-[40vw]" :title="filename">
           {{ filename || $t('chat.mediaViewer.title') }}
         </DialogTitle>
-        <span v-if="total > 1" class="text-xs text-white/60 ml-1">{{ index + 1 }} / {{ total }}</span>
-        <div class="ml-auto flex items-center gap-1">
+        <span v-if="total > 1" class="text-xs text-white/60 ms-1">{{ index + 1 }} / {{ total }}</span>
+        <div class="ms-auto flex items-center gap-1">
           <template v-if="currentKind === 'image'">
             <IconButton
               :icon="ZoomOut"
@@ -226,27 +226,27 @@ function closeOnBackdrop() { open.value = false }
         <button
           v-if="hasPrev"
           type="button"
-          class="absolute left-2 z-10 inline-flex items-center justify-center h-11 w-11 rounded-full bg-black/40 text-white hover:bg-black/70 transition-colors"
+          class="absolute start-2 z-10 inline-flex items-center justify-center h-11 w-11 rounded-full bg-black/40 text-white hover:bg-black/70 transition-colors"
           :aria-label="$t('chat.mediaViewer.previous')"
           @click="prev"
         >
-          <ChevronLeft class="h-6 w-6" />
+          <ChevronLeft class="h-6 w-6 rtl:rotate-180" />
         </button>
         <button
           v-if="hasNext"
           type="button"
-          class="absolute right-2 z-10 inline-flex items-center justify-center h-11 w-11 rounded-full bg-black/40 text-white hover:bg-black/70 transition-colors"
+          class="absolute end-2 z-10 inline-flex items-center justify-center h-11 w-11 rounded-full bg-black/40 text-white hover:bg-black/70 transition-colors"
           :aria-label="$t('chat.mediaViewer.next')"
           @click="next"
         >
-          <ChevronRight class="h-6 w-6" />
+          <ChevronRight class="h-6 w-6 rtl:rotate-180" />
         </button>
 
         <!-- Image / sticker -->
         <img
           v-if="current && currentKind === 'image'"
           :src="currentUrl"
-          :alt="filename || 'Image'"
+          :alt="filename || $t('chat.image')"
           class="max-w-full max-h-full object-contain"
           :style="imageStyle"
           draggable="false"
@@ -282,10 +282,10 @@ function closeOnBackdrop() { open.value = false }
             <p class="text-sm">{{ pdfError ? $t('chat.mediaViewer.pdfError') : filename }}</p>
             <div class="flex gap-2">
               <a :href="currentUrl" :download="filename || 'file'">
-                <Button variant="secondary"><Download class="mr-2 h-4 w-4" />{{ $t('chat.mediaViewer.download') }}</Button>
+                <Button variant="secondary"><Download class="me-2 h-4 w-4" />{{ $t('chat.mediaViewer.download') }}</Button>
               </a>
               <Button variant="outline" class="text-white border-white/30 hover:bg-white/10" @click="openInTab">
-                <ExternalLink class="mr-2 h-4 w-4" />{{ $t('chat.mediaViewer.openInTab') }}
+                <ExternalLink class="me-2 h-4 w-4" />{{ $t('chat.mediaViewer.openInTab') }}
               </Button>
             </div>
           </div>
@@ -297,10 +297,10 @@ function closeOnBackdrop() { open.value = false }
           <p class="text-sm truncate max-w-[60vw]">{{ filename }}</p>
           <div class="flex gap-2">
             <a :href="currentUrl" :download="filename || 'file'">
-              <Button variant="secondary"><Download class="mr-2 h-4 w-4" />{{ $t('chat.mediaViewer.download') }}</Button>
+              <Button variant="secondary"><Download class="me-2 h-4 w-4" />{{ $t('chat.mediaViewer.download') }}</Button>
             </a>
             <Button variant="outline" class="text-white border-white/30 hover:bg-white/10" @click="openInTab">
-              <ExternalLink class="mr-2 h-4 w-4" />{{ $t('chat.mediaViewer.openInTab') }}
+              <ExternalLink class="me-2 h-4 w-4" />{{ $t('chat.mediaViewer.openInTab') }}
             </Button>
           </div>
         </div>

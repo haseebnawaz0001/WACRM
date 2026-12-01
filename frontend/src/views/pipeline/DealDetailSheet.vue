@@ -24,13 +24,14 @@ import {
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, formatMoney } from '@/composables/useFormatters'
 import { ExternalLink, Trash2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{ deal: Deal; pipeline: Pipeline | null }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -66,8 +67,7 @@ function duration(seconds: number): string {
 
 async function loadHistory() {
   try {
-    const { data: envelope } = await dealsService.history(props.deal.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ history?: DealHistoryEntry[] }>(await dealsService.history(props.deal.id))
     history.value = data.history || []
   } catch {
     history.value = []
@@ -76,8 +76,7 @@ async function loadHistory() {
 
 async function loadOwners() {
   try {
-    const { data: envelope } = await usersService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<any>(await usersService.list())
     // full_name, which is what the users endpoint returns. It has never had a
     // `name`, so this fell through to the email every time and the owner picker
     // read "lena.fischer@demo.whatomate.local" where the rest of the product
@@ -95,7 +94,7 @@ async function loadOwners() {
 async function save() {
   isSaving.value = true
   try {
-    const { data: envelope } = await dealsService.update(props.deal.id, {
+    const response = await dealsService.update(props.deal.id, {
       title: draft.value.title,
       value: Number(draft.value.value) || 0,
       owner_id: draft.value.owner_id || '',
@@ -103,7 +102,7 @@ async function save() {
       clear_close_date: !draft.value.expected_close_date,
       lost_reason: draft.value.lost_reason
     })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ deal: Deal }>(response)
     draft.value = { ...data.deal }
     toast.success(t('common.savedSuccess'))
     emit('changed')
@@ -116,8 +115,7 @@ async function save() {
 
 async function moveTo(stageId: string) {
   try {
-    const { data: envelope } = await dealsService.move(props.deal.id, { stage_id: stageId })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ deal: Deal }>(await dealsService.move(props.deal.id, { stage_id: stageId }))
     draft.value = { ...data.deal }
     await loadHistory()
     emit('changed')
@@ -138,10 +136,7 @@ async function remove() {
 }
 
 const money = computed(() =>
-  new Intl.NumberFormat(locale.value, {
-    style: 'currency',
-    currency: draft.value.currency || 'USD'
-  }).format(draft.value.value)
+  formatMoney(draft.value.value, draft.value.currency || 'USD', { maximumFractionDigits: undefined })
 )
 
 onMounted(() => {
@@ -154,7 +149,7 @@ onMounted(() => {
   <Sheet :open="true" @update:open="open => !open && emit('close')">
     <SheetContent class="w-full overflow-y-auto sm:max-w-md">
       <SheetHeader>
-        <SheetTitle class="pr-6">{{ draft.title }}</SheetTitle>
+        <SheetTitle class="pe-6">{{ draft.title }}</SheetTitle>
       </SheetHeader>
 
       <div class="mt-4 space-y-4">
@@ -231,7 +226,7 @@ onMounted(() => {
             v-if="canDelete"
             variant="ghost"
             size="icon"
-            class="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            class="ms-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             :aria-label="t('common.delete')"
             @click="remove"
           >

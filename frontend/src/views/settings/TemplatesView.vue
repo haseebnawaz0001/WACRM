@@ -14,37 +14,12 @@ import { api, templatesService } from '@/services/api'
 import { useOrganizationsStore } from '@/stores/organizations'
 import { toast } from 'vue-sonner'
 import { Plus, RefreshCw, FileText, Pencil, Trash2, Loader2, MessageSquare, Image, FileIcon, Video } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useListViewState } from '@/composables/useListViewState'
 import { getQualityRatingLabel } from '@/lib/utils'
+import type { WhatsAppAccount, Template } from '@/types'
 
 const { t } = useI18n()
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  phone_id: string
-}
-
-interface Template {
-  id: string
-  whatsapp_account: string
-  meta_template_id: string
-  name: string
-  display_name: string
-  language: string
-  category: string
-  status: string
-  header_type: string
-  header_content: string
-  body_content: string
-  footer_content: string
-  buttons: any[]
-  sample_values: any[]
-  created_at: string
-  updated_at: string
-  quality_rating?: string
-}
 
 const organizationsStore = useOrganizationsStore()
 
@@ -72,8 +47,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: Template[] = data.templates || []
+    const data = unwrapResponse<{ templates?: Template[]; total?: number }>(response)
+    const items = data.templates || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => {
@@ -187,7 +162,7 @@ onMounted(async () => {
 async function fetchAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = response.data.data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccount[] } | null>(response)?.accounts || []
     // Validate stored account still exists, fallback to 'all' if not
     if (selectedAccount.value !== 'all' && !accounts.value.some(a => a.name === selectedAccount.value)) {
       selectedAccount.value = 'all'
@@ -217,7 +192,7 @@ async function syncTemplates() {
     const response = await api.post('/templates/sync', {
       whatsapp_account: selectedAccount.value
     })
-    toast.success(response.data.data.message || t('templates.syncSuccess'))
+    toast.success(unwrapResponse<{ message?: string }>(response).message || t('templates.syncSuccess'))
     await fetchTemplates()
   } catch (error) {
     toast.error(getErrorMessage(error, t('templates.syncFailed')))
@@ -328,13 +303,13 @@ function getHeaderIcon(type: string) {
     <PageHeader :title="$t('templates.title')" :description="$t('templates.subtitle')" :icon="FileText">
       <template #actions>
         <Button variant="outline" size="sm" @click="syncTemplates" :disabled="isSyncing || !selectedAccount || selectedAccount === 'all'">
-          <Loader2 v-if="isSyncing" class="h-4 w-4 mr-2 animate-spin" />
-          <RefreshCw v-else class="h-4 w-4 mr-2" />
+          <Loader2 v-if="isSyncing" class="h-4 w-4 me-2 animate-spin" />
+          <RefreshCw v-else class="h-4 w-4 me-2" />
           {{ $t('templates.syncFromMeta') }}
         </Button>
         <RouterLink to="/templates/new">
           <Button size="sm">
-            <Plus class="h-4 w-4 mr-2" />
+            <Plus class="h-4 w-4 me-2" />
             {{ $t('templates.createTemplate') }}
           </Button>
         </RouterLink>
@@ -389,7 +364,7 @@ function getHeaderIcon(type: string) {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="templates"
+                :item-name="$t('resources.templates')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
@@ -445,12 +420,12 @@ function getHeaderIcon(type: string) {
                 <template #empty-action>
                   <div class="flex items-center justify-center gap-2">
                     <Button variant="outline" size="sm" @click="syncTemplates" :disabled="!selectedAccount || selectedAccount === 'all'">
-                      <RefreshCw class="h-4 w-4 mr-2" />
+                      <RefreshCw class="h-4 w-4 me-2" />
                       {{ $t('templates.syncFromMeta') }}
                     </Button>
                     <RouterLink to="/templates/new">
                       <Button variant="outline" size="sm">
-                        <Plus class="h-4 w-4 mr-2" />
+                        <Plus class="h-4 w-4 me-2" />
                         {{ $t('templates.createTemplate') }}
                       </Button>
                     </RouterLink>

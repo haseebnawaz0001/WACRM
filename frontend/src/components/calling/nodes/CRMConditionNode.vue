@@ -2,10 +2,12 @@
 import { computed } from 'vue'
 import { UserCheck } from 'lucide-vue-next'
 import BaseNode from './BaseNode.vue'
+import { useI18n } from 'vue-i18n'
 
 defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ data: Record<string, any> }>()
+const { t } = useI18n()
 
 /**
  * A count rather than the conditions themselves: a node on a canvas has room
@@ -13,19 +15,19 @@ const props = defineProps<{ data: Record<string, any> }>()
  */
 const summary = computed(() => {
   const children = props.data?.config?.filter?.children || []
-  if (!children.length) return 'No condition set'
-  return children.length === 1 ? '1 condition' : `${children.length} conditions`
+  if (!children.length) return t('calling.nodes.noCondition')
+  return t('calling.nodes.conditionCount', { count: children.length }, children.length)
 })
 
-const outputHandles = [
-  { id: 'match', label: 'Match', title: 'The caller matches' },
-  { id: 'no_match', label: 'No match', title: 'The caller does not match, or is unknown' },
-]
+const outputHandles = computed(() => [
+  { id: 'match', label: 'Match', title: t('calling.nodes.handleMatch') },
+  { id: 'no_match', label: 'No match', title: t('calling.nodes.handleNoMatch') },
+])
 </script>
 
 <template>
   <BaseNode
-    :label="data?.label || 'CRM Condition'"
+    :label="data?.label || t('calling.nodeTypes.crm_condition')"
     header-class="bg-indigo-600"
     :output-handles="outputHandles"
     :has-input="!data?.isEntryNode"

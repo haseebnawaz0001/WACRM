@@ -13,23 +13,20 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { getInitials, getAvatarColor } from '@/lib/utils'
 import { AlertTriangle, CalendarDays } from 'lucide-vue-next'
 import type { Deal } from '@/services/api'
+import { formatDate, formatMoney } from '@/composables/useFormatters'
 
 const props = defineProps<{ deal: Deal; currency: string }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const money = computed(() =>
-  new Intl.NumberFormat(locale.value, {
-    style: 'currency',
-    currency: props.deal.currency || props.currency || 'USD',
-    maximumFractionDigits: 0
-  }).format(props.deal.value)
+  formatMoney(props.deal.value, props.deal.currency || props.currency || 'USD')
 )
 
 const closeDate = computed(() => {
   if (!props.deal.expected_close_date) return null
   const date = new Date(props.deal.expected_close_date)
   return {
-    label: new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }).format(date),
+    label: formatDate(date, 'dayMonth'),
     // A close date in the past is the single most useful warning on a board:
     // it means the forecast is already wrong.
     overdue: date.getTime() < Date.now() && props.deal.status === 'open'
@@ -42,7 +39,7 @@ const name = computed(() => props.deal.contact_name || props.deal.contact_phone 
 <template>
   <div
     class="group cursor-grab rounded-lg border bg-card p-3 shadow-sm transition hover:shadow-md active:cursor-grabbing"
-    :class="deal.rotting ? 'border-l-4 border-l-amber-500' : ''"
+    :class="deal.rotting ? 'border-s-4 border-s-amber-500' : ''"
     tabindex="0"
     role="button"
     :aria-label="deal.title"

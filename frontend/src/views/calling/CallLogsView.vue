@@ -17,8 +17,9 @@ import IVRPathTree from '@/components/calling/IVRPathTree.vue'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
+import { formatDuration, formatDate as formatInZone } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 const store = useCallingStore()
@@ -54,10 +55,10 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = response.data as any
+    const data = unwrapResponse<{ call_logs?: CallLog[]; total?: number } | null>(response)
     return {
-      items: data.data?.call_logs ?? data.call_logs ?? [],
-      total: data.data?.total ?? data.total ?? 0
+      items: data?.call_logs ?? [],
+      total: data?.total ?? 0
     }
   }
 })
@@ -160,7 +161,7 @@ async function viewDetail(log: CallLog) {
   // Fetch full call log detail (includes transfers)
   try {
     const res = await callLogsService.get(log.id)
-    const data = (res.data as any).data ?? res.data
+    const data = unwrapResponse<{ call_log?: CallLog; transfers?: CallTransfer[] }>(res)
     if (data.call_log) {
       selectedLog.value = data.call_log
     }
@@ -176,7 +177,7 @@ async function viewDetail(log: CallLog) {
     recordingLoading.value = true
     callLogsService.getRecordingURL(log.id)
       .then(res => {
-        const data = (res.data as any).data ?? res.data
+        const data = unwrapResponse<{ url: string }>(res)
         recordingURL.value = data.url
       })
       .catch(() => {
@@ -188,19 +189,12 @@ async function viewDetail(log: CallLog) {
   }
 }
 
-function formatDuration(seconds: number): string {
-  if (!seconds) return '-'
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return m > 0 ? `${m}m ${s}s` : `${s}s`
-}
-
 function formatDate(dateStr?: string): string {
   if (!dateStr) return '-'
   // The written form the rest of the product uses. toLocaleString() gives
   // "9/16/2026, 4:53:03 PM" — a different date format from every other table,
   // and seconds nobody reads in a list.
-  return new Date(dateStr).toLocaleString(undefined, {
+  return formatInZone(dateStr, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit'
   })
@@ -276,15 +270,13 @@ function statusIcon(status: string) {
 onMounted(async () => {
   try {
     const res = await accountsService.list()
-    const data = res.data as any
-    accounts.value = data.data?.accounts ?? data.accounts ?? []
+    accounts.value = unwrapResponse<{ accounts?: { name: string }[] } | null>(res)?.accounts ?? []
   } catch {
     // Ignore
   }
   try {
     const res = await ivrFlowsService.list()
-    const data = res.data as any
-    ivrFlows.value = data.data?.ivr_flows ?? data.ivr_flows ?? []
+    ivrFlows.value = unwrapResponse<{ ivr_flows?: IVRFlow[] } | null>(res)?.ivr_flows ?? []
   } catch {
     // Ignore
   }
@@ -300,7 +292,7 @@ watch(() => store.callLogs, () => void fetchLogs())
     <PageHeader :title="t('calling.callLogs')" :description="t('calling.callLogsDesc')" :icon="PhoneCall">
       <template #actions>
         <Button variant="outline" size="sm" @click="fetchLogs">
-          <RefreshCw class="h-4 w-4 mr-2" />
+          <RefreshCw class="h-4 w-4 me-2" />
           {{ t('common.refresh') }}
         </Button>
       </template>
@@ -382,7 +374,7 @@ watch(() => store.callLogs, () => void fetchLogs())
             :current-page="currentPage"
             :total-items="callLogsTotal"
             :page-size="pageSize"
-            item-name="call logs"
+            :item-name="$t('resources.callLogs')"
             max-height="calc(100vh - 320px)"
             @page-change="handlePageChange"
           >
@@ -401,7 +393,7 @@ watch(() => store.callLogs, () => void fetchLogs())
             </template>
             <template #cell-status="{ item: log }">
               <Badge :variant="statusVariant(log.status)">
-                <component :is="statusIcon(log.status)" class="h-3 w-3 mr-1" />
+                <component :is="statusIcon(log.status)" class="h-3 w-3 me-1" />
                 {{ t(`calling.${log.status}`) }}
               </Badge>
             </template>
@@ -417,7 +409,7 @@ watch(() => store.callLogs, () => void fetchLogs())
             </template>
             <template #cell-disconnected_by="{ item: log }">
               <Badge v-if="log.disconnected_by" :variant="disconnectedByVariant(log.disconnected_by)">
-                <component :is="disconnectedByIcon(log.disconnected_by)" class="h-3 w-3 mr-1" />
+                <component :is="disconnectedByIcon(log.disconnected_by)" class="h-3 w-3 me-1" />
                 {{ t(`calling.disconnectedBy${log.disconnected_by.charAt(0).toUpperCase() + log.disconnected_by.slice(1)}`) }}
               </Badge>
               <span v-else class="text-muted-foreground">-</span>
@@ -483,7 +475,7 @@ watch(() => store.callLogs, () => void fetchLogs())
               <div v-if="selectedLog.disconnected_by">
                 <p class="text-muted-foreground">{{ t('calling.disconnectedBy') }}</p>
                 <Badge :variant="disconnectedByVariant(selectedLog.disconnected_by)">
-                  <component :is="disconnectedByIcon(selectedLog.disconnected_by)" class="h-3 w-3 mr-1" />
+                  <component :is="disconnectedByIcon(selectedLog.disconnected_by)" class="h-3 w-3 me-1" />
                   {{ t(`calling.disconnectedBy${selectedLog.disconnected_by.charAt(0).toUpperCase() + selectedLog.disconnected_by.slice(1)}`) }}
                 </Badge>
               </div>
