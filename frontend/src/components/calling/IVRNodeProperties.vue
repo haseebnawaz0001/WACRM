@@ -17,6 +17,8 @@ import { unwrapListResponse } from '@/lib/api-utils'
 import { onMounted } from 'vue'
 import { Trash2, Plus, Upload, Play, Pause, X, Loader2, Type } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { useI18n } from 'vue-i18n'
+import { formatDate } from '@/composables/useFormatters'
 
 const props = defineProps<{
   node: IVRNode
@@ -28,6 +30,7 @@ const emit = defineEmits<{
   'delete': []
 }>()
 
+const { t } = useI18n()
 const callingStore = useCallingStore()
 const teamsStore = useTeamsStore()
 
@@ -92,7 +95,7 @@ async function handleFileSelect(event: Event) {
   const file = input.files?.[0]
   if (!file) return
   if (file.size > 5 * 1024 * 1024) {
-    toast.error('File too large (max 5MB)')
+    toast.error(t('calling.audioTooLarge'))
     input.value = ''
     return
   }
@@ -104,10 +107,10 @@ async function handleFileSelect(event: Event) {
       // Uploading a clip and TTS text are mutually exclusive; clear greeting_text
       // so the backend doesn't TTS-regenerate and overwrite the uploaded audio_file.
       updateConfigEntries({ audio_file: filename, greeting_text: undefined })
-      toast.success('Audio uploaded')
+      toast.success(t('calling.audioUploaded'))
     }
   } catch {
-    toast.error('Upload failed')
+    toast.error(t('calling.audioUploadFailed'))
   } finally {
     isUploading.value = false
     input.value = ''
@@ -178,6 +181,17 @@ const defaultSchedule = [
 
 const schedule = computed(() => config.value.schedule || defaultSchedule)
 
+// Short weekday name in the user's language. 6 January 2025 was a Monday; noon
+// UTC keeps the date on the same day in every timezone.
+const weekdayIndex: Record<string, number> = {
+  monday: 0, tuesday: 1, wednesday: 2, thursday: 3, friday: 4, saturday: 5, sunday: 6,
+}
+function shortDayName(day: string): string {
+  const idx = weekdayIndex[day]
+  if (idx === undefined) return day
+  return formatDate(new Date(Date.UTC(2025, 0, 6 + idx, 12)), 'weekday')
+}
+
 function updateScheduleEntry(idx: number, field: string, value: any) {
   const sched = [...schedule.value]
   sched[idx] = { ...sched[idx], [field]: value }
@@ -215,9 +229,9 @@ function updateHeaderValue(key: string, value: string) {
 const callbackEvents = ['on_waiting', 'on_connect'] as const
 type CallbackEvent = typeof callbackEvents[number]
 
-const callbackLabels: Record<CallbackEvent, string> = {
-  on_waiting: 'On Waiting',
-  on_connect: 'On Connect',
+const callbackLabelKeys: Record<CallbackEvent, string> = {
+  on_waiting: 'calling.props.onWaiting',
+  on_connect: 'calling.props.onConnect',
 }
 
 function getCallbackConfig(event: CallbackEvent) {
@@ -275,7 +289,7 @@ const greetingTab = computed(() =>
 <template>
   <div class="space-y-4 p-4">
     <div class="flex items-center justify-between">
-      <h3 class="font-semibold text-sm capitalize">{{ node.type.replace('_', ' ') }}</h3>
+      <h3 class="font-semibold text-sm capitalize">{{ t(`calling.nodeTypes.${node.type}`) }}</h3>
       <Button variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="emit('delete')">
         <Trash2 class="h-3.5 w-3.5" />
       </Button>
@@ -283,20 +297,20 @@ const greetingTab = computed(() =>
 
     <!-- Label -->
     <div class="space-y-1.5">
-      <Label class="text-xs">Label</Label>
+      <Label class="text-xs">{{ t('calling.props.label') }}</Label>
       <Input :model-value="node.label" @update:model-value="updateLabel" class="h-8 text-sm" />
     </div>
 
     <!-- Audio Section (greeting, menu, gather, hangup) -->
     <div v-if="hasAudio" class="space-y-1.5">
-      <Label class="text-xs">Audio</Label>
+      <Label class="text-xs">{{ t('calling.props.audio') }}</Label>
       <Tabs :default-value="greetingTab">
         <TabsList class="h-8">
           <TabsTrigger value="audio" class="text-xs h-7 px-2">
-            <Upload class="h-3 w-3 mr-1" /> Upload
+            <Upload class="h-3 w-3 mr-1" /> {{ t('calling.uploadAudio') }}
           </TabsTrigger>
           <TabsTrigger value="text" class="text-xs h-7 px-2">
-            <Type class="h-3 w-3 mr-1" /> TTS
+            <Type class="h-3 w-3 mr-1" /> {{ t('calling.props.tts') }}
           </TabsTrigger>
         </TabsList>
         <TabsContent value="audio" class="mt-2">
@@ -314,7 +328,7 @@ const greetingTab = computed(() =>
             <Button v-else variant="outline" size="sm" class="h-7 text-xs w-full" @click="triggerFileUpload" :disabled="isUploading">
               <Loader2 v-if="isUploading" class="h-3 w-3 mr-1 animate-spin" />
               <Upload v-else class="h-3 w-3 mr-1" />
-              Upload Audio
+              {{ t('calling.uploadAudioTab') }}
             </Button>
             <input ref="audioFileInput" type="file" accept="audio/*" class="hidden" @change="handleFileSelect" />
           </div>
@@ -323,7 +337,7 @@ const greetingTab = computed(() =>
           <Textarea
             :model-value="config.greeting_text || ''"
             @update:model-value="(v: string) => updateConfigEntries(v ? { greeting_text: v, audio_file: undefined } : { greeting_text: v })"
-            placeholder="Enter text for TTS..."
+            :placeholder="t('calling.props.ttsPlaceholder')"
             class="min-h-[60px] text-xs resize-none"
             :maxlength="500"
           />
@@ -334,29 +348,29 @@ const greetingTab = computed(() =>
     <!-- Greeting: interruptible -->
     <div v-if="node.type === 'greeting'" class="flex items-center gap-2">
       <Switch :checked="!!config.interruptible" @update:checked="(v: boolean) => updateConfig('interruptible', v)" />
-      <Label class="text-xs">Interruptible by DTMF</Label>
+      <Label class="text-xs">{{ t('calling.props.interruptible') }}</Label>
     </div>
 
     <!-- Menu: options -->
     <template v-if="node.type === 'menu'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Timeout (seconds)</Label>
+        <Label class="text-xs">{{ t('calling.timeout') }}</Label>
         <Input type="number" :model-value="String(config.timeout_seconds || 10)" @update:model-value="(v: string) => updateConfig('timeout_seconds', parseInt(v) || 10)" class="h-8 text-sm" min="1" max="60" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Max Retries</Label>
+        <Label class="text-xs">{{ t('calling.maxRetries') }}</Label>
         <Input type="number" :model-value="String(config.max_retries || 3)" @update:model-value="(v: string) => updateConfig('max_retries', parseInt(v) || 3)" class="h-8 text-sm" min="1" max="10" />
       </div>
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <Label class="text-xs">Menu Options</Label>
+          <Label class="text-xs">{{ t('calling.props.menuOptions') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addMenuOption">
-            <Plus class="h-3 w-3 mr-1" /> Add
+            <Plus class="h-3 w-3 mr-1" /> {{ t('common.add') }}
           </Button>
         </div>
         <div v-for="(opt, digit) in (config.options || {})" :key="String(digit)" class="flex items-center gap-1.5">
           <span class="font-mono text-xs font-bold w-5 text-center">{{ digit }}</span>
-          <Input :model-value="(opt as any)?.label || ''" @update:model-value="(v: string) => updateMenuOption(String(digit), 'label', v)" placeholder="Label" class="h-7 text-xs flex-1" />
+          <Input :model-value="(opt as any)?.label || ''" @update:model-value="(v: string) => updateMenuOption(String(digit), 'label', v)" :placeholder="t('calling.props.label')" class="h-7 text-xs flex-1" />
           <Button variant="ghost" size="icon" class="h-6 w-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeMenuOption(String(digit))">
             <Trash2 class="h-3 w-3" />
           </Button>
@@ -367,23 +381,23 @@ const greetingTab = computed(() =>
     <!-- Gather: config -->
     <template v-if="node.type === 'gather'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Max Digits</Label>
+        <Label class="text-xs">{{ t('calling.props.maxDigits') }}</Label>
         <Input type="number" :model-value="String(config.max_digits || 10)" @update:model-value="(v: string) => updateConfig('max_digits', parseInt(v) || 10)" class="h-8 text-sm" min="1" max="20" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Terminator</Label>
+        <Label class="text-xs">{{ t('calling.props.terminator') }}</Label>
         <Input :model-value="config.terminator || '#'" @update:model-value="(v: string) => updateConfig('terminator', v)" class="h-8 text-sm" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Store As (variable name)</Label>
-        <Input :model-value="config.store_as || ''" @update:model-value="(v: string) => updateConfig('store_as', v)" placeholder="e.g. account_number" class="h-8 text-sm" />
+        <Label class="text-xs">{{ t('calling.props.storeAs') }}</Label>
+        <Input :model-value="config.store_as || ''" @update:model-value="(v: string) => updateConfig('store_as', v)" :placeholder="t('calling.props.storeAsPlaceholder')" class="h-8 text-sm" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Timeout (seconds)</Label>
+        <Label class="text-xs">{{ t('calling.timeout') }}</Label>
         <Input type="number" :model-value="String(config.timeout_seconds || 10)" @update:model-value="(v: string) => updateConfig('timeout_seconds', parseInt(v) || 10)" class="h-8 text-sm" min="1" max="60" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Max Retries</Label>
+        <Label class="text-xs">{{ t('calling.maxRetries') }}</Label>
         <Input type="number" :model-value="String(config.max_retries || 3)" @update:model-value="(v: string) => updateConfig('max_retries', parseInt(v) || 3)" class="h-8 text-sm" min="1" max="10" />
       </div>
     </template>
@@ -395,9 +409,9 @@ const greetingTab = computed(() =>
         <Input :model-value="config.url || ''" @update:model-value="(v: string) => updateConfig('url', v)" placeholder="https://api.example.com/ivr" class="h-8 text-xs font-mono" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Method</Label>
+        <Label class="text-xs">{{ t('flowBuilder.method') }}</Label>
         <Select :model-value="config.method || 'GET'" @update:model-value="(v: any) => updateConfig('method', v)">
-          <SelectTrigger class="h-8 text-sm" aria-label="Method"><SelectValue /></SelectTrigger>
+          <SelectTrigger class="h-8 text-sm" :aria-label="t('flowBuilder.method')"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="GET">GET</SelectItem>
             <SelectItem value="POST">POST</SelectItem>
@@ -406,41 +420,41 @@ const greetingTab = computed(() =>
       </div>
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <Label class="text-xs">Headers</Label>
+          <Label class="text-xs">{{ t('flowBuilder.headers') }}</Label>
           <Button variant="outline" size="sm" class="h-6 text-xs" @click="addHeader">
-            <Plus class="h-3 w-3 mr-1" /> Add
+            <Plus class="h-3 w-3 mr-1" /> {{ t('common.add') }}
           </Button>
         </div>
         <div v-for="(val, key) in (config.headers || {})" :key="String(key)" class="flex items-center gap-1">
-          <Input :model-value="String(key)" @update:model-value="(v: string) => updateHeaderKey(String(key), v)" placeholder="Key" class="h-7 text-xs flex-1" />
-          <Input :model-value="String(val)" @update:model-value="(v: string) => updateHeaderValue(String(key), v)" placeholder="Value" class="h-7 text-xs flex-1" />
+          <Input :model-value="String(key)" @update:model-value="(v: string) => updateHeaderKey(String(key), v)" :placeholder="t('flowBuilder.keyPlaceholder')" class="h-7 text-xs flex-1" />
+          <Input :model-value="String(val)" @update:model-value="(v: string) => updateHeaderValue(String(key), v)" :placeholder="t('flowBuilder.valuePlaceholder')" class="h-7 text-xs flex-1" />
           <Button variant="ghost" size="icon" class="h-6 w-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeHeader(String(key))">
             <Trash2 class="h-3 w-3" />
           </Button>
         </div>
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Body Template</Label>
+        <Label class="text-xs">{{ t('calling.props.bodyTemplate') }}</Label>
         <Textarea :model-value="config.body_template || ''" @update:model-value="(v: string) => updateConfig('body_template', v)" placeholder='{"phone": "{{caller_phone}}"}' class="min-h-[60px] text-xs font-mono resize-none" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Timeout (seconds)</Label>
+        <Label class="text-xs">{{ t('calling.timeout') }}</Label>
         <Input type="number" :model-value="String(config.timeout_seconds || 10)" @update:model-value="(v: string) => updateConfig('timeout_seconds', parseInt(v) || 10)" class="h-8 text-sm" min="1" max="30" />
       </div>
       <div class="space-y-1.5">
-        <Label class="text-xs">Store Response As (variable name)</Label>
-        <Input :model-value="config.response_store_as || ''" @update:model-value="(v: string) => updateConfig('response_store_as', v)" placeholder="e.g. api_response" class="h-8 text-sm" />
+        <Label class="text-xs">{{ t('calling.props.storeResponseAs') }}</Label>
+        <Input :model-value="config.response_store_as || ''" @update:model-value="(v: string) => updateConfig('response_store_as', v)" :placeholder="t('calling.props.storeResponsePlaceholder')" class="h-8 text-sm" />
       </div>
     </template>
 
     <!-- Transfer: team selector -->
     <template v-if="node.type === 'transfer'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Team</Label>
+        <Label class="text-xs">{{ t('calling.team') }}</Label>
         <Select :model-value="config.team_id || 'none'" @update:model-value="(v: any) => updateConfig('team_id', v === 'none' ? '' : v)">
-          <SelectTrigger class="h-8 text-sm" aria-label="Select team"><SelectValue placeholder="Select team" /></SelectTrigger>
+          <SelectTrigger class="h-8 text-sm" :aria-label="t('calling.props.selectTeam')"><SelectValue :placeholder="t('calling.props.selectTeam')" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">Select team...</SelectItem>
+            <SelectItem value="none">{{ t('calling.props.selectTeamOption') }}</SelectItem>
             <SelectItem v-for="team in teamsStore.teams" :key="team.id" :value="team.id">
               {{ team.name }}
             </SelectItem>
@@ -450,13 +464,13 @@ const greetingTab = computed(() =>
 
       <!-- HTTP Callbacks per lifecycle event -->
       <div class="space-y-2 mt-3">
-        <Label class="text-xs font-medium">HTTP Callbacks</Label>
-        <p class="text-[10px] text-muted-foreground">Configure API calls to your CRM at each transfer stage.</p>
+        <Label class="text-xs font-medium">{{ t('calling.props.httpCallbacks') }}</Label>
+        <p class="text-[10px] text-muted-foreground">{{ t('calling.props.httpCallbacksDesc') }}</p>
 
         <div v-for="event in callbackEvents" :key="event" class="border rounded-md">
           <button class="w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium hover:bg-muted/50" @click="updateCallbackField(event, '_expanded', !getCallbackConfig(event)._expanded)">
-            <span>{{ callbackLabels[event] }}</span>
-            <span v-if="getCallbackConfig(event).url" class="text-[10px] text-emerald-500">Configured</span>
+            <span>{{ t(callbackLabelKeys[event]) }}</span>
+            <span v-if="getCallbackConfig(event).url" class="text-[10px] text-emerald-500">{{ t('accounts.configured') }}</span>
           </button>
 
           <div v-if="getCallbackConfig(event)._expanded" class="px-3 pb-3 space-y-1.5 border-t">
@@ -465,9 +479,9 @@ const greetingTab = computed(() =>
               <Input :model-value="getCallbackConfig(event).url || ''" @update:model-value="(v: string) => updateCallbackField(event, 'url', v)" placeholder="https://crm.example.com/api/call" class="h-7 text-xs font-mono" />
             </div>
             <div class="space-y-1">
-              <Label class="text-[10px]">Method</Label>
+              <Label class="text-[10px]">{{ t('flowBuilder.method') }}</Label>
               <Select :model-value="getCallbackConfig(event).method || 'POST'" @update:model-value="(v: any) => updateCallbackField(event, 'method', v)">
-                <SelectTrigger class="h-7 text-xs" aria-label="Method"><SelectValue /></SelectTrigger>
+                <SelectTrigger class="h-7 text-xs" :aria-label="t('flowBuilder.method')"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="GET">GET</SelectItem>
                   <SelectItem value="POST">POST</SelectItem>
@@ -476,21 +490,21 @@ const greetingTab = computed(() =>
             </div>
             <div class="space-y-1">
               <div class="flex items-center justify-between">
-                <Label class="text-[10px]">Headers</Label>
+                <Label class="text-[10px]">{{ t('flowBuilder.headers') }}</Label>
                 <Button variant="outline" size="sm" class="h-5 text-[10px] px-1.5" @click="addCallbackHeader(event)">
-                  <Plus class="h-2.5 w-2.5 mr-0.5" /> Add
+                  <Plus class="h-2.5 w-2.5 mr-0.5" /> {{ t('common.add') }}
                 </Button>
               </div>
               <div v-for="(val, key) in (getCallbackConfig(event).headers || {})" :key="String(key)" class="flex items-center gap-1">
-                <Input :model-value="String(key)" @update:model-value="(v: string) => updateCallbackHeaderKey(event, String(key), v)" placeholder="Key" class="h-6 text-[10px] flex-1" />
-                <Input :model-value="String(val)" @update:model-value="(v: string) => updateCallbackHeaderValue(event, String(key), v)" placeholder="Value" class="h-6 text-[10px] flex-1" />
+                <Input :model-value="String(key)" @update:model-value="(v: string) => updateCallbackHeaderKey(event, String(key), v)" :placeholder="t('flowBuilder.keyPlaceholder')" class="h-6 text-[10px] flex-1" />
+                <Input :model-value="String(val)" @update:model-value="(v: string) => updateCallbackHeaderValue(event, String(key), v)" :placeholder="t('flowBuilder.valuePlaceholder')" class="h-6 text-[10px] flex-1" />
                 <Button variant="ghost" size="icon" class="h-5 w-5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeCallbackHeader(event, String(key))">
                   <Trash2 class="h-2.5 w-2.5" />
                 </Button>
               </div>
             </div>
             <div v-if="(getCallbackConfig(event).method || 'POST') === 'POST'" class="space-y-1">
-              <Label class="text-[10px]">Body Template</Label>
+              <Label class="text-[10px]">{{ t('calling.props.bodyTemplate') }}</Label>
               <Textarea :model-value="getCallbackConfig(event).body_template || ''" @update:model-value="(v: string) => updateCallbackField(event, 'body_template', v)" :placeholder='`{"phone": "{{caller_phone}}", "transfer_id": "{{transfer_id}}"}`' class="min-h-[50px] text-[10px] font-mono resize-none" />
             </div>
           </div>
@@ -500,13 +514,13 @@ const greetingTab = computed(() =>
       <!-- Available variables reference -->
       <div class="border rounded-md mt-2">
         <button class="w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium hover:bg-muted/50" @click="updateConfig('_vars_expanded', !config._vars_expanded)">
-          <span>Available Variables</span>
+          <span>{{ t('flowBuilder.availableVariables') }}</span>
         </button>
         <div v-if="config._vars_expanded" class="px-3 pb-2 border-t">
           <div class="flex flex-wrap gap-1 pt-2">
-            <code v-for="v in ['caller_phone', 'contact_id', 'call_log_id', 'transfer_id', 'team_id', 'whatsapp_account', 'status', 'transferred_at', 'ivr_path', 'agent_id *', 'agent_email *', 'agent_name *', 'hold_duration **', 'talk_duration **']" :key="v" class="bg-muted px-1.5 py-0.5 rounded-md text-[10px] cursor-pointer hover:bg-muted/80" :title="v.includes('*') ? 'Available on connect/complete only' : ''">{{ v.replace(' *', '').replace(' **', '') }}</code>
+            <code v-for="v in ['caller_phone', 'contact_id', 'call_log_id', 'transfer_id', 'team_id', 'whatsapp_account', 'status', 'transferred_at', 'ivr_path', 'agent_id *', 'agent_email *', 'agent_name *', 'hold_duration **', 'talk_duration **']" :key="v" class="bg-muted px-1.5 py-0.5 rounded-md text-[10px] cursor-pointer hover:bg-muted/80" :title="v.includes('*') ? t('calling.props.varConnectOnly') : ''">{{ v.replace(' *', '').replace(' **', '') }}</code>
           </div>
-          <p class="text-[9px] text-muted-foreground mt-1.5">* on_connect/on_complete only &nbsp; ** on_complete only</p>
+          <p class="text-[9px] text-muted-foreground mt-1.5">{{ t('calling.props.varLegend') }}</p>
         </div>
       </div>
     </template>
@@ -514,11 +528,11 @@ const greetingTab = computed(() =>
     <!-- Goto Flow: flow selector -->
     <template v-if="node.type === 'goto_flow'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Target Flow</Label>
+        <Label class="text-xs">{{ t('calling.props.targetFlow') }}</Label>
         <Select :model-value="config.flow_id || 'none'" @update:model-value="(v: any) => updateConfig('flow_id', v === 'none' ? '' : v)">
-          <SelectTrigger class="h-8 text-sm" aria-label="Select flow"><SelectValue placeholder="Select flow" /></SelectTrigger>
+          <SelectTrigger class="h-8 text-sm" :aria-label="t('flowBuilder.selectFlow')"><SelectValue :placeholder="t('flowBuilder.selectFlow')" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">Select flow...</SelectItem>
+            <SelectItem value="none">{{ t('calling.props.selectFlowOption') }}</SelectItem>
             <SelectItem v-for="flow in gotoFlowTargets" :key="flow.id" :value="flow.id">
               {{ flow.name }}
             </SelectItem>
@@ -530,20 +544,20 @@ const greetingTab = computed(() =>
     <!-- CRM condition: route on what we know about the caller -->
     <template v-if="node.type === 'crm_condition'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Only if the caller matches</Label>
+        <Label class="text-xs">{{ t('calling.props.onlyIfCallerMatches') }}</Label>
         <FilterBuilder v-model="crmFilter" :fields="filterFields" />
-        <p class="text-[11px] text-muted-foreground">
-          A caller we do not recognise takes the <strong>No match</strong> path.
-        </p>
+        <i18n-t keypath="calling.props.noMatchHint" tag="p" class="text-[11px] text-muted-foreground">
+          <template #path><strong>{{ t('calling.props.noMatch') }}</strong></template>
+        </i18n-t>
       </div>
     </template>
 
     <!-- Timing: schedule -->
     <template v-if="node.type === 'timing'">
       <div class="space-y-1.5">
-        <Label class="text-xs">Schedule</Label>
+        <Label class="text-xs">{{ t('calling.props.schedule') }}</Label>
         <div v-for="(entry, idx) in schedule" :key="idx" class="flex items-center gap-1.5 text-xs">
-          <span class="w-12 capitalize">{{ entry.day.slice(0, 3) }}</span>
+          <span class="w-12 capitalize">{{ shortDayName(entry.day) }}</span>
           <Switch :checked="entry.enabled" @update:checked="(v: boolean) => updateScheduleEntry(Number(idx), 'enabled', v)" />
           <Input
             v-if="entry.enabled"

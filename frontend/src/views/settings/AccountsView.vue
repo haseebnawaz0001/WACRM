@@ -139,12 +139,12 @@ function loadFacebookSDK() {
 
 function launchWhatsAppSignup(isCoexistence: boolean = true) {
   if (!isFBSDKLoaded.value) {
-    toast.error('Facebook SDK not loaded yet. Please wait...')
+    toast.error(t('accounts.fbSdkNotLoaded'))
     return
   }
 
   if (!whatsappConfig.value) {
-    toast.error('WhatsApp configuration not loaded')
+    toast.error(t('accounts.whatsappConfigNotLoaded'))
     return
   }
 
@@ -178,7 +178,7 @@ function launchWhatsAppSignup(isCoexistence: boolean = true) {
         const wabaId = response.authResponse.waba_id
 
         if (!code) {
-          toast.error('Incomplete data from Facebook: missing authorization code')
+          toast.error(t('accounts.fbMissingAuthCode'))
           isConnectingFB.value = false
           return
         }
@@ -186,10 +186,10 @@ function launchWhatsAppSignup(isCoexistence: boolean = true) {
         exchangeCodeForToken(code, phoneNumberId, wabaId)
       } else if (response.error) {
         console.error('Facebook SDK error:', response.error)
-        toast.error(`Facebook error: ${response.error.message || 'Unknown error'}`)
+        toast.error(t('accounts.fbError', { message: response.error.message || t('common.unknown') }))
         isConnectingFB.value = false
       } else {
-        toast.error('Facebook login was cancelled')
+        toast.error(t('accounts.fbLoginCancelled'))
         isConnectingFB.value = false
       }
     },
@@ -209,18 +209,18 @@ async function exchangeCodeForToken(code: string, phoneNumberId: string, wabaId:
     const pin = response.data.data.pin
 
     if (account.status === 'pending_registration') {
-      toast.warning('Account created. Phone registration required.')
+      toast.warning(t('accounts.createdNeedsRegistration'))
     } else if (account.status === 'active') {
-      toast.success('WhatsApp account connected successfully!')
+      toast.success(t('accounts.connectedSuccess'))
       if (pin) {
-        toast.info(`Your 2FA PIN: ${pin}. Please save it securely.`, { duration: 10000 })
+        toast.info(t('accounts.twoFactorPin', { pin }), { duration: 10000 })
       }
     }
 
     await fetchAccounts()
   } catch (error: any) {
     console.error('Failed to exchange Facebook code for access token:', error)
-    toast.error(getErrorMessage(error, 'Failed to connect WhatsApp account'))
+    toast.error(getErrorMessage(error, t('accounts.connectFailed')))
   } finally {
     isConnectingFB.value = false
   }
@@ -305,7 +305,7 @@ async function confirmDelete() {
                 :empty-description="$t('accounts.noAccountsDesc')"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
-                item-name="accounts"
+                :item-name="$t('resources.accounts')"
               >
                 <template #empty-action>
                   <div v-if="canWrite" class="flex gap-3 justify-center">

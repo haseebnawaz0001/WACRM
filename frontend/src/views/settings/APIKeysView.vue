@@ -121,11 +121,11 @@ function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expir
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable :items="apiKeys" :columns="columns" :is-loading="isLoading" :empty-icon="Key" :empty-title="searchQuery ? $t('apiKeys.noMatchingApiKeys') : $t('apiKeys.noApiKeysYet')" :empty-description="searchQuery ? $t('apiKeys.noMatchingApiKeysDesc') : $t('apiKeys.noApiKeysYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" item-name="API keys" @page-change="handlePageChange">
+              <DataTable :items="apiKeys" :columns="columns" :is-loading="isLoading" :empty-icon="Key" :empty-title="searchQuery ? $t('apiKeys.noMatchingApiKeys') : $t('apiKeys.noApiKeysYet')" :empty-description="searchQuery ? $t('apiKeys.noMatchingApiKeysDesc') : $t('apiKeys.noApiKeysYetDesc')" v-model:sort-key="sortKey" v-model:sort-direction="sortDirection" server-pagination :current-page="currentPage" :total-items="totalItems" :page-size="pageSize" :item-name="$t('resources.apiKeys')" @page-change="handlePageChange">
                 <template #cell-name="{ item: key }">
                   <RouterLink :to="`/settings/api-keys/${key.id}`" class="font-medium hover:opacity-80">{{ key.name }}</RouterLink>
                 </template>
-                <template #cell-key="{ item: key }"><code class="bg-muted px-2 py-1 rounded-md text-sm">whm_{{ key.key_prefix }}...</code></template>
+                <template #cell-key="{ item: key }"><code class="bg-muted px-2 py-1 rounded-md text-sm">{{ 'whm_' + key.key_prefix }}...</code></template>
                 <template #cell-last_used="{ item: key }">{{ formatDateTime(key.last_used_at) }}</template>
                 <template #cell-expires="{ item: key }">{{ formatDateTime(key.expires_at) }}</template>
                 <template #cell-status="{ item: key }">

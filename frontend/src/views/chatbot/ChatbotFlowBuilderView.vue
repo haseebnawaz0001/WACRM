@@ -67,7 +67,7 @@ import ChatbotStartNode from '@/components/chatbot/nodes/ChatbotStartNode.vue'
 import InteractivePreview from '@/components/chatbot/flow-preview/InteractivePreview.vue'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -79,8 +79,8 @@ const name = ref('')
 const description = ref('')
 const enabled = ref(true)
 const triggerKeywords = ref('')
-const initialMessage = ref('Hi! Let me help you with that.')
-const completionMessage = ref('Thank you! We have all the information we need.')
+const initialMessage = ref(t('flowBuilder.defaultInitialMessage'))
+const completionMessage = ref(t('flowBuilder.defaultCompletionMessage'))
 const onCompleteAction = ref<'none' | 'webhook'>('none')
 const completionConfig = ref<{
   url: string
@@ -134,18 +134,19 @@ const nodeTypes: any = {
 
 // Palette: 'prompt' and 'webhook' are internal-only — a Text node
 // becomes a prompt when the author sets an expected response.
-const palette: { type: ChatNodeType; label: string; icon: any; color: string }[] = [
-  { type: 'message', label: 'Text', icon: MessageSquare, color: 'bg-blue-600' },
-  { type: 'buttons', label: 'Buttons', icon: MousePointerClick, color: 'bg-purple-600' },
-  { type: 'api_call', label: 'API', icon: Globe, color: 'bg-orange-600' },
-  { type: 'whatsapp_flow', label: 'WA Flow', icon: MessageCircle, color: 'bg-green-600' },
-  { type: 'transfer', label: 'Transfer', icon: Users, color: 'bg-amber-600' },
-  { type: 'condition', label: 'Condition', icon: GitBranch, color: 'bg-indigo-600' },
-  { type: 'timing', label: 'Timing', icon: Clock, color: 'bg-cyan-600' },
-  { type: 'goto_flow', label: 'Go to Flow', icon: ExternalLink, color: 'bg-teal-600' },
-  { type: 'crm_action', label: 'CRM action', icon: Zap, color: 'bg-emerald-600' },
-  { type: 'crm_condition', label: 'CRM condition', icon: Filter, color: 'bg-emerald-700' },
-  { type: 'end', label: 'End', icon: StopCircle, color: 'bg-slate-600' },
+// Labels are flowBuilder.palette.<type>.
+const palette: { type: ChatNodeType; icon: any; color: string }[] = [
+  { type: 'message', icon: MessageSquare, color: 'bg-blue-600' },
+  { type: 'buttons', icon: MousePointerClick, color: 'bg-purple-600' },
+  { type: 'api_call', icon: Globe, color: 'bg-orange-600' },
+  { type: 'whatsapp_flow', icon: MessageCircle, color: 'bg-green-600' },
+  { type: 'transfer', icon: Users, color: 'bg-amber-600' },
+  { type: 'condition', icon: GitBranch, color: 'bg-indigo-600' },
+  { type: 'timing', icon: Clock, color: 'bg-cyan-600' },
+  { type: 'goto_flow', icon: ExternalLink, color: 'bg-teal-600' },
+  { type: 'crm_action', icon: Zap, color: 'bg-emerald-600' },
+  { type: 'crm_condition', icon: Filter, color: 'bg-emerald-700' },
+  { type: 'end', icon: StopCircle, color: 'bg-slate-600' },
 ]
 
 const {
@@ -202,13 +203,13 @@ function defaultConfigFor(type: ChatNodeType): Record<string, any> {
     case 'message':
       return { message: '' }
     case 'prompt':
-      return { body: '', store_as: '', validation_regex: '', validation_error: 'Invalid input. Please try again.', max_retries: 3 }
+      return { body: '', store_as: '', validation_regex: '', validation_error: t('flowBuilder.defaultValidationError'), max_retries: 3 }
     case 'buttons':
       return { body: '', buttons: [] }
     case 'api_call':
       return { url: '', method: 'GET', headers: {}, body: '', response_mapping: {}, message_template: '' }
     case 'whatsapp_flow':
-      return { flow_id: '', header: '', body: '', cta: 'Open' }
+      return { flow_id: '', header: '', body: '', cta: t('flowBuilder.defaultCta') }
     case 'transfer':
       return { body: '', team_id: '_general', notes: '' }
     case 'condition':
@@ -236,18 +237,11 @@ function defaultConfigFor(type: ChatNodeType): Record<string, any> {
   }
 }
 
-const paletteLabels: Record<string, string> = {
-  message: 'Message',
-  prompt: 'Prompt',
-  buttons: 'Buttons',
-  api_call: 'API',
-  whatsapp_flow: 'WhatsApp Flow',
-  transfer: 'Transfer',
-  condition: 'Condition',
-  timing: 'Timing',
-  goto_flow: 'Go to Flow',
-  webhook: 'Webhook',
-  end: 'End',
+// The label a new node starts with; the author can rename it.
+function defaultNodeLabel(type: ChatNodeType): string {
+  if (type === 'api_call') return t('flowBuilder.palette.api_call')
+  const key = `flowBuilder.nodeTypes.${type}`
+  return te(key) ? t(key) : type
 }
 
 function addNodeFromPalette(type: ChatNodeType) {
@@ -259,7 +253,7 @@ function addNodeFromPalette(type: ChatNodeType) {
       type,
       position: { x: pos.x, y: pos.y },
       data: {
-        label: paletteLabels[type] || type,
+        label: defaultNodeLabel(type),
         config: defaultConfigFor(type),
         isEntryNode: false,
       },
@@ -291,7 +285,7 @@ function ensureStartNode() {
       id: START_NODE_ID,
       type: 'start',
       position: { x: 100, y: 100 },
-      data: { label: 'Start', config: {}, isEntryNode: true },
+      data: { label: t('flowBuilder.nodeTypes.start'), config: {}, isEntryNode: true },
       deletable: false,
     },
   ])
@@ -441,11 +435,11 @@ const availableVariables = computed<AvailableVariable[]>(() => {
   for (const n of nodes.value) {
     const cfg = (n.data?.config || {}) as Record<string, any>
     if (n.type === 'prompt' && typeof cfg.store_as === 'string' && cfg.store_as.trim()) {
-      out.push({ key: cfg.store_as.trim(), source: 'Store as', stepName: n.id })
+      out.push({ key: cfg.store_as.trim(), source: t('flowBuilder.storeResponseAs'), stepName: n.id })
     }
     if (n.type === 'api_call' && cfg.response_mapping && typeof cfg.response_mapping === 'object') {
       for (const k of Object.keys(cfg.response_mapping)) {
-        if (k && k.trim()) out.push({ key: k.trim(), source: 'Response mapping', stepName: n.id })
+        if (k && k.trim()) out.push({ key: k.trim(), source: t('flowBuilder.responseMapping'), stepName: n.id })
       }
     }
   }
@@ -528,7 +522,7 @@ function loadGraph(graph: ChatFlowGraph) {
       id: START_NODE_ID,
       type: 'start',
       position: startPos,
-      data: { label: 'Start', config: {}, isEntryNode: true },
+      data: { label: t('flowBuilder.nodeTypes.start'), config: {}, isEntryNode: true },
       deletable: false,
     })
     if (originalEntry) {
@@ -612,7 +606,7 @@ async function loadAvailableFlows() {
 
 async function saveFlow() {
   if (!name.value.trim()) {
-    toast.error(t('flowBuilder.nameRequired', 'Name is required'))
+    toast.error(t('flowBuilder.nameRequired'))
     return
   }
 
@@ -717,7 +711,7 @@ onMounted(async () => {
         </label>
         <Button variant="outline" size="sm" @click="showPreview = true" :disabled="nodes.length === 0">
           <Play class="h-4 w-4 mr-1" />
-          {{ $t('flowBuilder.preview', 'Preview') }}
+          {{ $t('flowBuilder.preview') }}
         </Button>
         <Button size="sm" @click="saveFlow" :disabled="isSaving">
           <Save class="h-4 w-4 mr-1" />
@@ -728,7 +722,7 @@ onMounted(async () => {
 
     <!-- Node palette -->
     <div class="flex items-center gap-2 px-4 py-2 border-b bg-muted/30 overflow-x-auto shrink-0">
-      <span class="text-xs text-muted-foreground shrink-0">Add node:</span>
+      <span class="text-xs text-muted-foreground shrink-0">{{ $t('flowBuilder.addNode') }}</span>
       <Button
         v-for="p in palette"
         :key="p.type"
@@ -739,7 +733,7 @@ onMounted(async () => {
       >
         <div :class="['w-2 h-2 rounded-full', p.color]" />
         <component :is="p.icon" class="w-3 h-3" />
-        {{ p.label }}
+        {{ $t(`flowBuilder.palette.${p.type}`) }}
       </Button>
     </div>
 
@@ -752,14 +746,14 @@ onMounted(async () => {
         </div>
         <ErrorState
           v-else-if="loadError"
-          :title="$t('flowBuilder.loadFailed', 'Failed to load flow')"
-          :description="$t('flowBuilder.loadFailedDesc', 'Try reloading or go back to the flow list.')"
+          :title="$t('flowBuilder.loadFailed')"
+          :description="$t('flowBuilder.loadFailedDesc')"
           class="absolute inset-0 z-10 bg-background"
         >
           <template #action>
             <div class="flex gap-2">
               <Button variant="outline" size="sm" @click="router.push('/chatbot/flows')">
-                {{ $t('common.goBack', 'Go back') }}
+                {{ $t('common.goBack') }}
               </Button>
               <Button size="sm" @click="loadFlow">
                 {{ $t('common.retry') }}
@@ -863,14 +857,14 @@ onMounted(async () => {
                         </Select>
                       </div>
                       <div class="flex-1">
-                        <Label class="text-[10px]">URL</Label>
+                        <Label class="text-[10px]">{{ $t('flowBuilder.url') }}</Label>
                         <Input v-model="completionConfig.url" placeholder="https://example.com/hook" class="h-7 text-xs font-mono" />
                       </div>
                     </div>
                     <div class="space-y-2">
                       <div class="flex items-center justify-between">
                         <Label class="text-[10px]">{{ $t('flowBuilder.headers') }}</Label>
-                        <Button variant="ghost" size="sm" class="h-5 text-[10px] px-1" @click="addCompletionHeader">
+                        <Button variant="ghost" size="sm" class="h-5 text-[10px] px-1" :aria-label="$t('flowBuilder.panel.addHeader')" @click="addCompletionHeader">
                           <Plus class="h-3 w-3" />
                         </Button>
                       </div>
@@ -878,13 +872,13 @@ onMounted(async () => {
                         <Input
                           :model-value="String(key)"
                           @update:model-value="(v: string) => updateCompletionHeaderKey(String(key), v)"
-                          placeholder="Key"
+                          :placeholder="$t('flowBuilder.keyPlaceholder')"
                           class="h-6 text-[10px] flex-1"
                         />
                         <Input
                           :model-value="String(val)"
                           @update:model-value="(v: string) => updateCompletionHeaderValue(String(key), v)"
-                          placeholder="Value"
+                          :placeholder="$t('flowBuilder.valuePlaceholder')"
                           class="h-6 text-[10px] flex-1"
                         />
                         <Button variant="ghost" size="icon" class="h-5 w-5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeCompletionHeader(String(key))">
@@ -893,7 +887,7 @@ onMounted(async () => {
                       </div>
                     </div>
                     <div class="space-y-1">
-                      <Label class="text-[10px]">Body</Label>
+                      <Label class="text-[10px]">{{ $t('flowBuilder.node.body') }}</Label>
                       <Textarea v-model="completionConfig.body" :rows="2" class="text-[10px] font-mono" />
                     </div>
                   </div>
@@ -906,7 +900,7 @@ onMounted(async () => {
             <!-- Contact panel display config -->
             <Collapsible v-model:open="panelConfigOpen">
               <CollapsibleTrigger class="flex items-center justify-between w-full py-1 text-sm font-medium">
-                Contact panel display
+                {{ $t('flowBuilder.contactPanelDisplay') }}
                 <component :is="panelConfigOpen ? ChevronDown : ChevronRight" class="h-4 w-4" />
               </CollapsibleTrigger>
               <CollapsibleContent class="pt-3">
@@ -922,7 +916,7 @@ onMounted(async () => {
               <Separator />
               <Collapsible v-model:open="activityOpen">
                 <CollapsibleTrigger class="flex items-center justify-between w-full py-1 text-sm font-medium">
-                  Activity
+                  {{ $t('common.activity') }}
                   <component :is="activityOpen ? ChevronDown : ChevronRight" class="h-4 w-4" />
                 </CollapsibleTrigger>
                 <CollapsibleContent class="pt-3 space-y-3">
@@ -944,7 +938,7 @@ onMounted(async () => {
     <!-- Preview overlay -->
     <Dialog v-model:open="showPreview">
       <DialogContent class="max-w-[1100px] w-[95vw] h-[92vh] p-0 flex flex-col">
-        <DialogTitle class="sr-only">Flow preview</DialogTitle>
+        <DialogTitle class="sr-only">{{ $t('flowBuilder.flowPreview') }}</DialogTitle>
         <InteractivePreview
           :graph="previewGraph"
           :flow-data="{ name, description, trigger_keywords: triggerKeywords, initial_message: initialMessage, completion_message: completionMessage, enabled, steps: [] } as any"
@@ -955,8 +949,8 @@ onMounted(async () => {
     <!-- Dialogs -->
     <ConfirmDialog
       v-model:open="showDeleteNodeConfirm"
-      :title="$t('flowBuilder.deleteNodeConfirmTitle', 'Delete node?')"
-      :description="$t('flowBuilder.deleteNodeConfirmDesc', 'The node and all its connections will be removed.')"
+      :title="$t('flowBuilder.deleteNodeConfirmTitle')"
+      :description="$t('flowBuilder.deleteNodeConfirmDesc')"
       :confirm-label="$t('common.delete')"
       variant="destructive"
       @confirm="confirmDeleteSelectedNode"

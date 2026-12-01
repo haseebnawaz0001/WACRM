@@ -328,7 +328,7 @@ function getProgressPercentage(campaign: Campaign): number {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="campaigns"
+                :item-name="$t('resources.campaigns')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: campaign }">

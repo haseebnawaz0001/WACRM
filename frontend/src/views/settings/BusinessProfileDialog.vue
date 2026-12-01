@@ -60,31 +60,31 @@ const profile = ref<BusinessProfile>({
 })
 
 // Categories (Verticals) supported by Meta
-const verticals = [
-  { value: 'ALCOHOL', label: 'Alcohol' },
-  { value: 'APPAREL', label: 'Apparel' },
-  { value: 'AUTO', label: 'Automotive' },
-  { value: 'BEAUTY', label: 'Beauty & Personal Care' },
-  { value: 'EDU', label: 'Education' },
-  { value: 'ENTERTAIN', label: 'Entertainment' },
-  { value: 'EVENT_PLAN', label: 'Event Planning' },
-  { value: 'FINANCE', label: 'Finance & Banking' },
-  { value: 'GOVT', label: 'Government & Public Service' },
-  { value: 'GROCERY', label: 'Grocery' },
-  { value: 'HEALTH', label: 'Health & Wellness' },
-  { value: 'HOTEL', label: 'Hotel & Lodging' },
-  { value: 'NONPROFIT', label: 'Non-profit' },
-  { value: 'ONLINE_GAMBLING', label: 'Online Gambling' },
-  { value: 'OTC_DRUGS', label: 'Over-the-counter Drugs' },
-  { value: 'OTHER', label: 'Other/Not Listed' },
-  { value: 'PHYSICAL_GAMBLING', label: 'Physical Gambling' },
-  { value: 'PROF_SERVICES', label: 'Professional Services' },
-  { value: 'RETAIL', label: 'Retail' },
-  { value: 'TRAVEL', label: 'Travel & Transportation' }
-]
+const verticals = computed(() => [
+  { value: 'ALCOHOL', label: t('businessProfile.verticals.ALCOHOL') },
+  { value: 'APPAREL', label: t('businessProfile.verticals.APPAREL') },
+  { value: 'AUTO', label: t('businessProfile.verticals.AUTO') },
+  { value: 'BEAUTY', label: t('businessProfile.verticals.BEAUTY') },
+  { value: 'EDU', label: t('businessProfile.verticals.EDU') },
+  { value: 'ENTERTAIN', label: t('businessProfile.verticals.ENTERTAIN') },
+  { value: 'EVENT_PLAN', label: t('businessProfile.verticals.EVENT_PLAN') },
+  { value: 'FINANCE', label: t('businessProfile.verticals.FINANCE') },
+  { value: 'GOVT', label: t('businessProfile.verticals.GOVT') },
+  { value: 'GROCERY', label: t('businessProfile.verticals.GROCERY') },
+  { value: 'HEALTH', label: t('businessProfile.verticals.HEALTH') },
+  { value: 'HOTEL', label: t('businessProfile.verticals.HOTEL') },
+  { value: 'NONPROFIT', label: t('businessProfile.verticals.NONPROFIT') },
+  { value: 'ONLINE_GAMBLING', label: t('businessProfile.verticals.ONLINE_GAMBLING') },
+  { value: 'OTC_DRUGS', label: t('businessProfile.verticals.OTC_DRUGS') },
+  { value: 'OTHER', label: t('businessProfile.verticals.OTHER') },
+  { value: 'PHYSICAL_GAMBLING', label: t('businessProfile.verticals.PHYSICAL_GAMBLING') },
+  { value: 'PROF_SERVICES', label: t('businessProfile.verticals.PROF_SERVICES') },
+  { value: 'RETAIL', label: t('businessProfile.verticals.RETAIL') },
+  { value: 'TRAVEL', label: t('businessProfile.verticals.TRAVEL') }
+])
 
 const selectedVerticalLabel = computed(() => {
-  const found = verticals.find(v => v.value === profile.value.vertical)
+  const found = verticals.value.find(v => v.value === profile.value.vertical)
   return found?.label || ''
 })
 
@@ -248,7 +248,7 @@ async function handleFileChange(event: Event) {
               <Pencil class="h-6 w-6 text-white" />
             </div>
 
-            <img v-if="profile.profile_picture_url" :src="profile.profile_picture_url" alt="Profile" class="h-full w-full object-cover" />
+            <img v-if="profile.profile_picture_url" :src="profile.profile_picture_url" :alt="$t('businessProfile.profilePicture')" class="h-full w-full object-cover" />
             <ImageIcon v-else class="h-10 w-10 text-muted-foreground" />
 
             <input

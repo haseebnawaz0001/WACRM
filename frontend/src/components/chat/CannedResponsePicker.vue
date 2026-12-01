@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -20,6 +21,8 @@ const emit = defineEmits<{
   (e: 'select', response: CannedResponse): void
   (e: 'close'): void
 }>()
+
+const { t, te } = useI18n()
 
 const internalOpen = ref(false)
 const isLoading = ref(false)
@@ -90,16 +93,9 @@ const groupedResponses = computed(() => {
   return groups
 })
 
-const categoryLabels: Record<string, string> = {
-  greeting: 'Greetings',
-  support: 'Support',
-  sales: 'Sales',
-  closing: 'Closing',
-  general: 'General'
-}
-
 function getCategoryLabel(category: string): string {
-  return categoryLabels[category] || category
+  const key = `cannedResponses.categories.${category}`
+  return te(key) ? t(key) : category
 }
 
 function selectResponse(response: CannedResponse) {
@@ -122,7 +118,7 @@ function selectResponse(response: CannedResponse) {
           <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             v-model="searchQuery"
-            placeholder="Search responses..."
+            :placeholder="t('cannedResponses.searchResponses')"
             class="pl-8 h-9"
             @keydown.stop
           />
@@ -135,7 +131,7 @@ function selectResponse(response: CannedResponse) {
         </div>
 
         <div v-else-if="filteredResponses.length === 0" class="py-8 text-center text-muted-foreground text-sm">
-          No canned responses found
+          {{ t('cannedResponses.noResponsesFound') }}
         </div>
 
         <div v-else class="p-2">

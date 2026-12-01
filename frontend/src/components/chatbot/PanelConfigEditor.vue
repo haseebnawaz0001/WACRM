@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -52,6 +53,8 @@ const emit = defineEmits<{
   'update:panelConfig': [config: PanelConfig]
 }>()
 
+const { t } = useI18n()
+
 function update(config: PanelConfig) {
   emit('update:panelConfig', config)
 }
@@ -86,7 +89,7 @@ const unassignedVariables = computed(() =>
 function addSection() {
   const sections = [...props.panelConfig.sections, {
     id: `section_${Date.now()}`,
-    label: 'New section',
+    label: t('flowBuilder.newSection'),
     columns: 1 as const,
     collapsible: true,
     default_collapsed: false,
@@ -154,7 +157,7 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
 <template>
   <div class="space-y-3 min-w-0 overflow-hidden">
     <div v-if="availableVariables.length > 0" class="text-[10px] text-muted-foreground space-y-1">
-      <div class="font-medium">Available variables</div>
+      <div class="font-medium">{{ $t('flowBuilder.availableVariables') }}</div>
       <div class="flex flex-wrap gap-1">
         <code
           v-for="(v, i) in availableVariables"
@@ -164,14 +167,14 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
       </div>
     </div>
     <div v-else class="text-[10px] text-muted-foreground p-2 border rounded-md bg-muted/30">
-      No variables captured yet. Add a Prompt node with a "Store response as" value, or an API node with response mapping.
+      {{ $t('flowBuilder.panel.noVariables') }}
     </div>
 
     <div class="space-y-2">
       <div class="flex items-center justify-between">
-        <Label class="text-xs">Sections</Label>
+        <Label class="text-xs">{{ $t('flowBuilder.sections') }}</Label>
         <Button variant="outline" size="sm" class="h-7 px-2 text-xs gap-1" @click="addSection">
-          <Plus class="h-3.5 w-3.5" /> Add Section
+          <Plus class="h-3.5 w-3.5" /> {{ $t('flowBuilder.addSection') }}
         </Button>
       </div>
 
@@ -179,7 +182,7 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
         v-if="panelConfig.sections.length === 0"
         class="text-[10px] text-muted-foreground p-2 border rounded-md bg-muted/30 text-center"
       >
-        No sections configured.
+        {{ $t('flowBuilder.panel.noSections') }}
       </div>
 
       <div
@@ -191,22 +194,22 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
           <Input
             :model-value="section.label"
             @update:model-value="(v) => setSection(sectionIdx, { label: String(v ?? '') })"
-            placeholder="Section label"
+            :placeholder="$t('flowBuilder.sectionLabelPlaceholder')"
             class="h-7 text-xs flex-1"
           />
-          <Button variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeSection(sectionIdx)">
+          <Button variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" :aria-label="$t('flowBuilder.panel.removeSection')" @click="removeSection(sectionIdx)">
             <Trash2 class="h-3 w-3" />
           </Button>
         </div>
 
         <div class="flex items-center gap-3 text-[10px]">
           <div class="flex items-center gap-1">
-            <span class="text-muted-foreground">Columns:</span>
+            <span class="text-muted-foreground">{{ $t('flowBuilder.panel.columnsLabel') }}</span>
             <Select
               :model-value="String(section.columns)"
               @update:model-value="(v) => setSection(sectionIdx, { columns: (Number(v) === 2 ? 2 : 1) })"
             >
-              <SelectTrigger class="h-6 w-14 text-[10px]" aria-label="Columns in this section"><SelectValue /></SelectTrigger>
+              <SelectTrigger class="h-6 w-14 text-[10px]" :aria-label="$t('flowBuilder.panel.columnsInSection')"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="1">1</SelectItem>
                 <SelectItem value="2">2</SelectItem>
@@ -219,7 +222,7 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
               @update:checked="(v) => setSection(sectionIdx, { collapsible: v })"
               class="scale-75"
             />
-            <span class="text-muted-foreground">Collapsible</span>
+            <span class="text-muted-foreground">{{ $t('flowBuilder.collapsible') }}</span>
           </div>
           <div v-if="section.collapsible" class="flex items-center gap-1">
             <Switch
@@ -227,16 +230,16 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
               @update:checked="(v) => setSection(sectionIdx, { default_collapsed: v })"
               class="scale-75"
             />
-            <span class="text-muted-foreground">Collapsed by default</span>
+            <span class="text-muted-foreground">{{ $t('flowBuilder.panel.collapsedByDefault') }}</span>
           </div>
         </div>
 
         <div class="space-y-1">
           <div class="flex items-center justify-between">
-            <span class="text-[10px] text-muted-foreground">Fields:</span>
+            <span class="text-[10px] text-muted-foreground">{{ $t('flowBuilder.panel.fieldsLabel') }}</span>
             <Select @update:model-value="(v: any) => addField(sectionIdx, v)">
-              <SelectTrigger class="h-6 w-32 text-[10px]" aria-label="Add field…">
-                <SelectValue placeholder="Add field…" />
+              <SelectTrigger class="h-6 w-32 text-[10px]" :aria-label="$t('flowBuilder.panel.addField')">
+                <SelectValue :placeholder="$t('flowBuilder.panel.addField')" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem
@@ -250,7 +253,7 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
                   v-if="unassignedVariables.length === 0"
                   class="p-2 text-[10px] text-muted-foreground"
                 >
-                  No unused variables left.
+                  {{ $t('flowBuilder.panel.noUnusedVariables') }}
                 </div>
               </SelectContent>
             </Select>
@@ -260,7 +263,7 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
             v-if="section.fields.length === 0"
             class="text-[10px] text-muted-foreground text-center py-1"
           >
-            No fields added.
+            {{ $t('flowBuilder.panel.noFields') }}
           </div>
 
           <div
@@ -273,10 +276,10 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
               <Input
                 :model-value="field.label"
                 @update:model-value="(v) => setField(sectionIdx, fieldIdx, { label: String(v ?? '') })"
-                placeholder="Display label"
+                :placeholder="$t('flowBuilder.displayLabel')"
                 class="h-6 text-[10px] flex-1"
               />
-              <Button variant="ghost" size="icon" class="h-6 w-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" @click="removeField(sectionIdx, fieldIdx)">
+              <Button variant="ghost" size="icon" class="h-6 w-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" :aria-label="$t('flowBuilder.panel.removeField')" @click="removeField(sectionIdx, fieldIdx)">
                 <Trash2 class="h-3 w-3" />
               </Button>
             </div>
@@ -285,11 +288,11 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
                 :model-value="field.display_type || 'text'"
                 @update:model-value="(v: any) => setField(sectionIdx, fieldIdx, { display_type: v })"
               >
-                <SelectTrigger class="h-6 text-[10px] w-20" aria-label="Display type"><SelectValue /></SelectTrigger>
+                <SelectTrigger class="h-6 text-[10px] w-20" :aria-label="$t('flowBuilder.panel.displayType')"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="text">Text</SelectItem>
-                  <SelectItem value="badge">Badge</SelectItem>
-                  <SelectItem value="tag">Tag</SelectItem>
+                  <SelectItem value="text">{{ $t('flowBuilder.textType') }}</SelectItem>
+                  <SelectItem value="badge">{{ $t('flowBuilder.badgeType') }}</SelectItem>
+                  <SelectItem value="tag">{{ $t('flowBuilder.tagType') }}</SelectItem>
                 </SelectContent>
               </Select>
               <Select
@@ -297,27 +300,27 @@ function setField(sectionIndex: number, fieldIndex: number, patch: Partial<Panel
                 :disabled="(field.display_type || 'text') === 'text'"
                 @update:model-value="(v: any) => setField(sectionIdx, fieldIdx, { color: v })"
               >
-                <SelectTrigger class="h-6 text-[10px] flex-1" aria-label="Colour"><SelectValue /></SelectTrigger>
+                <SelectTrigger class="h-6 text-[10px] flex-1" :aria-label="$t('flowBuilder.colorLabel')"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="default">Default</SelectItem>
-                  <SelectItem value="success">Success</SelectItem>
-                  <SelectItem value="warning">Warning</SelectItem>
-                  <SelectItem value="error">Error</SelectItem>
-                  <SelectItem value="info">Info</SelectItem>
+                  <SelectItem value="default">{{ $t('common.default') }}</SelectItem>
+                  <SelectItem value="success">{{ $t('common.success') }}</SelectItem>
+                  <SelectItem value="warning">{{ $t('common.warning') }}</SelectItem>
+                  <SelectItem value="error">{{ $t('common.error') }}</SelectItem>
+                  <SelectItem value="info">{{ $t('common.info') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div class="flex items-center gap-2">
-              <span class="shrink-0 text-[10px] text-muted-foreground">Save to</span>
+              <span class="shrink-0 text-[10px] text-muted-foreground">{{ $t('flowBuilder.panel.saveTo') }}</span>
               <Select
                 :model-value="field.save_to_field || '__session__'"
                 @update:model-value="(v: any) => setField(sectionIdx, fieldIdx, { save_to_field: v === '__session__' ? '' : String(v) })"
               >
-                <SelectTrigger class="h-6 flex-1 text-[10px]" aria-label="Save to field"><SelectValue /></SelectTrigger>
+                <SelectTrigger class="h-6 flex-1 text-[10px]" :aria-label="$t('flowBuilder.panel.saveToField')"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__session__">Session data only</SelectItem>
+                  <SelectItem value="__session__">{{ $t('flowBuilder.panel.sessionOnly') }}</SelectItem>
                   <SelectItem v-for="f in contactFields" :key="f.key" :value="f.key">
-                    Contact field: {{ f.label }}
+                    {{ $t('flowBuilder.panel.contactField', { label: f.label }) }}
                   </SelectItem>
                 </SelectContent>
               </Select>

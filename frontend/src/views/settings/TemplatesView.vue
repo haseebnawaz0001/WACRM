@@ -389,7 +389,7 @@ function getHeaderIcon(type: string) {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="templates"
+                :item-name="$t('resources.templates')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"

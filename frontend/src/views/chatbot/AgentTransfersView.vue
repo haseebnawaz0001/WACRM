@@ -656,7 +656,7 @@ function formatTimeRemaining(deadline: string | undefined): string {
                   <CardTitle class="flex items-center justify-between">
                     <span>{{ $t('agentTransfers.transferHistory') }}</span>
                     <span v-if="historyTotalCount > 0" class="text-sm font-normal text-muted-foreground">
-                      {{ historyTransfers.length }} of {{ historyTotalCount }}
+                      {{ $t('agentTransfers.historyCount', { shown: historyTransfers.length, total: historyTotalCount }) }}
                     </span>
                   </CardTitle>
                   <CardDescription>{{ $t('agentTransfers.resumedTransfers') }}</CardDescription>

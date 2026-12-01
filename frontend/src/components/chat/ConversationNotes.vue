@@ -14,7 +14,7 @@ import { getInitials, getAvatarColor } from '@/lib/utils'
 import {
   StickyNote, Pencil, Trash2, X, Check, Loader2, Send
 } from 'lucide-vue-next'
-import { formatDate } from '@/composables/useFormatters'
+import { formatDate, formatRelative } from '@/composables/useFormatters'
 
 const props = defineProps<{
   contactId: string
@@ -144,19 +144,12 @@ async function deleteNote(noteId: string) {
   }
 }
 
+// Relative time in the UI language up to a week ("3 minutes ago"), then the
+// short day-and-month date the panel has always shown.
 function formatNoteTime(dateStr: string) {
   const date = new Date(dateStr)
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMs / 3600000)
-  const diffDays = Math.floor(diffMs / 86400000)
-
-  if (diffMins < 1) return 'Just now'
-  if (diffMins < 60) return `${diffMins}m ago`
-  if (diffHours < 24) return `${diffHours}h ago`
-  if (diffDays < 7) return `${diffDays}d ago`
-  return formatDate(date, 'dayMonth')
+  if (Date.now() - date.getTime() > 7 * 24 * 60 * 60 * 1000) return formatDate(date, 'dayMonth')
+  return formatRelative(date)
 }
 </script>
 

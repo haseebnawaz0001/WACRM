@@ -1023,7 +1023,7 @@ async function executeCustomAction(action: CustomAction) {
       toast.error(result.message || t('chat.actionFailed'))
     }
   } catch (error: any) {
-    const message = error.response?.data?.message || 'Failed to execute action'
+    const message = error.response?.data?.message || t('chat.actionFailed')
     toast.error(message)
   } finally {
     executingActionId.value = null
@@ -2231,7 +2231,7 @@ function getCTAUrlData(message: Message): CTAUrlData | null {
   return {
     type: 'cta_url',
     body: message.interactive_data.body || '',
-    button_text: (message.interactive_data as any).button_text || 'Open',
+    button_text: (message.interactive_data as any).button_text || t('chat.defaultOpenButton'),
     url: (message.interactive_data as any).url || ''
   }
 }
@@ -2249,7 +2249,7 @@ function getVoiceCallData(message: Message): VoiceCallData | null {
     return null
   }
   return {
-    display_text: (message.interactive_data as any).display_text || 'Call',
+    display_text: (message.interactive_data as any).display_text || t('chat.defaultCallButton'),
     ttl_minutes: (message.interactive_data as any).ttl_minutes,
   }
 }
@@ -2261,7 +2261,7 @@ function getFlowButtonText(message: Message): string | null {
   if (!message.interactive_data) {
     return null
   }
-  return (message.interactive_data as any).button_text || 'Open'
+  return (message.interactive_data as any).button_text || t('chat.defaultOpenButton')
 }
 
 function isMediaMessage(message: Message): boolean {
@@ -2801,7 +2801,7 @@ async function sendMediaMessage() {
                   {{ contactsStore.currentContact.name || contactsStore.currentContact.phone_number }}
                 </p>
                 <Badge v-if="activeTransferId" class="text-[10px] h-5 bg-orange-500/20 text-orange-400 light:bg-orange-100 light:text-orange-700">
-                  Paused
+                  {{ t('chat.paused') }}
                 </Badge>
                 <Badge v-if="contactsStore.currentContact?.marketing_opt_out" class="text-[10px] h-5 bg-red-500/20 text-red-400 light:bg-red-100 light:text-red-700" :title="$t('chat.marketingOptOut')">
                   {{ $t('chat.marketingOptOut', 'Marketing Opt-out') }}
@@ -3050,7 +3050,7 @@ async function sendMediaMessage() {
                   @click="scrollToMessage(message.reply_to_message_id)"
                 >
                   <p class="font-medium">
-                    {{ message.reply_to_message.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || 'Customer') : 'You' }}
+                    {{ message.reply_to_message.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || t('chat.customer')) : t('chat.you') }}
                   </p>
                   <p class="truncate">
                     {{ getReplyPreviewContent(message) }}
@@ -3061,7 +3061,7 @@ async function sendMediaMessage() {
                   <img
                     v-if="message.media_mime_type?.startsWith('image/')"
                     :src="getMediaUrl(message)"
-                    alt="Template header"
+                    :alt="t('chat.templateHeaderImage')"
                     class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3079,7 +3079,7 @@ async function sendMediaMessage() {
                     @click="openMediaPreview(message)"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || t('chat.document') }}</span>
                   </button>
                   <a
                     v-else
@@ -3088,14 +3088,14 @@ async function sendMediaMessage() {
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors"
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || t('chat.document') }}</span>
                   </a>
                 </div>
                 <!-- Image message -->
                 <div v-else-if="message.message_type === 'image' && message.media_url" class="mb-2">
                   <img
                     :src="getMediaUrl(message)"
-                    :alt="message.content?.body || 'Image'"
+                    :alt="message.content?.body || t('chat.image')"
                     class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3105,7 +3105,7 @@ async function sendMediaMessage() {
                 <div v-else-if="message.message_type === 'sticker' && message.media_url" class="mb-2">
                   <img
                     :src="getMediaUrl(message)"
-                    alt="Sticker"
+                    :alt="t('chat.sticker')"
                     class="max-w-[128px] max-h-[128px] cursor-pointer"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
@@ -3139,7 +3139,7 @@ async function sendMediaMessage() {
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
                     <span class="text-sm truncate max-w-[200px]">
-                      {{ message.media_filename || 'Document' }}
+                      {{ message.media_filename || t('chat.document') }}
                     </span>
                   </button>
                   <a
@@ -3150,7 +3150,7 @@ async function sendMediaMessage() {
                   >
                     <FileText class="h-5 w-5 text-muted-foreground" />
                     <span class="text-sm truncate max-w-[200px]">
-                      {{ message.media_filename || 'Document' }}
+                      {{ message.media_filename || t('chat.document') }}
                     </span>
                   </a>
                 </div>
@@ -3169,7 +3169,7 @@ async function sendMediaMessage() {
                       <p v-if="getLocationData(message)?.name" class="text-sm font-medium truncate">
                         {{ getLocationData(message)?.name }}
                       </p>
-                      <p v-else class="text-sm font-medium">Location</p>
+                      <p v-else class="text-sm font-medium">{{ t('chat.location') }}</p>
                       <p v-if="getLocationData(message)?.address" class="text-xs text-muted-foreground truncate">
                         {{ getLocationData(message)?.address }}
                       </p>
@@ -3214,7 +3214,7 @@ async function sendMediaMessage() {
                 <!-- Text content (for text messages or captions) -->
                 <span v-else-if="getMessageContent(message)" class="whitespace-pre-wrap break-words">{{ getMessageContent(message) }}<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
                 <!-- Fallback for media without URL -->
-                <span v-else-if="isMediaMessage(message) && !message.media_url" class="text-muted-foreground italic">[{{ message.message_type.charAt(0).toUpperCase() + message.message_type.slice(1) }}]<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
+                <span v-else-if="isMediaMessage(message) && !message.media_url" class="text-muted-foreground italic">{{ t('chat.mediaUnavailable', { type: message.message_type.charAt(0).toUpperCase() + message.message_type.slice(1) }) }}<span class="chat-bubble-time"><span>{{ formatMessageTime(message.created_at) }}</span><component v-if="message.direction === 'outgoing'" :is="getMessageStatusIcon(message.status)" :class="['h-4 w-4 status-icon', getMessageStatusClass(message.status)]" /></span></span>
                 <!-- Interactive buttons - WhatsApp style -->
                 <div
                   v-if="getInteractiveButtons(message).length > 0"
@@ -3480,7 +3480,7 @@ async function sendMediaMessage() {
                   class="h-6 w-6 text-destructive hover:text-destructive"
                   :disabled="retryingMessageId === message.id"
                   @click="retryMessage(message)"
-                  title="Retry sending"
+                  :title="t('chat.retrySending')"
                 >
                   <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
                   <RotateCw v-else class="h-3 w-3" />
@@ -3555,7 +3555,7 @@ async function sendMediaMessage() {
         >
           <div class="flex-1 min-w-0">
             <p class="text-xs font-medium text-white/50 light:text-gray-500">
-              Replying to {{ contactsStore.replyingTo.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || 'Customer') : 'Yourself' }}
+              {{ t('chat.replyingToName', { name: contactsStore.replyingTo.direction === 'incoming' ? (contactsStore.currentContact?.profile_name || contactsStore.currentContact?.name || t('chat.customer')) : t('chat.yourself') }) }}
             </p>
             <p class="text-sm truncate text-white/70 light:text-gray-700">
               {{ getMessageContent(contactsStore.replyingTo) || '[Media]' }}
@@ -3928,7 +3928,7 @@ async function sendMediaMessage() {
               <div>
                 <p class="font-medium text-sm truncate max-w-[200px]">{{ selectedFile.name }}</p>
                 <p class="text-xs text-muted-foreground">
-                  {{ (selectedFile.size / 1024).toFixed(1) }} KB
+                  {{ t('common.sizeKb', { size: (selectedFile.size / 1024).toFixed(1) }) }}
                 </p>
               </div>
             </div>

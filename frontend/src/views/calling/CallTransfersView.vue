@@ -175,7 +175,7 @@ onMounted(() => {
                 :current-page="historyPage"
                 :total-items="historyTotal"
                 :page-size="pageSize"
-                item-name="transfers"
+                :item-name="$t('resources.transfers')"
                 max-height="calc(100vh - 320px)"
                 @page-change="handleHistoryPageChange"
               >

@@ -273,7 +273,7 @@ onMounted(() => fetchTypes())
               :empty-icon="ListTodo"
               :empty-title="$t('taskTypes.noTypesYet')"
               :empty-description="$t('taskTypes.noTypesYetDesc')"
-              item-name="task types"
+              :item-name="$t('resources.taskTypes')"
             >
               <template #cell-label="{ item }">
                 <div class="flex items-center gap-2">

@@ -156,7 +156,7 @@ const fetchAnalytics = async () => {
     const envelope = response.data as any
     // Handle error envelope (status: "error")
     if (envelope?.status === 'error') {
-      toast.error(envelope.message || 'Failed to load analytics')
+      toast.error(envelope.message || t('metaInsights.loadFailed'))
       analyticsData.value = []
       return
     }
@@ -166,7 +166,7 @@ const fetchAnalytics = async () => {
   } catch (err: any) {
     console.error('Failed to load analytics:', err?.response?.data, err)
     const errData = err?.response?.data
-    const msg = errData?.data?.message || errData?.message || err?.message || 'Failed to load analytics'
+    const msg = errData?.data?.message || errData?.message || err?.message || t('metaInsights.loadFailed')
     toast.error(msg)
     error.value = t('metaInsights.errorLoadingInsights')
     analyticsData.value = []
@@ -514,6 +514,12 @@ function aggregateCallData(points: MetaCallDataPoint[]) {
   }
 }
 
+// Delivered as a share of sent, one decimal place.
+const messagingDeliveryRate = computed(() => {
+  const totals = (aggregatedData.value as ReturnType<typeof aggregateMessagingData> | null)?.totals
+  return totals && totals.sent > 0 ? (totals.delivered / totals.sent * 100).toFixed(1) : 0
+})
+
 // Chart data
 const messagingChartData = computed(() => {
   if (!aggregatedData.value || activeTab.value !== 'analytics') {
@@ -760,9 +766,7 @@ const chartOptions = barLineOptions()
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.deliveryRate') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ ((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent > 0
-                      ? ((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered / (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent * 100).toFixed(1)
-                      : 0) }}%
+                    {{ messagingDeliveryRate }}%
                   </div>
                 </div>
               </div>

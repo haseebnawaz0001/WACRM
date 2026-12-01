@@ -28,19 +28,14 @@ const props = withDefaults(defineProps<{
   maxWidth?: string
 }>(), {
   title: '',
-  editTitle: 'Edit Item',
-  createTitle: 'Create Item',
   description: '',
-  editDescription: 'Update the item details.',
-  createDescription: 'Fill in the details to create a new item.',
   isEditing: false,
   isSubmitting: false,
   submitLabel: '',
-  editSubmitLabel: 'Update',
-  createSubmitLabel: 'Create',
-  cancelLabel: 'Cancel',
   maxWidth: 'max-w-md',
 })
+
+const { t } = useI18n()
 
 const emit = defineEmits<{
   submit: []
@@ -58,22 +53,29 @@ function handleCancel() {
 
 const computedTitle = computed(() => {
   if (props.title) return props.title
-  return props.isEditing ? props.editTitle : props.createTitle
+  return props.isEditing
+    ? props.editTitle ?? t('common.editItem')
+    : props.createTitle ?? t('common.createItem')
 })
 
 const computedDescription = computed(() => {
   if (props.description) return props.description
-  return props.isEditing ? props.editDescription : props.createDescription
+  return props.isEditing
+    ? props.editDescription ?? t('common.editItemDesc')
+    : props.createDescription ?? t('common.createItemDesc')
 })
 
 const computedSubmitLabel = computed(() => {
   if (props.submitLabel) return props.submitLabel
-  return props.isEditing ? props.editSubmitLabel : props.createSubmitLabel
+  return props.isEditing
+    ? props.editSubmitLabel ?? t('common.update')
+    : props.createSubmitLabel ?? t('common.create')
 })
 </script>
 
 <script lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 </script>
 
 <template>
@@ -90,7 +92,7 @@ import { computed } from 'vue'
 
       <DialogFooter>
         <Button variant="outline" size="sm" @click="handleCancel">
-          {{ cancelLabel }}
+          {{ cancelLabel ?? t('common.cancel') }}
         </Button>
         <Button size="sm" @click="handleSubmit" :disabled="isSubmitting">
           <Loader2 v-if="isSubmitting" class="h-4 w-4 mr-2 animate-spin" />

@@ -19,6 +19,9 @@ import { usersService, organizationService } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
+
+// Date format patterns are shown as-is (not translated).
+const dateFormatOptions = ['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY']
 const authStore = useAuthStore()
 
 // The active org may be overridden by the X-Organization-ID header
@@ -377,9 +380,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                         <SelectValue :placeholder="$t('settings.selectFormat')" />
                       </SelectTrigger>
                       <SelectContent class="bg-[#141414] border-white/[0.08] light:bg-white light:border-gray-200">
-                        <SelectItem value="YYYY-MM-DD" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">YYYY-MM-DD</SelectItem>
-                        <SelectItem value="DD/MM/YYYY" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">DD/MM/YYYY</SelectItem>
-                        <SelectItem value="MM/DD/YYYY" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">MM/DD/YYYY</SelectItem>
+                        <SelectItem v-for="fmt in dateFormatOptions" :key="fmt" :value="fmt" class="text-white/70 focus:bg-white/[0.08] focus:text-white light:text-gray-700 light:focus:bg-gray-100">{{ fmt }}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -455,7 +456,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                     id="meta_app_secret"
                     type="password"
                     v-model="generalSettings.meta_app_secret"
-                    :placeholder="generalSettings.has_meta_app_secret ? '••••••••••••' : 'Enter Meta App Secret'"
+                    :placeholder="generalSettings.has_meta_app_secret ? '••••••••••••' : $t('settings.metaAppSecretPlaceholder')"
                   />
                 </div>
                 <div class="flex justify-end">
@@ -666,7 +667,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                       <Upload v-else class="mr-2 h-4 w-4" />
                       {{ $t('settings.uploadAudio') }}
                     </Button>
-                    <span class="text-xs text-white/30 light:text-gray-400">.ogg, .opus, .mp3, .wav (max 5MB)</span>
+                    <span class="text-xs text-white/30 light:text-gray-400">{{ $t('settings.holdMusicFormats') }}</span>
                   </div>
                 </div>
                 <!-- Ringback Tone Upload -->
@@ -700,7 +701,7 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
                       <Upload v-else class="mr-2 h-4 w-4" />
                       {{ $t('settings.uploadAudio') }}
                     </Button>
-                    <span class="text-xs text-white/30 light:text-gray-400">.ogg, .opus, .mp3, .wav (max 5MB)</span>
+                    <span class="text-xs text-white/30 light:text-gray-400">{{ $t('settings.holdMusicFormats') }}</span>
                   </div>
                 </div>
                 <div class="flex justify-end pt-4">

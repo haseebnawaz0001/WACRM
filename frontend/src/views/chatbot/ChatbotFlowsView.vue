@@ -158,7 +158,7 @@ async function confirmDeleteFlow() {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="flows"
+                :item-name="$t('resources.flows')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"

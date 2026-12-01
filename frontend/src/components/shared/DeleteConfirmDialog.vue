@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { useI18n } from 'vue-i18n'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -20,11 +21,10 @@ const props = withDefaults(defineProps<{
   cancelLabel?: string
   isSubmitting?: boolean
 }>(), {
-  title: 'Delete Item',
-  confirmLabel: 'Delete',
-  cancelLabel: 'Cancel',
   isSubmitting: false,
 })
+
+const { t } = useI18n()
 
 const emit = defineEmits<{
   confirm: []
@@ -45,27 +45,27 @@ function handleCancel() {
   <AlertDialog v-model:open="open">
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>{{ title }}</AlertDialogTitle>
+        <AlertDialogTitle>{{ title ?? t('common.deleteItem') }}</AlertDialogTitle>
         <AlertDialogDescription>
           <slot name="description">
             <template v-if="description">{{ description }}</template>
             <template v-else-if="itemName">
-              Are you sure you want to delete "{{ itemName }}"? This action cannot be undone.
+              {{ t('common.deleteNamedConfirm', { name: itemName }) }}
             </template>
             <template v-else>
-              Are you sure you want to delete this item? This action cannot be undone.
+              {{ t('common.deleteItemConfirm') }}
             </template>
           </slot>
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel :disabled="isSubmitting" @click="handleCancel">{{ cancelLabel }}</AlertDialogCancel>
+        <AlertDialogCancel :disabled="isSubmitting" @click="handleCancel">{{ cancelLabel ?? t('common.cancel') }}</AlertDialogCancel>
         <Button
           variant="destructive"
           :loading="isSubmitting"
           @click="handleConfirm"
         >
-          {{ confirmLabel }}
+          {{ confirmLabel ?? t('common.delete') }}
         </Button>
       </AlertDialogFooter>
     </AlertDialogContent>

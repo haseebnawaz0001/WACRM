@@ -153,7 +153,7 @@ const emptyDescription = computed(() => {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="rules"
+                :item-name="$t('resources.keywordRules')"
                 @page-change="handlePageChange"
               >
                 <template #cell-keywords="{ item: rule }">

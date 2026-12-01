@@ -333,6 +333,7 @@ const columnCount = computed(() => visibleColumns.value.length + (props.selectab
             <button
               type="button"
               class="mt-2 text-sm underline underline-offset-2"
+              :aria-label="$t('common.retry')"
               @click="emit('retry')"
             >
               &#8635;

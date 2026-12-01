@@ -72,7 +72,7 @@ function getTableColumns(arr: Record<string, any>[]): string[] {
             :variant="val ? 'default' : 'secondary'"
             class="text-[10px] ml-2"
           >
-            {{ val ? 'Yes' : 'No' }}
+            {{ val ? $t('common.yes') : $t('common.no') }}
           </Badge>
           <span v-else class="text-xs font-medium text-right max-w-[60%] break-words ml-2">
             {{ formatValue(val) }}
@@ -128,7 +128,7 @@ function getTableColumns(arr: Record<string, any>[]): string[] {
             :variant="data ? 'default' : 'secondary'"
             class="text-[10px] ml-2"
           >
-            {{ data ? 'Yes' : 'No' }}
+            {{ data ? $t('common.yes') : $t('common.no') }}
           </Badge>
           <span v-else class="text-xs font-medium text-right max-w-[60%] break-words ml-2">
             {{ formatValue(data) }}

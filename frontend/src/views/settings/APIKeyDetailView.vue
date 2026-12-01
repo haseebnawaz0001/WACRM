@@ -55,6 +55,8 @@ const form = ref({ name: '', expires_at: '' })
 
 const isKeyDisplayOpen = ref(false)
 const newlyCreatedKey = ref<{ key: string } | null>(null)
+// Example request shown once after creating a key (code, not translated).
+const curlExample = computed(() => `curl -H "X-API-Key: ${newlyCreatedKey.value?.key ?? ''}" https://your-api.com/api/contacts`)
 const createdKeyId = ref<string | null>(null)
 
 const isExpired = computed(() => {
@@ -206,7 +208,7 @@ onMounted(async () => {
             </div>
             <div class="min-w-0">
               <p class="font-medium truncate">{{ apiKey?.name }}</p>
-              <code class="text-xs text-muted-foreground font-mono bg-muted px-1.5 py-0.5 rounded-md">whm_{{ apiKey?.key_prefix }}...</code>
+              <code class="text-xs text-muted-foreground font-mono bg-muted px-1.5 py-0.5 rounded-md">{{ 'whm_' + (apiKey?.key_prefix ?? '') }}...</code>
             </div>
           </div>
 
@@ -267,7 +269,7 @@ onMounted(async () => {
           </div>
           <div class="bg-muted p-3 rounded-lg text-sm">
             <p class="font-medium mb-1">{{ $t('apiKeys.usage') }}:</p>
-            <code class="text-xs">curl -H "X-API-Key: {{ newlyCreatedKey?.key }}" https://your-api.com/api/contacts</code>
+            <code class="text-xs">{{ curlExample }}</code>
           </div>
         </div>
         <DialogFooter>

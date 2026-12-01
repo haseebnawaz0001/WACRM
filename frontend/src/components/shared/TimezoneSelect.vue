@@ -13,6 +13,7 @@
  * means nothing to most people and "UTC+06:00" does.
  */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Check, ChevronsUpDown } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -25,7 +26,7 @@ import {
   CommandList,
 } from '@/components/ui/command'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   modelValue: string
   placeholder?: string
   searchPlaceholder?: string
@@ -33,11 +34,9 @@ const props = withDefaults(defineProps<{
   /** Label for the "use the organization's zone" entry; omitted when absent. */
   inheritLabel?: string
   disabled?: boolean
-}>(), {
-  placeholder: 'Select a timezone',
-  searchPlaceholder: 'Search timezones',
-  emptyText: 'No timezone found',
-})
+}>()
+
+const { t } = useI18n()
 
 const emit = defineEmits<{ 'update:modelValue': [string] }>()
 
@@ -77,7 +76,7 @@ const zones = computed(() => {
 })
 
 const selectedLabel = computed(() => {
-  if (!props.modelValue) return props.inheritLabel || props.placeholder
+  if (!props.modelValue) return props.inheritLabel || props.placeholder || t('settings.selectTimezoneFull')
   return zones.value.find(z => z.name === props.modelValue)?.label || props.modelValue
 })
 
@@ -103,9 +102,9 @@ function select(zone: string) {
     </PopoverTrigger>
     <PopoverContent class="w-[--reka-popover-trigger-width] p-0" align="start">
       <Command>
-        <CommandInput :placeholder="searchPlaceholder" />
+        <CommandInput :placeholder="searchPlaceholder ?? t('settings.searchTimezones')" />
         <CommandList class="max-h-72">
-          <CommandEmpty>{{ emptyText }}</CommandEmpty>
+          <CommandEmpty>{{ emptyText ?? t('settings.noTimezoneFound') }}</CommandEmpty>
           <CommandGroup>
             <CommandItem
               v-if="inheritLabel"

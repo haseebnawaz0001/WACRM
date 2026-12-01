@@ -16,6 +16,7 @@ import { getInitials, getAvatarColor, formatLabel } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { contactsService } from '@/services/api'
 import { toast } from 'vue-sonner'
+import { useI18n } from 'vue-i18n'
 import type { Contact } from '@/stores/contacts'
 
 interface PanelFieldConfig {
@@ -61,6 +62,7 @@ const emit = defineEmits<{
 }>()
 
 const authStore = useAuthStore()
+const { t } = useI18n()
 const collapsedSections = ref<Record<string, boolean>>({})
 const isUpdatingTags = ref(false)
 
@@ -85,10 +87,10 @@ const canEditTags = computed(() => authStore.hasPermission('contacts', 'write'))
  */
 const crmSections = computed<SidebarSection[]>(() => [
   { id: 'header' },
-  { id: 'details', label: 'Details' },
-  { id: 'tags', label: 'Tags' },
-  { id: 'metadata', label: 'Additional data', hidden: !hasMetadata.value },
-  { id: 'session', label: 'Session data' }
+  { id: 'details', label: t('chat.panelDetails') },
+  { id: 'tags', label: t('contacts.tags') },
+  { id: 'metadata', label: t('chat.additionalData'), hidden: !hasMetadata.value },
+  { id: 'session', label: t('chat.sessionData') }
 ])
 
 function startResize(e: MouseEvent) {
@@ -193,9 +195,9 @@ async function updateContactTags(tags: string[]) {
   try {
     await contactsService.updateTags(props.contact.id, tags)
     emit('tagsUpdated', tags)
-    toast.success('Tags updated')
+    toast.success(t('chat.tagsUpdated'))
   } catch (e: any) {
-    toast.error(e.response?.data?.message || 'Failed to update tags')
+    toast.error(e.response?.data?.message || t('common.failedUpdate', { resource: t('resources.tags') }))
   } finally {
     isUpdatingTags.value = false
   }
@@ -218,7 +220,7 @@ async function updateContactTags(tags: string[]) {
 
     <!-- Header -->
     <div class="h-12 px-3 border-b flex items-center justify-between">
-      <h3 class="font-medium text-sm">Contact Info</h3>
+      <h3 class="font-medium text-sm">{{ t('chat.contactInfo') }}</h3>
       <Button variant="ghost" size="icon" class="h-8 w-8" @click="emit('close')">
         <X class="h-4 w-4" />
       </Button>
@@ -280,7 +282,7 @@ async function updateContactTags(tags: string[]) {
           <!-- General section: top-level primitives -->
           <MetadataSection
             v-if="metadataPrimitives.length > 0"
-            label="General"
+            :label="t('chat.metadataGeneral')"
             :data="Object.fromEntries(metadataPrimitives)"
           />
           <!-- Object / array sections -->
@@ -302,13 +304,13 @@ async function updateContactTags(tags: string[]) {
         <!-- No Session Data or no panel config -->
         <div v-if="!props.sessionData || sortedSections.length === 0" class="text-center py-6 text-muted-foreground">
           <User class="h-8 w-8 mx-auto mb-2 opacity-50" />
-          <p class="text-sm">No data configured</p>
-          <p class="text-xs mt-1">Configure panel display in the chatbot flow settings.</p>
+          <p class="text-sm">{{ t('chat.noPanelData') }}</p>
+          <p class="text-xs mt-1">{{ t('chat.noPanelDataDesc') }}</p>
         </div>
 
         <template v-else>
           <div class="flex items-center justify-between">
-            <span class="sr-only">Session data</span>
+            <span class="sr-only">{{ t('chat.sessionData') }}</span>
             <!-- Flow Name Badge -->
             <Badge v-if="props.sessionData?.flow_name" variant="outline" class="text-xs">
               {{ props.sessionData?.flow_name }}

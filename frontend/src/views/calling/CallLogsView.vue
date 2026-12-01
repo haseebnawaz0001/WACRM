@@ -376,7 +376,7 @@ watch(() => store.callLogs, () => void fetchLogs())
             :current-page="currentPage"
             :total-items="callLogsTotal"
             :page-size="pageSize"
-            item-name="call logs"
+            :item-name="$t('resources.callLogs')"
             max-height="calc(100vh - 320px)"
             @page-change="handlePageChange"
           >

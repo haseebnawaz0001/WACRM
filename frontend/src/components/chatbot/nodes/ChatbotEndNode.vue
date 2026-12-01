@@ -15,13 +15,13 @@ const completionMessage = computed(() => {
 
 <template>
   <BaseNode
-    :label="data?.label || 'End'"
+    :label="data?.label || $t('flowBuilder.nodeTypes.end')"
     header-class="bg-slate-600"
     :output-handles="[]"
     :has-input="!data?.isEntryNode"
   >
     <template #icon><StopCircle class="w-4 h-4" /></template>
     <p v-if="completionMessage" class="truncate" :title="data?.config?.message || ''">{{ completionMessage }}</p>
-    <p v-else>End of flow</p>
+    <p v-else>{{ $t('flowBuilder.canvas.endOfFlow') }}</p>
   </BaseNode>
 </template>

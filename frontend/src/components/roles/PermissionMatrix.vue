@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -21,18 +22,21 @@ const emit = defineEmits<{
   (e: 'update:selectedPermissions', value: string[]): void
 }>()
 
+const { t, te } = useI18n()
+
 // Action labels for better display
-const actionLabels: Record<string, string> = {
-  read: 'View',
-  write: 'Create/Edit',
-  delete: 'Delete',
-  manage: 'Manage',
-  export: 'Export',
-  assign: 'Assign'
-}
+const ACTION_LABEL_KEYS = ['read', 'write', 'delete', 'manage', 'export', 'assign']
 
 function getActionLabel(action: string): string {
-  return actionLabels[action] || action.charAt(0).toUpperCase() + action.slice(1)
+  if (ACTION_LABEL_KEYS.includes(action)) return t(`roles.actionLabels.${action}`)
+  return action.charAt(0).toUpperCase() + action.slice(1)
+}
+
+// Resources with a translated name use it; any other resource keeps the
+// label the store built for it.
+function getGroupLabel(group: PermissionGroup): string {
+  const key = `roles.resourceLabels.${group.resource}`
+  return te(key) ? t(key) : group.label
 }
 
 function isSelected(key: string): boolean {
@@ -147,7 +151,7 @@ watch(() => props.selectedPermissions, (newPerms, oldPerms) => {
   <div class="space-y-2">
     <!-- Empty state -->
     <div v-if="permissionGroups.length === 0" class="text-center py-8 text-muted-foreground border rounded-lg">
-      <p>No permissions available. Please check if permissions are seeded in the database.</p>
+      <p>{{ t('roles.noPermissionsAvailable') }}</p>
     </div>
 
     <!-- Permission groups -->
@@ -167,7 +171,7 @@ watch(() => props.selectedPermissions, (newPerms, oldPerms) => {
               @click.stop
               @update:checked="toggleGroup(group)"
             />
-            <span class="font-medium">{{ group.label }}</span>
+            <span class="font-medium">{{ getGroupLabel(group) }}</span>
             <Badge variant="secondary" class="ml-2">
               {{ getSelectedCountForGroup(group) }}/{{ group.permissions.length }}
             </Badge>

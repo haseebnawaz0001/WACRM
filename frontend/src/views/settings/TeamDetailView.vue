@@ -51,6 +51,13 @@ import {
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+
+// Translation keys for the assignment strategy labels in lib/constants.
+const strategyLabelKeys: Record<string, string> = {
+  round_robin: 'teams.roundRobin',
+  load_balanced: 'teams.loadBalanced',
+  manual: 'teams.manualQueue',
+}
 const teamsStore = useTeamsStore()
 const usersStore = useUsersStore()
 const authStore = useAuthStore()
@@ -278,7 +285,7 @@ onMounted(async () => {
             <SelectTrigger :aria-label="$t('teams.assignmentStrategy')"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem v-for="s in ASSIGNMENT_STRATEGIES" :key="s.value" :value="s.value">
-                {{ s.label }}
+                {{ $t(strategyLabelKeys[s.value]) }}
               </SelectItem>
             </SelectContent>
           </Select>

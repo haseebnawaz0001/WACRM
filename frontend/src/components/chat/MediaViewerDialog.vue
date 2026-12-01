@@ -246,7 +246,7 @@ function closeOnBackdrop() { open.value = false }
         <img
           v-if="current && currentKind === 'image'"
           :src="currentUrl"
-          :alt="filename || 'Image'"
+          :alt="filename || $t('chat.image')"
           class="max-w-full max-h-full object-contain"
           :style="imageStyle"
           draggable="false"

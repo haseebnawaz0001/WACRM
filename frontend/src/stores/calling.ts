@@ -193,7 +193,7 @@ export const useCallingStore = defineStore('calling', () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
-      throw new Error('Microphone access is required to accept calls')
+      throw new Error(i18n.global.t('callTransfers.microphoneRequired'))
     }
 
     localStream.value = stream
@@ -282,7 +282,7 @@ export const useCallingStore = defineStore('calling', () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
-      throw new Error('Microphone access is required to make calls')
+      throw new Error(i18n.global.t('outgoingCalls.microphoneRequired'))
     }
 
     localStream.value = stream
@@ -371,7 +371,7 @@ export const useCallingStore = defineStore('calling', () => {
 
   async function initiateTransfer(teamId: string, agentId?: string) {
     const callLogId = outgoingCallLogId.value ?? activeTransfer.value?.call_log_id
-    if (!callLogId) throw new Error('No active call to transfer')
+    if (!callLogId) throw new Error(i18n.global.t('callTransfers.noActiveCall'))
     isTransferring.value = true
     try {
       await callTransfersService.initiate({

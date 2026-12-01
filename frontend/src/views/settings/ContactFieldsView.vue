@@ -288,7 +288,7 @@ onMounted(() => fetchFields())
               :empty-icon="ListChecks"
               :empty-title="$t('contactFields.noFieldsYet')"
               :empty-description="$t('contactFields.noFieldsYetDesc')"
-              item-name="fields"
+              :item-name="$t('resources.contactFields')"
             >
               <template #cell-label="{ item }">
                 <div class="flex items-center gap-2">

@@ -27,11 +27,14 @@ interface WhatsAppFlow {
 }
 interface Account { id: string; name: string }
 
-const flowCategories = [
-  { value: 'SIGN_UP', label: 'Sign Up' }, { value: 'SIGN_IN', label: 'Sign In' }, { value: 'APPOINTMENT_BOOKING', label: 'Appointment Booking' },
-  { value: 'LEAD_GENERATION', label: 'Lead Generation' }, { value: 'CONTACT_US', label: 'Contact Us' }, { value: 'CUSTOMER_SUPPORT', label: 'Customer Support' },
-  { value: 'SURVEY', label: 'Survey' }, { value: 'OTHER', label: 'Other' },
-]
+const flowCategoryKeys: Record<string, string> = {
+  SIGN_UP: 'flows.categories.signUp', SIGN_IN: 'flows.categories.signIn', APPOINTMENT_BOOKING: 'flows.categories.appointmentBooking',
+  LEAD_GENERATION: 'flows.categories.leadGeneration', CONTACT_US: 'flows.categories.contactUs', CUSTOMER_SUPPORT: 'flows.categories.customerSupport',
+  SURVEY: 'flows.categories.survey', OTHER: 'flows.categories.other',
+}
+const flowCategories = computed(() =>
+  Object.entries(flowCategoryKeys).map(([value, key]) => ({ value, label: t(key) }))
+)
 
 /**
  * The written name for a category, and for a status.
@@ -43,7 +46,7 @@ const flowCategories = [
  */
 function categoryLabel(value?: string) {
   if (!value) return ''
-  return flowCategories.find(c => c.value === value)?.label ?? value
+  return flowCategories.value.find(c => c.value === value)?.label ?? value
 }
 
 function statusLabel(value?: string) {
@@ -275,7 +278,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="flows"
+                :item-name="$t('resources.flows')"
                 @page-change="handlePageChange"
                 v-model:sort-key="sortKey"
                 v-model:sort-direction="sortDirection"
@@ -372,7 +375,7 @@ function sanitizeScreensForMeta(screens: any[]): any[] {
             <Label class="text-sm whitespace-nowrap">{{ $t('flows.category') }}:</Label>
             <Select v-model="editFormData.category" :disabled="isUpdating"><SelectTrigger class="w-[180px]" :aria-label="$t('flows.selectCategory')"><SelectValue :placeholder="$t('flows.selectCategory')" /></SelectTrigger><SelectContent><SelectItem v-for="cat in flowCategories" :key="cat.value" :value="cat.value">{{ cat.label }}</SelectItem></SelectContent></Select>
           </div>
-          <div v-if="flowToEdit?.meta_flow_id" class="flex items-center gap-2 ml-auto"><Badge variant="outline">Meta ID: {{ flowToEdit.meta_flow_id }}</Badge></div>
+          <div v-if="flowToEdit?.meta_flow_id" class="flex items-center gap-2 ml-auto"><Badge variant="outline">{{ $t('flows.metaId', { id: flowToEdit.meta_flow_id }) }}</Badge></div>
         </div>
         <div class="flex-1 overflow-hidden py-4"><FlowBuilder v-model="editFlowBuilderData" /></div>
         <DialogFooter><Button variant="outline" size="sm" @click="showEditDialog = false" :disabled="isUpdating">{{ $t('common.cancel') }}</Button><Button size="sm" @click="updateFlow" :disabled="isUpdating"><Loader2 v-if="isUpdating" class="h-4 w-4 mr-2 animate-spin" />{{ $t('flows.saveChanges') }}</Button></DialogFooter>

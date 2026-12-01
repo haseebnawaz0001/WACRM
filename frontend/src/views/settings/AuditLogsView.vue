@@ -255,7 +255,7 @@ onMounted(() => {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="audit logs"
+                :item-name="$t('resources.auditLogs')"
                 @page-change="handlePageChange"
               >
                 <template #cell-user_name="{ item: log }">

@@ -165,7 +165,7 @@ async function toggleContext(context: AIContext) {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="contexts"
+                :item-name="$t('resources.aiContexts')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: context }">

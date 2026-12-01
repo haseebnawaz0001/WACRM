@@ -594,10 +594,10 @@ async function deleteRecipient(recipientId: string) {
   try {
     await campaignsService.deleteRecipient(campaign.value.id, recipientId)
     recipients.value = recipients.value.filter(r => r.id !== recipientId)
-    toast.success(t('common.deletedSuccess', { resource: 'Recipient' }, 'Recipient deleted'))
+    toast.success(t('common.deletedSuccess', { resource: t('resources.Recipient') }))
     await loadCampaign()
   } catch (err: unknown) {
-    toast.error(getErrorMessage(err, t('common.failedDelete', { resource: 'recipient' }, 'Failed to delete recipient')))
+    toast.error(getErrorMessage(err, t('common.failedDelete', { resource: t('resources.recipient') })))
   } finally {
     deletingRecipientId.value = null
   }
@@ -637,12 +637,12 @@ const manualInputValidation = computed(() => {
     const phone = parts[0]?.replace(/[^\d+]/g, '')
 
     if (!phone || !phone.match(/^\+?\d{10,15}$/)) {
-      invalidLines.push({ lineNumber: i + 1, reason: 'Invalid phone number' })
+      invalidLines.push({ lineNumber: i + 1, reason: t('campaigns.invalidPhoneNumberLine') })
       continue
     }
 
     if (seenPhones.has(phone)) {
-      invalidLines.push({ lineNumber: i + 1, reason: `Duplicate phone number (${phone})` })
+      invalidLines.push({ lineNumber: i + 1, reason: t('campaigns.duplicatePhoneNumberLine', { phone }) })
       continue
     }
     seenPhones.add(phone)
@@ -654,7 +654,7 @@ const manualInputValidation = computed(() => {
     if (expectedCount > 0 && provided < expectedCount) {
       invalidLines.push({
         lineNumber: i + 1,
-        reason: `Need ${expectedCount} parameter value${expectedCount === 1 ? '' : 's'} after the name column, got ${provided}. Format: ${manualEntryFormat.value}`,
+        reason: t('campaigns.missingParamValuesLine', { count: expectedCount, provided, format: manualEntryFormat.value }, expectedCount),
       })
       continue
     }
@@ -663,7 +663,7 @@ const manualInputValidation = computed(() => {
       // call it out instead of silently truncating.
       invalidLines.push({
         lineNumber: i + 1,
-        reason: `Too many columns: expected ${expectedCount + 2}, got ${parts.length}. If a value contains a comma, remove it.`,
+        reason: t('campaigns.tooManyColumnsLine', { expected: expectedCount + 2, got: parts.length }),
       })
     }
   }
@@ -680,7 +680,7 @@ async function addRecipients() {
   if (!campaign.value) return
 
   if (!manualInputValidation.value.isValid) {
-    toast.error('Please fix validation errors before adding')
+    toast.error(t('campaigns.fixValidationErrors'))
     return
   }
 
@@ -1443,18 +1443,18 @@ onUnmounted(() => {
           <!-- Validation Feedback -->
           <div v-if="recipientsInput.trim()">
             <p v-if="manualInputValidation.isValid" class="text-xs text-green-600">
-              {{ manualInputValidation.validLines }} valid recipient{{ manualInputValidation.validLines !== 1 ? 's' : '' }}
+              {{ $t('campaigns.validRecipientsCount', { count: manualInputValidation.validLines }, manualInputValidation.validLines) }}
             </p>
             <div v-else-if="manualInputValidation.invalidLines.length > 0" class="text-xs space-y-1">
               <p class="text-destructive font-medium">
-                {{ manualInputValidation.invalidLines.length }} of {{ manualInputValidation.totalLines }} lines have errors:
+                {{ $t('campaigns.linesWithErrors', { count: manualInputValidation.invalidLines.length, total: manualInputValidation.totalLines }, manualInputValidation.totalLines) }}
               </p>
               <ul class="list-disc list-inside text-destructive space-y-0.5">
                 <li v-for="err in manualInputValidation.invalidLines.slice(0, 5)" :key="err.lineNumber">
-                  Line {{ err.lineNumber }}: {{ err.reason }}
+                  {{ $t('campaigns.lineError', { line: err.lineNumber, reason: err.reason }) }}
                 </li>
                 <li v-if="manualInputValidation.invalidLines.length > 5" class="text-muted-foreground">
-                  ...and {{ manualInputValidation.invalidLines.length - 5 }} more
+                  {{ $t('campaigns.andMoreLines', { count: manualInputValidation.invalidLines.length - 5 }) }}
                 </li>
               </ul>
             </div>

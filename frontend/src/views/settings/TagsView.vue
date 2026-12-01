@@ -175,7 +175,7 @@ async function confirmDelete() {
                 :current-page="currentPage"
                 :total-items="totalItems"
                 :page-size="pageSize"
-                item-name="tags"
+                :item-name="$t('resources.tags')"
                 @page-change="handlePageChange"
               >
                 <template #cell-name="{ item: tag }">
@@ -229,10 +229,10 @@ async function confirmDelete() {
               <SelectValue :placeholder="$t('tags.selectColor')" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem v-for="color in TAG_COLORS" :key="color.value" :value="color.value" :text-value="color.label">
+              <SelectItem v-for="color in TAG_COLORS" :key="color.value" :value="color.value" :text-value="$t(`tags.colors.${color.value}`)">
                 <div class="flex items-center gap-2">
                   <span :class="['w-3 h-3 rounded-full', color.class.split(' ')[0]]"></span>
-                  {{ color.label }}
+                  {{ $t(`tags.colors.${color.value}`) }}
                 </div>
               </SelectItem>
             </SelectContent>

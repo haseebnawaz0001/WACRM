@@ -95,7 +95,7 @@ async function doTransfer(agentId?: string) {
             </div>
             <div class="min-w-0">
               <p class="text-sm font-medium truncate">{{ team.name }}</p>
-              <p class="text-xs text-muted-foreground">{{ team.member_count }} members</p>
+              <p class="text-xs text-muted-foreground">{{ t('callTransfers.memberCount', { count: team.member_count ?? 0 }, team.member_count ?? 0) }}</p>
             </div>
           </button>
         </div>

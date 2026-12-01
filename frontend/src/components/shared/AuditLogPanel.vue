@@ -124,7 +124,7 @@ onMounted(() => loadLogs())
             <!-- Created fields summary -->
             <div v-else-if="log.action === 'created' && log.changes?.length > 0" class="mt-1">
               <span class="text-xs text-muted-foreground">
-                {{ log.changes.length }} field{{ log.changes.length !== 1 ? 's' : '' }} set
+                {{ $t('auditLogs.fieldsSet', { count: log.changes.length }, log.changes.length) }}
               </span>
             </div>
           </div>

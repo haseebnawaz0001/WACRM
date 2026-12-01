@@ -240,7 +240,7 @@ const comparisonChartData = computed(() => {
   }
 
   return {
-    labels: analytics.value.agent_stats.map(a => a.agent_name || 'Unknown'),
+    labels: analytics.value.agent_stats.map(a => a.agent_name || t('common.unknown')),
     datasets: [
       {
         label: t('agentAnalytics.transfersHandled'),
