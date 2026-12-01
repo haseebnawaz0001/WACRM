@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/shridarpatil/whatomate/internal/websocket"
 )
 
@@ -122,17 +124,17 @@ func (p *SLAProcessor) processOrganizationSLA(settings models.ChatbotSettings, n
 
 // autoCloseExpiredTransfers closes transfers that have exceeded their expiry time
 func (p *SLAProcessor) autoCloseExpiredTransfers(orgID uuid.UUID, settings models.ChatbotSettings, now time.Time) {
-	var transfers []models.AgentTransfer
+	var expiring []models.AgentTransfer
 	if err := p.app.DB.Where(
 		"organization_id = ? AND status = ? AND expires_at IS NOT NULL AND expires_at < ?",
 		orgID, models.TransferStatusActive, now,
-	).Find(&transfers).Error; err != nil {
+	).Find(&expiring).Error; err != nil {
 		p.app.Log.Error("Failed to find expired transfers", "error", err, "org_id", orgID)
 		return
 	}
 
 	closedCount := 0
-	for _, transfer := range transfers {
+	for _, transfer := range expiring {
 		// Check if the assigned agent has been actively responding.
 		// If so, extend the expiry deadline instead of auto-closing.
 		deadline := transfer.SLA.ExpiresAt
@@ -159,18 +161,22 @@ func (p *SLAProcessor) autoCloseExpiredTransfers(orgID uuid.UUID, settings model
 			p.sendSLATextToCustomer(transfer, "SLA auto-close message", settings.SLA.AutoCloseMessage)
 		}
 
-		// Update transfer status
-		if err := p.app.DB.Model(&transfer).Updates(map[string]any{
-			"status":     models.TransferStatusExpired,
-			"resumed_at": now,
-			"notes":      transfer.Notes + "\n[Auto-closed: No agent response within SLA]",
-		}).Error; err != nil {
+		// Through the transfer service (review DUP-12): under the contact
+		// lock, re-checked as still active, mirrored onto the conversation
+		// and announced as transfer.expired in the same transaction.
+		expired, err := transfers.New(p.app.DB).ExpireWithNote(context.Background(), transfers.ExpireInput{
+			OrgID:      orgID,
+			TransferID: transfer.ID,
+			Note:       "\n[Auto-closed: No agent response within SLA]",
+		})
+		if errors.Is(err, transfers.ErrNotActive) {
+			continue
+		}
+		if err != nil {
 			p.app.Log.Error("Failed to expire transfer", "error", err, "transfer_id", transfer.ID)
 			continue
 		}
-
-		transfer.Status = models.TransferStatusExpired
-		p.app.mirrorTransfer(&transfer)
+		transfer = *expired
 
 		closedCount++
 		p.app.Log.Info("Transfer auto-closed due to expiry",
@@ -338,28 +344,19 @@ func (p *SLAProcessor) notifyEscalation(transfer models.AgentTransfer, settings 
 		return
 	}
 
-	// Get contact info for the notification
-	var contact models.Contact
-	if err := p.app.DB.Where("id = ?", transfer.ContactID).First(&contact).Error; err != nil {
-		p.app.Log.Error("Failed to load contact for escalation notification", "error", err)
-		return
-	}
-
 	// Prepare notification payload
 	levelName := "warning"
 	if level >= 2 {
 		levelName = "critical"
 	}
 
-	// Broadcast escalation notification to the organization
-	// Escalation contacts will receive this via the org-wide broadcast
-	contactName, phoneNumber := p.app.MaskContactFields(transfer.OrganizationID, contact.ProfileName, contact.PhoneNumber)
-
+	// Ids only, and only to the people the escalation settings name who can
+	// see this contact (review SEC-28). It used to go to the whole
+	// organization with the contact's name and phone number; the client
+	// fetches the transfer through the scoped transfers endpoint.
 	payload := map[string]any{
 		"id":                    transfer.ID.String(),
 		"contact_id":            transfer.ContactID.String(),
-		"contact_name":          contactName,
-		"phone_number":          phoneNumber,
 		"escalation_level":      level,
 		"level_name":            levelName,
 		"waiting_since":         transfer.TransferredAt.Format(time.RFC3339),
@@ -368,10 +365,19 @@ func (p *SLAProcessor) notifyEscalation(transfer models.AgentTransfer, settings 
 	if transfer.TeamID != nil {
 		payload["team_id"] = transfer.TeamID.String()
 	}
-	p.app.WSHub.BroadcastToOrg(transfer.OrganizationID, websocket.WSMessage{
-		Type:    websocket.TypeTransferEscalation,
-		Payload: payload,
-	})
+	notify := make([]uuid.UUID, 0, len(settings.SLA.EscalationNotifyIDs))
+	for _, raw := range settings.SLA.EscalationNotifyIDs {
+		if id, err := uuid.Parse(raw); err == nil {
+			notify = append(notify, id)
+		}
+	}
+	audience := p.app.UsersWhoCanSeeContact(transfer.OrganizationID, transfer.ContactID, notify)
+	if len(audience) > 0 {
+		p.app.WSHub.BroadcastToUsers(transfer.OrganizationID, audience, websocket.WSMessage{
+			Type:    websocket.TypeTransferEscalation,
+			Payload: payload,
+		})
+	}
 
 	p.app.Log.Info("Escalation notification sent",
 		"transfer_id", transfer.ID,
@@ -410,21 +416,15 @@ func (p *SLAProcessor) sendSLATextToCustomer(transfer models.AgentTransfer, labe
 	p.app.Log.Info(label+" sent to customer", "phone", transfer.PhoneNumber, "transfer_id", transfer.ID)
 }
 
-// broadcastTransferUpdate broadcasts transfer update via WebSocket
+// broadcastTransferUpdate broadcasts a transfer's new SLA state. Ids and
+// state only (review SEC-28); the hub limits it to users who can see the
+// contact.
 func (p *SLAProcessor) broadcastTransferUpdate(transfer models.AgentTransfer, wsType string) {
-	// Get contact info
-	var contact models.Contact
-	p.app.DB.Where("id = ?", transfer.ContactID).First(&contact)
-
-	contactName, phoneNumber := p.app.MaskContactFields(transfer.OrganizationID, contact.ProfileName, contact.PhoneNumber)
-
 	p.app.WSHub.BroadcastToOrg(transfer.OrganizationID, websocket.WSMessage{
 		Type: wsType,
 		Payload: map[string]any{
 			"id":               transfer.ID.String(),
 			"contact_id":       transfer.ContactID.String(),
-			"contact_name":     contactName,
-			"phone_number":     phoneNumber,
 			"status":           transfer.Status,
 			"escalation_level": transfer.SLA.EscalationLevel,
 			"sla_breached":     transfer.SLA.Breached,

@@ -234,6 +234,9 @@ func runServer(args []string) {
 		Queue:      jobQueue,
 		HTTPClient: httpClient,
 	}
+	// Broadcasts about a contact reach only the users who can see it
+	// (review SEC-28), through the single visibility rule.
+	wsHub.SetAudience(app.UsersWhoCanSeeContact)
 
 	// Initialize S3 client for call recordings (optional)
 	var s3Client *storage.S3Client

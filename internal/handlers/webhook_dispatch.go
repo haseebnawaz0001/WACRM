@@ -8,10 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
 )
 
@@ -57,58 +55,6 @@ type TransferEventData struct {
 	AgentID         *string               `json:"agent_id,omitempty"`
 	AgentName       *string               `json:"agent_name,omitempty"`
 	WhatsAppAccount string                `json:"whatsapp_account"`
-}
-
-// maxConcurrentWebhooks limits the number of concurrent webhook deliveries per dispatch
-const maxConcurrentWebhooks = 10
-
-// DispatchWebhook sends an event to all matching webhooks for the organization
-func (a *App) DispatchWebhook(orgID uuid.UUID, eventType models.WebhookEvent, data any) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		// Use detached context with timeout for webhook delivery
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		a.dispatchWebhookAsync(ctx, orgID, string(eventType), data)
-	}()
-}
-
-func (a *App) dispatchWebhookAsync(ctx context.Context, orgID uuid.UUID, eventType string, data any) {
-	// Find all active webhooks for this org that subscribe to this event (use cache)
-	webhooks, err := a.getWebhooksCached(orgID)
-	if err != nil {
-		a.Log.Error("failed to fetch webhooks", "error", err)
-		return
-	}
-
-	// Use semaphore to limit concurrent webhook calls
-	sem := make(chan struct{}, maxConcurrentWebhooks)
-	var wg sync.WaitGroup
-
-	for _, webhook := range webhooks {
-		// Check if webhook subscribes to this event
-		if !containsEvent(webhook.Events, eventType) {
-			continue
-		}
-
-		// Check if context was cancelled
-		if ctx.Err() != nil {
-			a.Log.Warn("webhook dispatch cancelled", "reason", ctx.Err())
-			break
-		}
-
-		wg.Add(1)
-		sem <- struct{}{} // Acquire semaphore slot
-
-		go func(wh models.Webhook) {
-			defer wg.Done()
-			defer func() { <-sem }() // Release semaphore slot
-			a.sendWebhook(ctx, wh, eventType, data)
-		}(webhook)
-	}
-
-	wg.Wait()
 }
 
 func containsEvent(events models.StringArray, event string) bool {

@@ -212,6 +212,17 @@ func (a *App) UpdateOrganizationSettings(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Organization not found", nil, "")
 	}
 
+	// Hold music and ringback must be this organization's own audio. Setting
+	// one to another org's file name used to make that file playable and
+	// downloadable here, because ServeIVRAudio trusts what org settings
+	// reference (follow-up to SEC-26). Checked before anything is saved, so
+	// the settings arm of the check sees only what this org already had.
+	for _, name := range []*string{req.HoldMusicFile, req.RingbackFile} {
+		if name != nil && !a.orgMayUseAudioFile(orgID, *name) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "That audio file does not belong to this organization", nil, "")
+		}
+	}
+
 	// Gating Meta App credentials update on accounts:write permission
 	metaAppCredsTouched := req.MetaAppID != nil || req.MetaConfigID != nil || req.MetaAppSecret != nil
 	if metaAppCredsTouched {
@@ -800,6 +811,11 @@ func (a *App) RemoveOrganizationMember(r *fastglue.Request) error {
 	}
 
 	a.InvalidateUserPermissionsCache(targetUserID)
+	// Their open sockets in this organization stop receiving now, not when
+	// they next reconnect.
+	if a.WSHub != nil {
+		a.WSHub.DisconnectUser(&orgID, targetUserID)
+	}
 	// Unassigns their conversations, returns their transfers to the queue and
 	// revokes their API keys in this org.
 	cleanup := a.releaseUserWork(orgID, targetUserID, userID)

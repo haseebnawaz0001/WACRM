@@ -13,6 +13,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/customfields"
 	"github.com/shridarpatil/whatomate/internal/dedupe"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
 	"gorm.io/gorm"
@@ -308,58 +309,56 @@ func (a *App) applyImportRow(orgID, userID uuid.UUID, fieldSvc *customfields.Ser
 		}
 		updates["whats_app_account"] = account.Name
 	}
+	var owner *uuid.UUID
 	if row.AssignedUserID != "" {
 		assignee, err := uuid.Parse(row.AssignedUserID)
 		if err != nil {
 			return fmt.Errorf("assigned_user_id %q is not a valid id", row.AssignedUserID)
 		}
-		var user models.User
-		if err := a.DB.Where("id = ? AND organization_id = ?", assignee, orgID).First(&user).Error; err != nil {
-			return fmt.Errorf("assigned user %s is not a member of this organization", assignee)
-		}
-		updates["assigned_user_id"] = assignee
-	}
-	if len(row.Tags) > 0 {
-		// Union rather than replace: an import that adds "webinar-2026"
-		// should not strip the tags an agent applied by hand.
-		tags := mergeImportTags(contact.Tags, row.Tags)
-		updates["tags"] = tags
+		owner = &assignee
 	}
 
-	return a.DB.Transaction(func(tx *gorm.DB) error {
+	// Tags, owner and fields go through the same paths as a hand edit
+	// (review DUP-05, COR-29): tags merge case-insensitively under a row lock,
+	// the owner must be a member (SEC-16), and every change is announced in
+	// this transaction — an imported lifecycle stage is a stage change that
+	// automations and the funnel must see.
+	actor := crmevents.UserActor(userID, "")
+	op := contacts.Op{OrgID: orgID, ContactID: contact.ID, Actor: actor}
+	mutator := contacts.NewMutator(a.DB)
+	return a.DB.WithContext(context.Background()).Transaction(func(tx *gorm.DB) error {
 		if len(updates) > 0 {
 			if err := tx.Model(&models.Contact{}).Where("id = ?", contact.ID).
 				Updates(updates).Error; err != nil {
 				return err
 			}
 		}
+		if len(row.Tags) > 0 {
+			// Union rather than replace: an import that adds "webinar-2026"
+			// should not strip the tags an agent applied by hand.
+			incoming := row.Tags
+			if _, err := mutator.TagsTx(tx, op, func(current []string) []string {
+				return contacts.EditTagList(current, incoming, nil)
+			}); err != nil {
+				return err
+			}
+		}
+		if owner != nil {
+			if _, err := mutator.SetOwnerTx(tx, op, owner); err != nil {
+				if membership.IsForeign(err) {
+					return fmt.Errorf("assigned user %s is not a member of this organization", *owner)
+				}
+				return err
+			}
+		}
 		if len(row.Fields) > 0 {
-			if _, err := fieldSvc.SetValues(tx, orgID, contact.ID,
-				models.FieldEntityContact, row.Fields, &userID); err != nil {
+			if _, err := fieldSvc.Set(tx, orgID, contact.ID,
+				models.FieldEntityContact, row.Fields, &userID, customfields.SetOptions{Actor: actor}); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-}
-
-// mergeImportTags adds the file's tags to the ones the contact already has.
-func mergeImportTags(existing models.JSONBArray, incoming []string) models.JSONBArray {
-	have := make(map[string]bool, len(existing))
-	out := make(models.JSONBArray, 0, len(existing)+len(incoming))
-	for _, raw := range existing {
-		out = append(out, raw)
-		if tag, ok := raw.(string); ok {
-			have[tag] = true
-		}
-	}
-	for _, tag := range incoming {
-		if !have[tag] {
-			out = append(out, tag)
-			have[tag] = true
-		}
-	}
-	return out
 }
 
 // flagImportDuplicate raises the pair create_anyway produced for review.

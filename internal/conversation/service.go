@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/transfers"
 	"gorm.io/gorm"
@@ -424,6 +425,12 @@ func (s *Service) Snooze(ctx context.Context, orgID, contactID uuid.UUID, until 
 // (plan 10, S5).
 func (s *Service) Assign(ctx context.Context, orgID, contactID uuid.UUID, assignee *uuid.UUID, teamID *uuid.UUID, actor crmevents.Actor) (*models.Conversation, error) {
 	var result *models.Conversation
+
+	// Every assign path lands here, so this is where a foreign or removed
+	// user or team is refused (review SEC-16).
+	if err := membership.Validate(ctx, s.DB, orgID, assignee, teamID); err != nil {
+		return nil, err
+	}
 
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockContact(tx, contactID); err != nil {

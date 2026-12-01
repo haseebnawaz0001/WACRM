@@ -164,8 +164,10 @@ func (a *App) PromoteMetadata(r *fastglue.Request) error {
 				skipped++
 				continue
 			}
-			if _, err := svc.SetValues(tx, orgID, row.ID, models.FieldEntityContact,
-				map[string]any{def.Key: row.Value}, &userID); err != nil {
+			// Quiet: promoting existing data is not a change anybody made,
+			// and an event per contact would fire every field rule at once.
+			if _, err := svc.Set(tx, orgID, row.ID, models.FieldEntityContact,
+				map[string]any{def.Key: row.Value}, &userID, customfields.SetOptions{Quiet: true}); err != nil {
 				// One unparseable value must not lose the whole promotion.
 				skipped++
 				continue

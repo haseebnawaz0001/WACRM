@@ -65,46 +65,8 @@ func Apply(db *gorm.DB, r *Registry, v Viewer, f Filter) (*gorm.DB, error) {
 	return q.Where(compiled.SQL, compiled.Args...), nil
 }
 
-// Scope restricts a query to the contacts a viewer may see.
-//
-// This used to live inline in the contacts handler, which meant every new
-// contact-bearing surface — timeline, tasks, deals, notes — either duplicated
-// it or forgot it. One definition is what stops those from disagreeing.
-func Scope(v Viewer) Compiled {
-	if v.CanSeeAllContacts {
-		return Compiled{}
-	}
-	// An agent sees contacts they own, any contact with an active transfer
-	// assigned to them, and anything waiting in a queue they can pick from
-	// (plan 10, S9).
-	//
-	// The queue arm matters because visibility is contact ∪ conversation: the
-	// inbox's Unassigned view exists so agents can take work nobody owns yet.
-	// Without it a filter or segment would silently exclude exactly the
-	// conversations the agent is supposed to act on, and disagree with the
-	// inbox sitting next to it.
-	return Compiled{
-		SQL: `(contacts.assigned_user_id = ? OR EXISTS (
-			SELECT 1 FROM agent_transfers t
-			WHERE t.contact_id = contacts.id
-			  AND t.organization_id = contacts.organization_id
-			  AND t.status = 'active'
-			  AND t.agent_id = ?
-			  AND t.deleted_at IS NULL
-		) OR EXISTS (
-			SELECT 1 FROM conversations c
-			WHERE c.contact_id = contacts.id
-			  AND c.organization_id = contacts.organization_id
-			  AND c.assignee_id IS NULL
-			  AND c.handling <> 'bot'
-			  AND c.status <> 'resolved'
-			  AND c.deleted_at IS NULL
-			  AND (c.team_id IS NULL OR c.team_id IN (
-			        SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ?
-			      ))))`,
-		Args: []any{v.UserID, v.UserID, v.UserID},
-	}
-}
+// Scope lives in visibility.go, the single definition of who can see a
+// contact (review DUP-08).
 
 func compileNode(r *Registry, n Node, v Viewer) (Compiled, error) {
 	if n.IsGroup() {

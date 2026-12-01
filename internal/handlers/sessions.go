@@ -168,6 +168,11 @@ func refreshUserSetKey(userID uuid.UUID) string {
 // access token stops working at the next request through the session check,
 // and with no refresh token left they have to sign in again (SEC-04).
 func (a *App) revokeUserSessions(userID uuid.UUID) {
+	// A socket opened before the revocation would otherwise stay open and
+	// keep receiving broadcasts; close it now.
+	if a.WSHub != nil {
+		a.WSHub.DisconnectUser(nil, userID)
+	}
 	if a.Redis == nil {
 		return
 	}

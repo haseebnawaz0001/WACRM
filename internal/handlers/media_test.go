@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/config"
@@ -190,7 +191,7 @@ func TestApp_ServeMedia_AgentCanReadAssignedContactMedia(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	// Role with NO contacts:read.
-	role := testutil.CreateTestRoleExact(t, app.DB, org.ID, "limited", false, false, nil)
+	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "limited", []string{"chat:read"})
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 
@@ -213,7 +214,7 @@ func TestApp_ServeMedia_AgentCanReadAssignedContactMedia(t *testing.T) {
 func TestApp_ServeMedia_AgentWithoutAssignmentDenied(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	role := testutil.CreateTestRoleExact(t, app.DB, org.ID, "no-perms", false, false, nil)
+	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "no-perms", []string{"chat:read"})
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
 	contact := testutil.CreateTestContact(t, app.DB, org.ID) // not assigned to user
 
@@ -233,7 +234,7 @@ func TestApp_ServeMedia_AgentWithoutAssignmentDenied(t *testing.T) {
 func TestApp_ServeMedia_AgentViaDirectTransfer(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	role := testutil.CreateTestRoleExact(t, app.DB, org.ID, "direct-transfer", false, false, nil)
+	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "direct-transfer", []string{"chat:read"})
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 	// No assigned_user_id — the agent's only claim is an active transfer to them.
@@ -262,7 +263,7 @@ func TestApp_ServeMedia_AgentViaDirectTransfer(t *testing.T) {
 func TestApp_ServeMedia_AgentViaTeamTransfer(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	role := testutil.CreateTestRoleExact(t, app.DB, org.ID, "team-only", false, false, nil)
+	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "team-only", []string{"chat:read"})
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 
@@ -285,6 +286,12 @@ func TestApp_ServeMedia_AgentViaTeamTransfer(t *testing.T) {
 		ContactID:      contact.ID,
 		TeamID:         &team.ID,
 		Status:         models.TransferStatusActive,
+	}).Error)
+	// The transfer service mirrors a queued team transfer onto the live
+	// conversation, which is what puts it in the team's queue.
+	require.NoError(t, app.DB.Create(&models.Conversation{
+		OrganizationID: org.ID, ContactID: contact.ID, TeamID: &team.ID,
+		Status: models.ConversationOpen, Handling: models.HandlingHuman, OpenedAt: time.Now(),
 	}).Error)
 
 	rel := withStorageDir(t, app, "images/ticket.png", []byte("team data"))
@@ -337,7 +344,8 @@ func TestApp_ServeMedia_NoMediaInMessage(t *testing.T) {
 func TestApp_ServeMedia_InvalidMessageID(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	user := testutil.CreateTestUser(t, app.DB, org.ID)
+	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "media-reader", []string{"chat:read"})
+	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
 
 	req := testutil.NewGETRequest(t)
 	testutil.SetAuthContext(req, org.ID, user.ID)

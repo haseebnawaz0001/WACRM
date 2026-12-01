@@ -131,14 +131,15 @@ func TestUpdateContact_FieldChangeCarriesTheOldAndNewValue(t *testing.T) {
 	require.NoError(t, app.UpdateContact(req))
 
 	var changed models.CRMEventOutbox
+	// The setup's own first write is announced too; the edit is the latest.
 	require.NoError(t, app.DB.Where("contact_id = ? AND type = ?", contact.ID, "contact.field_changed").
-		First(&changed).Error)
+		Order("occurred_at DESC").First(&changed).Error)
 	assert.Equal(t, models.LifecycleLead, changed.Data["from"])
 	assert.Equal(t, models.LifecycleCustomer, changed.Data["to"])
 
 	var stage models.CRMEventOutbox
 	require.NoError(t, app.DB.Where("contact_id = ? AND type = ?", contact.ID, "contact.lifecycle_stage_changed").
-		First(&stage).Error)
+		Order("occurred_at DESC").First(&stage).Error)
 	assert.Equal(t, models.LifecycleCustomer, stage.Data["stage"])
 	assert.Equal(t, models.LifecycleLead, stage.Data["from"])
 }
@@ -154,6 +155,12 @@ func TestUpdateContact_UnchangedFieldRecordsNothing(t *testing.T) {
 		models.FieldEntityContact, map[string]any{models.FieldKeyCompany: "Acme"}, nil)
 	require.NoError(t, err)
 
+	// Setting it the first time is a change and is announced; count from here.
+	var before int64
+	require.NoError(t, app.DB.Model(&models.CRMEventOutbox{}).
+		Where("contact_id = ? AND type = ?", contact.ID, "contact.field_changed").
+		Count(&before).Error)
+
 	req := testutil.NewJSONRequest(t, map[string]any{
 		"fields": map[string]any{models.FieldKeyCompany: "Acme"},
 	})
@@ -165,7 +172,7 @@ func TestUpdateContact_UnchangedFieldRecordsNothing(t *testing.T) {
 	require.NoError(t, app.DB.Model(&models.CRMEventOutbox{}).
 		Where("contact_id = ? AND type = ?", contact.ID, "contact.field_changed").
 		Count(&count).Error)
-	assert.Zero(t, count)
+	assert.Equal(t, before, count)
 }
 
 func TestGetContact_ReturnsFieldValues(t *testing.T) {

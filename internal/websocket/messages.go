@@ -94,6 +94,9 @@ type BroadcastMessage struct {
 	// It takes precedence over ContactID: a client that has said what it is
 	// watching should be taken at its word.
 	Topic   string
+	// Users, when set, is the only set of users who may receive the message
+	// (review SEC-28): the audience of a broadcast about one contact.
+	Users   map[uuid.UUID]bool
 	Message WSMessage
 }
 

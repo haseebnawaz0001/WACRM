@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -129,7 +130,7 @@ func (s *Service) PickNext(ctx context.Context, in PickInput) (*models.AgentTran
 			}
 
 			picked = &row
-			return nil
+			return publish(tx, &row, "transfer.assigned", crmevents.UserActor(in.UserID, ""), nil)
 		})
 
 		if err == nil {
@@ -212,7 +213,10 @@ func (s *Service) ReturnToQueue(ctx context.Context, orgID, userID uuid.UUID) ([
 			}
 			queued := transfer
 			queued.AgentID = nil
-			return MirrorToConversation(tx, &queued)
+			if err := MirrorToConversation(tx, &queued); err != nil {
+				return err
+			}
+			return publish(tx, &queued, "transfer.assigned", crmevents.SystemActor(), nil)
 		})
 		if err != nil {
 			// One stuck contact must not strand the agent's other
@@ -260,7 +264,10 @@ func (s *Service) Resume(ctx context.Context, orgID, transferID, byUserID uuid.U
 			return err
 		}
 		out = transfer
-		return MirrorToConversation(tx, &transfer)
+		if err := MirrorToConversation(tx, &transfer); err != nil {
+			return err
+		}
+		return publish(tx, &transfer, "transfer.resumed", crmevents.UserActor(byUserID, ""), nil)
 	})
 
 	switch {
@@ -277,26 +284,14 @@ func (s *Service) Resume(ctx context.Context, orgID, transferID, byUserID uuid.U
 // is internal: callers see the AlreadyActive outcome instead.
 var errNotActive = errors.New("transfers: transfer is not active")
 
-// Expire closes an active transfer that timed out, under the contact lock.
+// Expire closes an active transfer that timed out, under the contact lock,
+// and announces transfer.expired. One that already ended is left alone.
 func (s *Service) Expire(ctx context.Context, orgID, transferID uuid.UUID) error {
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var transfer models.AgentTransfer
-		if err := tx.Where("id = ? AND organization_id = ?", transferID, orgID).
-			First(&transfer).Error; err != nil {
-			return err
-		}
-		if err := lockContact(tx, transfer.ContactID); err != nil {
-			return err
-		}
-		result := tx.Model(&models.AgentTransfer{}).
-			Where("id = ? AND status = ?", transferID, models.TransferStatusActive).
-			Update("status", models.TransferStatusExpired)
-		if result.Error != nil || result.RowsAffected == 0 {
-			return result.Error
-		}
-		transfer.Status = models.TransferStatusExpired
-		return MirrorToConversation(tx, &transfer)
-	})
+	_, err := s.ExpireWithNote(ctx, ExpireInput{OrgID: orgID, TransferID: transferID})
+	if errors.Is(err, ErrNotActive) {
+		return nil
+	}
+	return err
 }
 
 // HasActive reports whether a contact is already being handled.

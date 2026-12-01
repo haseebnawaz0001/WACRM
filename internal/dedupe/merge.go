@@ -17,6 +17,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/entityrefs"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -498,15 +499,14 @@ func endDuplicateWork(tx *gorm.DB, orgID, primaryID, secondaryID uuid.UUID) (map
 		return nil, err
 	}
 	if primaryTransfers > 0 {
-		result := tx.Model(&models.AgentTransfer{}).
-			Where("organization_id = ? AND contact_id = ? AND status = ?",
-				orgID, secondaryID, models.TransferStatusActive).
-			Updates(map[string]any{"status": models.TransferStatusExpired, "resumed_at": now})
-		if result.Error != nil {
-			return nil, result.Error
+		// Through the transfer service (review DUP-12), so the expiry is
+		// mirrored onto the conversation and announced like any other.
+		n, err := transfers.ExpireForContactTx(tx, orgID, secondaryID, "")
+		if err != nil {
+			return nil, err
 		}
-		if result.RowsAffected > 0 {
-			ended["agent_transfers_ended"] = result.RowsAffected
+		if n > 0 {
+			ended["agent_transfers_ended"] = int64(n)
 		}
 	}
 

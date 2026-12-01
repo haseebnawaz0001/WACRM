@@ -544,19 +544,20 @@ func TestApp_AssignAgentTransfer_AgentSelfAssign(t *testing.T) {
 	agent := createTestAgent(t, app, org.ID)
 	transfer := createTestTransfer(t, app, org.ID, contact.ID, account.Name, models.TransferStatusActive, nil)
 
-	// Agent self-assigns (no agent_id in body means assign to self)
+	// An agent without transfers:write cannot use the assign endpoint at all
+	// (review SEC-11); picking from the queue is PickNextTransfer's job, with
+	// its queue and team rules.
 	req := testutil.NewJSONRequest(t, map[string]any{})
 	testutil.SetAuthContext(req, org.ID, agent.ID)
 	testutil.SetPathParam(req, "id", transfer.ID.String())
 
 	err := app.AssignAgentTransfer(req)
 	require.NoError(t, err)
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
 
-	// Verify transfer assigned to the agent
-	var updatedTransfer models.AgentTransfer
-	require.NoError(t, app.DB.First(&updatedTransfer, transfer.ID).Error)
-	assert.Equal(t, agent.ID, *updatedTransfer.AgentID)
+	var unchanged models.AgentTransfer
+	require.NoError(t, app.DB.First(&unchanged, transfer.ID).Error)
+	assert.Nil(t, unchanged.AgentID)
 }
 
 func TestApp_AssignAgentTransfer_AgentCannotAssignToOthers(t *testing.T) {
@@ -579,10 +580,6 @@ func TestApp_AssignAgentTransfer_AgentCannotAssignToOthers(t *testing.T) {
 	err := app.AssignAgentTransfer(req)
 	require.NoError(t, err)
 	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
-
-	var result map[string]any
-	require.NoError(t, json.Unmarshal(testutil.GetResponseBody(req), &result))
-	assert.Equal(t, "You don't have permission to assign transfers to others", result["message"])
 }
 
 func TestApp_AssignAgentTransfer_NotActive(t *testing.T) {
