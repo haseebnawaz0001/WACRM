@@ -103,14 +103,11 @@ func TestApp_ExchangeToken_Success_AutoRegistration(t *testing.T) {
 	account.DecryptSecrets(app.Config.App.EncryptionKey)
 	assert.Equal(t, "EAABwzLixnjYBO1234567890", account.AccessToken)
 
-	// Verify audit log exists
-	assert.Eventually(t, func() bool {
-		var auditCount int64
-		if err := app.DB.Model(&models.AuditLog{}).Where("organization_id = ? AND resource_type = ? AND action = ?", org.ID, "account", models.AuditActionCreated).Count(&auditCount).Error; err != nil {
-			return false
-		}
-		return auditCount > 0
-	}, 1*time.Second, 10*time.Millisecond)
+	// The audit row is written before the handler responds (SEC-34), so it
+	// is checked directly rather than after a sleep.
+	var auditCount int64
+	require.NoError(t, app.DB.Model(&models.AuditLog{}).Where("organization_id = ? AND resource_type = ? AND action = ?", org.ID, "account", models.AuditActionCreated).Count(&auditCount).Error)
+	assert.Greater(t, auditCount, int64(0))
 }
 
 func TestApp_ExchangeToken_Success_PendingRegistration(t *testing.T) {
@@ -285,7 +282,7 @@ func TestApp_ExchangeToken_Success_CodeOnly_Discovery(t *testing.T) {
 					{
 						ID:                 phoneID,
 						DisplayPhoneNumber: "+1999999999",
-						VerifiedName:       "Discovered Phone",
+						VerifiedName:       "Discovered Phone " + phoneID,
 						QualityRating:      "GREEN",
 					},
 				},
@@ -386,7 +383,7 @@ func TestApp_RegisterPhoneNumber_Success_WithPIN(t *testing.T) {
 	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
-		Name:           "Test Account - RegisterPhone WithPIN",
+		Name:           "Test Account - RegisterPhone WithPIN " + phoneID,
 		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
@@ -447,8 +444,8 @@ func TestApp_RegisterPhoneNumber_Success_WithPIN(t *testing.T) {
 	updated.DecryptSecrets(app.Config.App.EncryptionKey)
 	assert.Equal(t, "654321", updated.Pin)
 
-	// Verify audit log exists
-	time.Sleep(50 * time.Millisecond)
+	// The audit row is written before the handler responds (SEC-34), so it
+	// is checked directly rather than after a sleep.
 	var auditCount int64
 	require.NoError(t, app.DB.Model(&models.AuditLog{}).Where("organization_id = ? AND resource_type = ? AND action = ?", org.ID, "account", models.AuditActionUpdated).Count(&auditCount).Error)
 	assert.Greater(t, auditCount, int64(0))
@@ -464,7 +461,7 @@ func TestApp_RegisterPhoneNumber_Success_GeneratedPIN(t *testing.T) {
 	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
-		Name:           "Test Account - GeneratedPIN",
+		Name:           "Test Account - GeneratedPIN " + phoneID,
 		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
@@ -521,8 +518,8 @@ func TestApp_RegisterPhoneNumber_Success_GeneratedPIN(t *testing.T) {
 	updated.DecryptSecrets(app.Config.App.EncryptionKey)
 	assert.Len(t, updated.Pin, 6)
 
-	// Verify audit log exists
-	time.Sleep(50 * time.Millisecond)
+	// The audit row is written before the handler responds (SEC-34), so it
+	// is checked directly rather than after a sleep.
 	var auditCount int64
 	require.NoError(t, app.DB.Model(&models.AuditLog{}).Where("organization_id = ? AND resource_type = ? AND action = ?", org.ID, "account", models.AuditActionUpdated).Count(&auditCount).Error)
 	assert.Greater(t, auditCount, int64(0))
@@ -538,7 +535,7 @@ func TestApp_RegisterPhoneNumber_RegistrationFailed(t *testing.T) {
 	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org.ID,
-		Name:           "Test Account - RegFailed",
+		Name:           "Test Account - RegFailed " + phoneID,
 		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
@@ -638,7 +635,7 @@ func TestApp_RegisterPhoneNumber_CrossOrgIsolation(t *testing.T) {
 	phoneID := uniquePhoneID("123456789")
 	account := &models.WhatsAppAccount{
 		OrganizationID: org1.ID,
-		Name:           "Test Account - CrossOrg Isolation",
+		Name:           "Test Account - CrossOrg Isolation " + phoneID,
 		PhoneID:        phoneID,
 		BusinessID:     "987654321",
 		AccessToken:    "test_token",
