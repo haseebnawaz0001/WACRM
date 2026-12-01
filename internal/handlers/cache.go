@@ -57,8 +57,9 @@ func (a *App) getChatbotSettingsCached(orgID uuid.UUID, whatsAppAccount string) 
 	if err == nil && cached != "" {
 		var cacheData chatbotSettingsCache
 		if err := json.Unmarshal([]byte(cached), &cacheData); err == nil {
-			// Restore the API key from the cache wrapper
-			cacheData.AI.APIKey = cacheData.AIAPIKey
+			// Restore the API key from the cache wrapper, where it is kept
+			// encrypted like it is in the database.
+			cacheData.AI.APIKey = a.openSecret(cacheData.AIAPIKey)
 			return &cacheData.ChatbotSettings, nil
 		}
 	}
@@ -74,15 +75,20 @@ func (a *App) getChatbotSettingsCached(orgID uuid.UUID, whatsAppAccount string) 
 		return nil, result.Error
 	}
 
-	// Cache the result (include AI APIKey explicitly since it has json:"-" tag)
-	cacheData := chatbotSettingsCache{
-		ChatbotSettings: settings,
-		AIAPIKey:        settings.AI.APIKey,
-	}
-	if data, err := json.Marshal(cacheData); err == nil {
-		a.Redis.Set(ctx, cacheKey, data, settingsCacheTTL)
+	// Cache the result (include AI APIKey explicitly since it has json:"-"
+	// tag), encrypted: Redis is no better a place for a plaintext key than
+	// the database. Not cached when it cannot be sealed.
+	if sealed, err := a.sealSecret(settings.AI.APIKey); err == nil {
+		cacheData := chatbotSettingsCache{
+			ChatbotSettings: settings,
+			AIAPIKey:        sealed,
+		}
+		if data, err := json.Marshal(cacheData); err == nil {
+			a.Redis.Set(ctx, cacheKey, data, settingsCacheTTL)
+		}
 	}
 
+	settings.AI.APIKey = a.openSecret(settings.AI.APIKey)
 	return &settings, nil
 }
 
@@ -306,6 +312,10 @@ func (a *App) getWebhooksCached(orgID uuid.UUID) ([]models.Webhook, error) {
 	if err := a.DB.Where("organization_id = ? AND is_active = ?", orgID, true).Find(&webhooks).Error; err != nil {
 		return nil, err
 	}
+	// Stored encrypted; deliveries sign with the plaintext.
+	for i := range webhooks {
+		webhooks[i].Secret = a.openSecret(webhooks[i].Secret)
+	}
 
 	// Cache the result, secrets included (encrypted). If encryption fails the
 	// list is not cached, so deliveries never lose their signature.
@@ -336,34 +346,10 @@ func (a *App) InvalidateWebhooksCache(orgID uuid.UUID) {
 	a.Redis.Del(ctx, cacheKey)
 }
 
-// getSLAEnabledSettingsCached retrieves all SLA-enabled chatbot settings from cache or database
-func (a *App) getSLAEnabledSettingsCached() ([]models.ChatbotSettings, error) {
-	ctx := context.Background()
-
-	// Try cache first
-	cached, err := a.Redis.Get(ctx, slaSettingsCacheKey).Result()
-	if err == nil && cached != "" {
-		var settings []models.ChatbotSettings
-		if err := json.Unmarshal([]byte(cached), &settings); err == nil {
-			return settings, nil
-		}
-	}
-
-	// Cache miss - fetch from database
-	var settings []models.ChatbotSettings
-	if err := a.DB.Where("sla_enabled = ?", true).Find(&settings).Error; err != nil {
-		return nil, err
-	}
-
-	// Cache the result
-	if data, err := json.Marshal(settings); err == nil {
-		a.Redis.Set(ctx, slaSettingsCacheKey, data, slaSettingsCacheTTL)
-	}
-
-	return settings, nil
-}
-
-// InvalidateSLASettingsCache invalidates the SLA settings cache
+// InvalidateSLASettingsCache invalidates the SLA settings cache. The SLA pass
+// now reads every settings row directly (it needs the per-account rows, not
+// only the SLA-enabled ones), so this only removes a key older versions
+// wrote.
 func (a *App) InvalidateSLASettingsCache() {
 	ctx := context.Background()
 	a.Redis.Del(ctx, slaSettingsCacheKey)

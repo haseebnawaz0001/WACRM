@@ -744,6 +744,9 @@ func (a *App) processContactSync(phoneNumberID, contactPhone, contactName, actio
 	case "add":
 		// Re-adding a number in the mobile address book is exactly the case
 		// where an earlier sync removal should be undone.
+		// Resolve publishes contact.created itself, in the transaction that
+		// creates the contact; this handler used to publish it a second time
+		// (COR-11).
 		contact, outcome, err := a.Contacts().Resolve(context.Background(), account.OrganizationID,
 			contacts.Identity{Phone: contactPhone}, contacts.ResolveOpts{
 				CreateIfMissing: true,
@@ -751,6 +754,7 @@ func (a *App) processContactSync(phoneNumberID, contactPhone, contactName, actio
 				UpdateName:      true,
 				Source:          contacts.SourceAddressBookSync,
 				ProfileName:     contactName,
+				WhatsAppAccount: account.Name,
 			})
 		isNewContact := outcome == contacts.OutcomeCreated
 		if err != nil {
@@ -759,16 +763,6 @@ func (a *App) processContactSync(phoneNumberID, contactPhone, contactName, actio
 		}
 
 		a.Log.Info("Synced contact (add) from mobile app", "contact_id", contact.ID, "is_new", isNewContact)
-
-		if isNewContact {
-			a.PublishEvent(crmevents.New(account.OrganizationID, string(models.WebhookEventContactCreated),
-				crmevents.SystemActor(), eventData(ContactEventData{
-					ContactID:       contact.ID.String(),
-					ContactPhone:    contact.PhoneNumber,
-					ContactName:     contact.ProfileName,
-					WhatsAppAccount: account.Name,
-				})).ForContact(contact.ID))
-		}
 	case "remove":
 		// The live contact for this number, found the way every other path
 		// finds one (phone variants, the org country code, BSUID) — DUP-03.

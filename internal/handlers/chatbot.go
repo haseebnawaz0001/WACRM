@@ -436,7 +436,13 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		settings.AI.Provider = *req.AIProvider
 	}
 	if req.AIAPIKey != nil && *req.AIAPIKey != "" {
-		settings.AI.APIKey = *req.AIAPIKey
+		// Stored encrypted; getChatbotSettingsCached decrypts it.
+		sealed, err := a.sealSecret(*req.AIAPIKey)
+		if err != nil {
+			a.Log.Error("Failed to encrypt AI API key", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save AI settings", nil, "")
+		}
+		settings.AI.APIKey = sealed
 	}
 	if req.AIModel != nil {
 		settings.AI.Model = *req.AIModel

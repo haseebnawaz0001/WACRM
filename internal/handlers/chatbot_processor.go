@@ -1,40 +1,31 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
+	neturl "net/url"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/conversation"
-	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/safehttp"
 	"github.com/shridarpatil/whatomate/internal/schedule"
+	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-func redactURLForLog(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "<invalid_url>"
-	}
-
-	if parsed.Scheme == "" || parsed.Host == "" {
-		return parsed.Path
-	}
-
-	return parsed.Scheme + "://" + parsed.Host + parsed.Path
-}
+func redactURLForLog(raw string) string { return safehttp.RedactURL(raw) }
 
 func truncateLogValue(value string, maxLen int) string {
 	if len(value) <= maxLen {
@@ -140,6 +131,10 @@ type IncomingTextMessage struct {
 
 // processIncomingMessageFull processes incoming WhatsApp messages with chatbot logic
 func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextMessage, profileName string) {
+	// The webhook pool runs this outside any request, so the chain starts
+	// here; everything below takes it rather than context.Background().
+	ctx := context.Background()
+
 	a.Log.Info("Processing incoming message",
 		"phone_number_id", phoneNumberID,
 		"from", msg.From,
@@ -163,15 +158,18 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Get or create contact (always do this for all incoming messages)
 	// An inbound customer message may undo an address-book-sync removal, but
 	// not a deletion a person performed.
-	contact, outcome, err := a.Contacts().Resolve(context.Background(), account.OrganizationID,
+	// Resolve publishes contact.created itself, in the transaction that
+	// creates the contact; this handler used to publish it a second time
+	// (COR-11).
+	contact, _, err := a.Contacts().Resolve(ctx, account.OrganizationID,
 		contacts.Identity{Phone: msg.From, BSUID: msg.FromUserID}, contacts.ResolveOpts{
 			CreateIfMissing: true,
 			AllowRestore:    true,
 			UpdateName:      true,
 			Source:          contacts.SourceInbound,
 			ProfileName:     profileName,
+			WhatsAppAccount: account.Name,
 		})
-	isNewContact := outcome == contacts.OutcomeCreated
 	if err != nil {
 		a.Log.Error("Failed to get or create contact", "from", msg.From, "error", err)
 		return
@@ -183,19 +181,8 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		contact.BSUID = msg.FromUserID
 	}
 
-	// Dispatch webhook if new contact was created
-	if isNewContact {
-		a.PublishEvent(crmevents.New(account.OrganizationID, string(models.WebhookEventContactCreated),
-			crmevents.ContactActor(contact.ID, contact.ProfileName), eventData(ContactEventData{
-				ContactID:       contact.ID.String(),
-				ContactPhone:    contact.PhoneNumber,
-				ContactName:     contact.ProfileName,
-				WhatsAppAccount: account.Name,
-			})).ForContact(contact.ID))
-	}
-
 	// Get message content - handle text, button replies, list replies, and media
-	extracted := a.extractMessageContent(context.Background(), msg, account)
+	extracted := a.extractMessageContent(ctx, msg, account)
 	messageText := extracted.Text
 	messageType := extracted.Type
 	buttonID := extracted.ButtonID
@@ -207,7 +194,20 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	if msg.Context != nil && msg.Context.ID != "" {
 		replyToWAMID = msg.Context.ID
 	}
-	a.saveIncomingMessage(account, contact, msg.ID, messageType, messageText, mediaInfo, replyToWAMID)
+	if !a.saveIncomingMessage(ctx, account, contact, msg.ID, messageType, messageText, mediaInfo, replyToWAMID) {
+		// Meta delivered this message before, possibly to another replica.
+		// The unique index on the WhatsApp message id makes the second
+		// insert a no-op, and the chatbot must not answer it twice (COR-04).
+		a.Log.Debug("Duplicate message detected at insert, skipping", "message_id", msg.ID)
+		return
+	}
+
+	// One inbound at a time per contact, across every replica (COR-04). The
+	// webhook pool already serialises one customer's messages inside this
+	// process; two replicas, or a retry landing on another one, could still
+	// run the bot twice on the same session.
+	unlock := a.lockChatbotContact(ctx, contact.ID)
+	defer unlock()
 
 	// Clear chatbot tracking since client has replied
 	a.ClearContactChatbotTracking(contact.ID)
@@ -234,6 +234,10 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	}
 	a.Log.Info("Chatbot settings loaded", "settings_id", settings.ID, "is_enabled", settings.IsEnabled, "ai_enabled", settings.AI.Enabled, "ai_provider", settings.AI.Provider, "default_response", settings.DefaultResponse)
 
+	// What every reply below renders against: the CRM namespace, with the
+	// session's variables merged on top once there is a session (COR-28).
+	turn := a.newChatTurn(ctx, account, contact)
+
 	// Check business hours if enabled
 	if settings.BusinessHours.Enabled && len(settings.BusinessHours.Hours) > 0 {
 		if !a.isWithinBusinessHours(account.OrganizationID, settings.BusinessHours.Hours) {
@@ -241,7 +245,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 			if !settings.BusinessHours.AllowAutomatedOutside {
 				a.Log.Info("Outside business hours, sending out of hours message")
 				if settings.BusinessHours.OutOfHoursMessage != "" {
-					if err := a.sendAndSaveTextMessage(account, contact, settings.BusinessHours.OutOfHoursMessage); err != nil {
+					if err := a.sendAndSaveTextMessage(account, contact, turn.render(settings.BusinessHours.OutOfHoursMessage)); err != nil {
 						a.Log.Error("Failed to send out of hours message", "error", err, "contact", contact.PhoneNumber)
 					}
 				}
@@ -261,7 +265,8 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	a.Log.Info("Processing message", "text", messageText, "buttonID", buttonID, "from", msg.From)
 
 	// Get or create active session for this contact
-	session, isNewSession := a.getOrCreateSession(account.OrganizationID, contact.ID, account.Name, msg.From, settings.SessionTimeoutMins)
+	session, isNewSession := a.getOrCreateSession(ctx, account.OrganizationID, contact.ID, account.Name, msg.From, settings.SessionTimeoutMins)
+	turn.session = session
 
 	// Log incoming message to session
 	a.logSessionMessage(session.ID, models.DirectionIncoming, messageText, "keyword_check")
@@ -275,7 +280,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 			if !a.isWithinBusinessHours(account.OrganizationID, settings.BusinessHours.Hours) {
 				a.Log.Info("Outside business hours, sending out of hours message instead of transfer")
 				if settings.BusinessHours.OutOfHoursMessage != "" {
-					if err := a.sendAndSaveTextMessage(account, contact, settings.BusinessHours.OutOfHoursMessage); err != nil {
+					if err := a.sendAndSaveTextMessage(account, contact, turn.render(settings.BusinessHours.OutOfHoursMessage)); err != nil {
 						a.Log.Error("Failed to send out of hours message", "error", err, "contact", contact.PhoneNumber)
 					}
 				}
@@ -284,11 +289,11 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		}
 		// Within business hours - send transfer message and create transfer
 		if keywordResponse.Body != "" {
-			if err := a.sendAndSaveTextMessage(account, contact, keywordResponse.Body); err != nil {
+			if err := a.sendAndSaveTextMessage(account, contact, turn.render(keywordResponse.Body)); err != nil {
 				a.Log.Error("Failed to send transfer message", "error", err, "contact", contact.PhoneNumber)
 			}
 		}
-		a.runKeywordActions(account, contact, session, keywordResponse.Actions)
+		a.runKeywordActions(turn, keywordResponse.Actions)
 		a.createTransferFromKeyword(account, contact)
 		return
 	}
@@ -300,22 +305,22 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		flow, err := a.getChatbotFlowByIDCached(account.OrganizationID, *session.CurrentFlowID)
 		if err != nil || flow == nil {
 			a.Log.Error("Active chatbot flow not loadable", "error", err, "session", session.ID, "flow", session.CurrentFlowID)
-			a.exitFlow(session)
+			a.exitFlow(ctx, session)
 			return
 		}
 		if flow.Graph == nil {
 			a.Log.Error("Active chatbot flow has no v2 graph; ignoring inbound", "session", session.ID, "flow", flow.ID)
-			a.exitFlow(session)
+			a.exitFlow(ctx, session)
 			return
 		}
 		// "cancel" has to mean cancel. Without this the word was just the
 		// answer to whatever question was on screen, and the only way out of a
 		// flow was to finish it (plan 10, X14).
 		if matchesCancelKeyword(flow, messageText) {
-			a.cancelChatSession(account, contact, session, flow)
+			a.cancelChatSession(turn, flow)
 			return
 		}
-		if err := a.runChatGraph(account, contact, session, flow, messageText, buttonID, flowResponseData); err != nil {
+		if err := a.runChatGraphTurn(turn, flow, messageText, buttonID, flowResponseData); err != nil {
 			a.Log.Error("Chat graph runner failed", "error", err, "session", session.ID, "flow", flow.ID)
 		}
 		return
@@ -334,7 +339,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 			"_flow_id":   flow.ID.String(),
 			"_flow_name": flow.Name,
 		}
-		if err := a.runChatGraph(account, contact, session, flow, messageText, buttonID, flowResponseData); err != nil {
+		if err := a.runChatGraphTurn(turn, flow, messageText, buttonID, flowResponseData); err != nil {
 			a.Log.Error("Chat graph runner failed at flow start", "error", err, "session", session.ID, "flow", flow.ID)
 		}
 		return
@@ -343,6 +348,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Send greeting message for new sessions (only if no flow was triggered)
 	if isNewSession && settings.DefaultResponse != "" {
 		a.Log.Info("New session - sending greeting message", "contact", contact.PhoneNumber)
+		greeting := turn.render(settings.DefaultResponse)
 		if len(settings.GreetingButtons) > 0 {
 			greetingButtons := make([]map[string]any, 0)
 			for _, btn := range settings.GreetingButtons {
@@ -351,49 +357,50 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 				}
 			}
 			if len(greetingButtons) > 0 {
-				if err := a.sendAndSaveInteractiveButtons(account, contact, settings.DefaultResponse, greetingButtons); err != nil {
+				if err := a.sendAndSaveInteractiveButtons(account, contact, greeting, greetingButtons); err != nil {
 					a.Log.Error("Failed to send greeting buttons", "error", err, "contact", contact.PhoneNumber)
 				}
 			} else {
-				if err := a.sendAndSaveTextMessage(account, contact, settings.DefaultResponse); err != nil {
+				if err := a.sendAndSaveTextMessage(account, contact, greeting); err != nil {
 					a.Log.Error("Failed to send greeting message", "error", err, "contact", contact.PhoneNumber)
 				}
 			}
 		} else {
-			if err := a.sendAndSaveTextMessage(account, contact, settings.DefaultResponse); err != nil {
+			if err := a.sendAndSaveTextMessage(account, contact, greeting); err != nil {
 				a.Log.Error("Failed to send greeting message", "error", err, "contact", contact.PhoneNumber)
 			}
 		}
-		a.logSessionMessage(session.ID, models.DirectionOutgoing, settings.DefaultResponse, "greeting")
+		a.logSessionMessage(session.ID, models.DirectionOutgoing, greeting, "greeting")
 		return // After greeting, don't process further for new sessions
 	}
 
 	// Handle non-transfer keyword matches (transfer was already handled above)
 	if keywordMatched && keywordResponse.ResponseType != models.ResponseTypeTransfer {
 		a.Log.Info("Keyword rule matched", "response_type", keywordResponse.ResponseType, "response", keywordResponse.Body)
+		reply := turn.render(keywordResponse.Body)
 
 		// Handle regular text response
 		if len(keywordResponse.Buttons) > 0 {
-			if err := a.sendAndSaveInteractiveButtons(account, contact, keywordResponse.Body, keywordResponse.Buttons); err != nil {
+			if err := a.sendAndSaveInteractiveButtons(account, contact, reply, keywordResponse.Buttons); err != nil {
 				a.Log.Error("Failed to send interactive buttons", "error", err, "contact", contact.PhoneNumber)
 			}
 		} else {
-			if err := a.sendAndSaveTextMessage(account, contact, keywordResponse.Body); err != nil {
+			if err := a.sendAndSaveTextMessage(account, contact, reply); err != nil {
 				a.Log.Error("Failed to send text message", "error", err, "contact", contact.PhoneNumber)
 			}
 		}
 		// Log outgoing message
-		a.logSessionMessage(session.ID, models.DirectionOutgoing, keywordResponse.Body, "keyword_response")
+		a.logSessionMessage(session.ID, models.DirectionOutgoing, reply, "keyword_response")
 		// Actions run after the reply: the customer gets their answer even if
 		// tagging them or raising a task fails (plan 10, S7).
-		a.runKeywordActions(account, contact, session, keywordResponse.Actions)
+		a.runKeywordActions(turn, keywordResponse.Actions)
 		return
 	}
 
 	// If no keyword matched, try AI response if enabled
 	if settings.AI.Enabled && settings.AI.Provider != "" && settings.AI.APIKey != "" {
 		a.Log.Info("Attempting AI response", "provider", settings.AI.Provider, "model", settings.AI.Model)
-		aiResponse, err := a.generateAIResponse(settings, session, messageText)
+		aiResponse, err := a.generateAIResponse(ctx, settings, session, messageText, turn.vars())
 		if err != nil {
 			a.Log.Error("AI response failed", "error", err, "provider", settings.AI.Provider, "model", settings.AI.Model)
 			// Fall through to default response
@@ -415,6 +422,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Greeting is already sent for new sessions above
 	if settings.FallbackMessage != "" && !isNewSession {
 		a.Log.Info("Sending fallback message", "response", settings.FallbackMessage)
+		fallback := turn.render(settings.FallbackMessage)
 		if len(settings.FallbackButtons) > 0 {
 			fallbackButtons := make([]map[string]any, 0)
 			for _, btn := range settings.FallbackButtons {
@@ -423,20 +431,20 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 				}
 			}
 			if len(fallbackButtons) > 0 {
-				if err := a.sendAndSaveInteractiveButtons(account, contact, settings.FallbackMessage, fallbackButtons); err != nil {
+				if err := a.sendAndSaveInteractiveButtons(account, contact, fallback, fallbackButtons); err != nil {
 					a.Log.Error("Failed to send fallback buttons", "error", err, "contact", contact.PhoneNumber)
 				}
 			} else {
-				if err := a.sendAndSaveTextMessage(account, contact, settings.FallbackMessage); err != nil {
+				if err := a.sendAndSaveTextMessage(account, contact, fallback); err != nil {
 					a.Log.Error("Failed to send fallback message", "error", err, "contact", contact.PhoneNumber)
 				}
 			}
 		} else {
-			if err := a.sendAndSaveTextMessage(account, contact, settings.FallbackMessage); err != nil {
+			if err := a.sendAndSaveTextMessage(account, contact, fallback); err != nil {
 				a.Log.Error("Failed to send fallback message", "error", err, "contact", contact.PhoneNumber)
 			}
 		}
-		a.logSessionMessage(session.ID, models.DirectionOutgoing, settings.FallbackMessage, "fallback_response")
+		a.logSessionMessage(session.ID, models.DirectionOutgoing, fallback, "fallback_response")
 	} else if !isNewSession {
 		a.Log.Info("No fallback message configured for existing session")
 	}
@@ -683,22 +691,30 @@ func (a *App) sendAndSaveFlowMessage(account *models.WhatsAppAccount, contact *m
 
 // getOrCreateSession finds an active session or creates a new one
 // Returns the session and a boolean indicating if it's a new session
-func (a *App) getOrCreateSession(orgID, contactID uuid.UUID, accountName, phoneNumber string, timeoutMins int) (*models.ChatbotSession, bool) {
+//
+// Creation is an insert against the unique "one active session per contact
+// and account" index, with ON CONFLICT DO NOTHING (COR-04): two inbounds
+// racing here — on two replicas, or a redelivery — end up on the same
+// session instead of each starting its own. An active session that has
+// outlived the timeout is ended (as timed out) before a new one starts, so
+// the index never holds a stale session in place of a fresh one.
+func (a *App) getOrCreateSession(ctx context.Context, orgID, contactID uuid.UUID, accountName, phoneNumber string, timeoutMins int) (*models.ChatbotSession, bool) {
 	now := time.Now()
+	db := a.DB.WithContext(ctx)
 
-	// Look for an active session that hasn't timed out
 	var session models.ChatbotSession
-	timeout := now.Add(-time.Duration(timeoutMins) * time.Minute)
-	result := a.DB.Where("organization_id = ? AND contact_id = ? AND whats_app_account = ? AND status = ? AND last_activity_at > ?",
-		orgID, contactID, accountName, models.SessionStatusActive, timeout).First(&session)
-
-	if result.Error == nil {
-		// Update last activity
-		a.DB.Model(&session).Update("last_activity_at", now)
-		return &session, false // existing session
+	err := db.Where("organization_id = ? AND contact_id = ? AND whats_app_account = ? AND status = ?",
+		orgID, contactID, accountName, models.SessionStatusActive).First(&session).Error
+	if err == nil {
+		if timeoutMins <= 0 || session.LastActivityAt.After(now.Add(-time.Duration(timeoutMins)*time.Minute)) {
+			db.Model(&session).Update("last_activity_at", now)
+			session.LastActivityAt = now
+			return &session, false
+		}
+		// Stale: the idle job has not reached it yet.
+		a.endChatSession(ctx, &session, models.SessionStatusTimeout, chatbot.ReasonTimeout)
 	}
 
-	// Create new session
 	session = models.ChatbotSession{
 		BaseModel:       models.BaseModel{ID: uuid.New()},
 		OrganizationID:  orgID,
@@ -710,10 +726,38 @@ func (a *App) getOrCreateSession(orgID, contactID uuid.UUID, accountName, phoneN
 		StartedAt:       now,
 		LastActivityAt:  now,
 	}
-	if err := a.DB.Create(&session).Error; err != nil {
-		a.Log.Error("Failed to create session", "error", err)
+	result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&session)
+	if result.Error != nil {
+		a.Log.Error("Failed to create session", "error", result.Error)
+		return &session, true
+	}
+	if result.RowsAffected == 0 {
+		// Another inbound created it first; use theirs.
+		var existing models.ChatbotSession
+		if err := db.Where("organization_id = ? AND contact_id = ? AND whats_app_account = ? AND status = ?",
+			orgID, contactID, accountName, models.SessionStatusActive).First(&existing).Error; err == nil {
+			return &existing, false
+		}
 	}
 	return &session, true // new session
+}
+
+// endChatSession ends a session through chatbot.Sessions, the one path that
+// ends a session (review DUP-11), and mirrors the result onto the struct.
+func (a *App) endChatSession(ctx context.Context, session *models.ChatbotSession, status models.SessionStatus, reason string) bool {
+	ended, err := chatbot.NewSessions(a.DB).End(ctx, session.ID, status, reason)
+	if err != nil {
+		a.Log.Error("end chatbot session", "session", session.ID, "status", status, "reason", reason, "error", err)
+		return false
+	}
+	if ended {
+		now := time.Now()
+		session.Status = status
+		session.CurrentStep = ""
+		session.StepRetries = 0
+		session.CompletedAt = &now
+	}
+	return ended
 }
 
 // logSessionMessage logs a message to the chatbot session
@@ -751,94 +795,76 @@ func (a *App) matchFlowTrigger(orgID uuid.UUID, messageText string) *models.Chat
 	return nil
 }
 
-// startFlow initiates a chatbot flow for a user
-func (a *App) exitFlow(session *models.ChatbotSession) {
-	now := time.Now()
-	a.DB.Model(session).Updates(map[string]any{
-		"current_step": "",
-		"step_retries": 0,
-		"status":       models.SessionStatusCompleted,
-		"completed_at": now,
-	})
-
-	// Clear chatbot tracking so SLA doesn't fire after flow exit
-	a.ClearContactChatbotTracking(session.ContactID)
+// exitFlow ends a session whose flow can no longer be run. Cancelled rather
+// than completed: the customer did not finish anything.
+func (a *App) exitFlow(ctx context.Context, session *models.ChatbotSession) {
+	a.endChatSession(ctx, session, models.SessionStatusCancelled, chatbot.ReasonFlowUnavailable)
 }
 
-// closeSession ends the chatbot session and clears contact tracking
-// It takes the full flow to find next steps when skipping
-// executeConfiguredAPI builds and executes an HTTP request from a chatbot API config.
-// replaceVar is called to substitute variables in the URL, body, and header values.
-// Returns the response body and status code.
-func (a *App) executeConfiguredAPI(apiConfig models.JSONB, replaceVar func(string) string) ([]byte, int, error) {
+// executeConfiguredAPI builds and executes an HTTP request from a chatbot API
+// config (api_call and webhook nodes, and AI context APIs), rendering the URL,
+// body and headers against vars through the shared request builder: values
+// are query-escaped in the URL, JSON-escaped in the body and stripped of CR/LF
+// in headers (review SEC-22 / DUP-07). Missing variables render empty, as
+// chatbot text always has. Returns the response body and status code.
+func (a *App) executeConfiguredAPI(ctx context.Context, apiConfig models.JSONB, vars map[string]any) ([]byte, int, error) {
 	apiURL, ok := apiConfig["url"].(string)
 	if !ok || apiURL == "" {
 		return nil, 0, fmt.Errorf("API URL is required")
 	}
-	apiURL = replaceVar(apiURL)
-	logURL := redactURLForLog(apiURL)
 
-	method := "GET"
-	if m, ok := apiConfig["method"].(string); ok && m != "" {
-		method = strings.ToUpper(m)
-	}
-
-	var bodyReader io.Reader
-	if bodyTemplate, ok := apiConfig["body"].(string); ok && bodyTemplate != "" {
-		bodyReader = strings.NewReader(replaceVar(bodyTemplate))
-	}
-
-	req, err := http.NewRequest(method, apiURL, bodyReader)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	if headers, ok := apiConfig["headers"].(map[string]any); ok {
-		for key, value := range headers {
+	headers := map[string]string{"Accept": "application/json"}
+	if configured, ok := apiConfig["headers"].(map[string]any); ok {
+		for key, value := range configured {
 			if strVal, ok := value.(string); ok {
-				req.Header.Set(key, replaceVar(strVal))
+				headers[key] = strVal
 			}
 		}
 	}
+	bodyTemplate, _ := apiConfig["body"].(string)
+	method, _ := apiConfig["method"].(string)
 
-	a.Log.Info("Executing configured API request", "method", method, "url", logURL)
+	rendered := safehttp.Request{
+		Method:      method,
+		URL:         apiURL,
+		Headers:     headers,
+		Body:        bodyTemplate,
+		Vars:        vars,
+		ContentType: "application/json",
+	}.Render()
+	logURL := redactURLForLog(rendered.URL)
 
-	resp, err := a.HTTPClient.Do(req)
+	a.Log.Info("Executing configured API request", "method", rendered.Method, "url", logURL)
+
+	client := a.HTTPClient
+	if client == nil {
+		client = safehttp.NewClient(30 * time.Second)
+	}
+	resp, err := rendered.Do(ctx, client, safehttp.Options{MaxBody: 1024 * 1024})
 	if err != nil {
-		a.Log.Error("Configured API request failed", "method", method, "url", logURL, "error", err)
+		a.Log.Error("Configured API request failed", "method", rendered.Method, "url", logURL, "error", err)
 		return nil, 0, fmt.Errorf("API request failed: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 
-	limitReader := io.LimitReader(resp.Body, 1024*1024)
-	body, err := io.ReadAll(limitReader)
-	if err != nil {
-		a.Log.Error("Failed to read configured API response", "method", method, "url", logURL, "status_code", resp.StatusCode, "error", err)
-		return nil, 0, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if !resp.OK() {
 		a.Log.Warn(
 			"Configured API request returned non-2xx",
-			"method", method,
+			"method", rendered.Method,
 			"url", logURL,
 			"status_code", resp.StatusCode,
-			"response_preview", truncateLogValue(string(body), 300),
+			"response_preview", truncateLogValue(string(resp.Body), 300),
 		)
 	} else {
 		a.Log.Info(
 			"Configured API request completed",
-			"method", method,
+			"method", rendered.Method,
 			"url", logURL,
 			"status_code", resp.StatusCode,
-			"response_bytes", len(body),
+			"response_bytes", len(resp.Body),
 		)
 	}
 
-	return body, resp.StatusCode, nil
+	return resp.Body, resp.StatusCode, nil
 }
 
 type ApiResponse struct {
@@ -853,24 +879,27 @@ type ApiResponse struct {
 //
 // Mirrors fetchAPIContext in seeding implicit variables (phone_number) so flow-step
 // API templates can interpolate {{phone_number}} just like AI-context API templates.
-func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string) (string, error) {
+//
+// vars are the turn's variables (CRM namespace plus session data), which AI
+// context API calls render against like every other chatbot text.
+func (a *App) generateAIResponse(ctx context.Context, settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, vars map[string]any) (string, error) {
 	// Build context from AIContext entries
-	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
+	contextData := a.buildAIContext(ctx, settings.OrganizationID, session, userMessage, vars)
 
 	switch settings.AI.Provider {
 	case models.AIProviderOpenAI:
-		return a.generateOpenAIResponse(settings, session, userMessage, contextData)
+		return a.generateOpenAIResponse(ctx, settings, session, userMessage, contextData)
 	case models.AIProviderAnthropic:
-		return a.generateAnthropicResponse(settings, session, userMessage, contextData)
+		return a.generateAnthropicResponse(ctx, settings, session, userMessage, contextData)
 	case models.AIProviderGoogle:
-		return a.generateGoogleResponse(settings, session, userMessage, contextData)
+		return a.generateGoogleResponse(ctx, settings, session, userMessage, contextData)
 	default:
 		return "", fmt.Errorf("unsupported AI provider: %s", settings.AI.Provider)
 	}
 }
 
 // buildAIContext fetches and combines all AI context data
-func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, userMessage string) string {
+func (a *App) buildAIContext(ctx context.Context, orgID uuid.UUID, session *models.ChatbotSession, userMessage string, vars map[string]any) string {
 	// Get WhatsApp account for cache key
 	whatsAppAccount := ""
 	if session != nil {
@@ -885,19 +914,19 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 
 	var contextParts []string
 
-	for _, ctx := range contexts {
+	for _, aiCtx := range contexts {
 		var content string
 
-		switch ctx.ContextType {
+		switch aiCtx.ContextType {
 		case models.ContextTypeStatic:
-			content = ctx.StaticContent
+			content = aiCtx.StaticContent
 
 		case models.ContextTypeContactProfile:
 			// What the CRM already knows about the person being talked to
 			// (plan 10, 4.3). Static content stays as the instruction — "use
 			// these facts, do not repeat them back" — with the record under it.
-			content = ctx.StaticContent
-			profile := a.buildContactProfileContext(orgID, session, ctx.ApiConfig)
+			content = aiCtx.StaticContent
+			profile := a.buildContactProfileContext(orgID, session, aiCtx.ApiConfig)
 			if profile != "" {
 				if content != "" {
 					content = content + "\n\n" + profile
@@ -908,12 +937,12 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 
 		case models.ContextTypeAPI:
 			// Start with static content/prompt if provided
-			content = ctx.StaticContent
+			content = aiCtx.StaticContent
 
 			// Fetch data from external API and append
-			apiContent, err := a.fetchAPIContext(ctx.ApiConfig, session, userMessage)
+			apiContent, err := a.fetchAPIContext(ctx, aiCtx.ApiConfig, session, userMessage, vars)
 			if err != nil {
-				a.Log.Error("Failed to fetch API context", "context_name", ctx.Name, "error", err)
+				a.Log.Error("Failed to fetch API context", "context_name", aiCtx.Name, "error", err)
 				// Still use static content if API fails
 			} else if apiContent != "" {
 				if content != "" {
@@ -925,7 +954,7 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 		}
 
 		if content != "" {
-			contextParts = append(contextParts, fmt.Sprintf("### %s\n%s", ctx.Name, content))
+			contextParts = append(contextParts, fmt.Sprintf("### %s\n%s", aiCtx.Name, content))
 		}
 	}
 
@@ -936,25 +965,28 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 	return "## Context Information\n\n" + strings.Join(contextParts, "\n\n")
 }
 
-// fetchAPIContext fetches context data from an external API
-func (a *App) fetchAPIContext(apiConfig models.JSONB, session *models.ChatbotSession, userMessage string) (string, error) {
+// fetchAPIContext fetches context data from an external API.
+//
+// The call renders against the turn's variables plus user_message, the
+// customer's latest text — the value most likely to carry injected JSON or
+// query parameters, which the shared builder escapes (review SEC-22).
+func (a *App) fetchAPIContext(ctx context.Context, apiConfig models.JSONB, session *models.ChatbotSession, userMessage string, vars map[string]any) (string, error) {
 	if apiConfig == nil {
 		return "", fmt.Errorf("API config is empty")
 	}
 
-	// Build session data for variable replacement
-	sessionData := models.JSONB{}
-	if session != nil {
-		sessionData = session.SessionData
-		if sessionData == nil {
-			sessionData = models.JSONB{}
-		}
-		sessionData["phone_number"] = session.PhoneNumber
-		sessionData["user_message"] = userMessage
+	data := make(map[string]any, len(vars)+2)
+	for k, v := range vars {
+		data[k] = v
 	}
+	if session != nil {
+		if _, ok := data["phone_number"]; !ok {
+			data["phone_number"] = session.PhoneNumber
+		}
+	}
+	data["user_message"] = userMessage
 
-	replaceVar := func(s string) string { return processTemplate(s, sessionData) }
-	respBody, statusCode, err := a.executeConfiguredAPI(apiConfig, replaceVar)
+	respBody, statusCode, err := a.executeConfiguredAPI(ctx, apiConfig, data)
 	if err != nil {
 		return "", err
 	}
@@ -967,8 +999,8 @@ func (a *App) fetchAPIContext(apiConfig models.JSONB, session *models.ChatbotSes
 	if responsePath, ok := apiConfig["response_path"].(string); ok && responsePath != "" {
 		var jsonResp map[string]any
 		if err := json.Unmarshal(respBody, &jsonResp); err == nil {
-			if value := getNestedValue(jsonResp, responsePath); value != nil {
-				return formatValue(value), nil
+			if value := templating.NestedValue(jsonResp, responsePath); value != nil {
+				return templating.FormatValue(value), nil
 			}
 		}
 	}
@@ -976,8 +1008,32 @@ func (a *App) fetchAPIContext(apiConfig models.JSONB, session *models.ChatbotSes
 	return string(respBody), nil
 }
 
+// aiMaxResponseBody caps how much of an AI provider's answer is read.
+const aiMaxResponseBody = 4 << 20
+
+// postAI sends one request to an AI provider. The key travels only in a
+// header; errors carry no URL (review SEC-23: Go's *url.Error includes the
+// whole URL, and the Gemini key used to be in its query string).
+func (a *App) postAI(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
+	headers["Content-Type"] = "application/json"
+	client := a.HTTPClient
+	if client == nil {
+		client = safehttp.NewClient(60 * time.Second)
+	}
+	resp, err := safehttp.Rendered{
+		Method:  http.MethodPost,
+		URL:     url,
+		Headers: headers,
+		Body:    string(payload),
+	}.Do(ctx, client, safehttp.Options{MaxBody: aiMaxResponseBody})
+	if err != nil {
+		return 0, nil, fmt.Errorf("request failed: %w", err)
+	}
+	return resp.StatusCode, resp.Body, nil
+}
+
 // generateOpenAIResponse generates a response using OpenAI API
-func (a *App) generateOpenAIResponse(settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
+func (a *App) generateOpenAIResponse(ctx context.Context, settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
 	url := "https://api.openai.com/v1/chat/completions"
 
 	// Build messages array
@@ -1037,23 +1093,14 @@ func (a *App) generateOpenAIResponse(settings *models.ChatbotSettings, session *
 		return "", fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload))
+	statusCode, body, err := a.postAI(ctx, url, map[string]string{
+		"Authorization": "Bearer " + settings.AI.APIKey,
+	}, jsonPayload)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return "", err
 	}
 
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+settings.AI.APIKey)
-
-	resp, err := a.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != 200 {
+	if statusCode != 200 {
 		var errResp struct {
 			Error struct {
 				Message string `json:"message"`
@@ -1082,7 +1129,7 @@ func (a *App) generateOpenAIResponse(settings *models.ChatbotSettings, session *
 }
 
 // generateAnthropicResponse generates a response using Anthropic API
-func (a *App) generateAnthropicResponse(settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
+func (a *App) generateAnthropicResponse(ctx context.Context, settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
 	url := "https://api.anthropic.com/v1/messages"
 
 	// Build messages array
@@ -1139,24 +1186,15 @@ func (a *App) generateAnthropicResponse(settings *models.ChatbotSettings, sessio
 		return "", fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload))
+	statusCode, body, err := a.postAI(ctx, url, map[string]string{
+		"x-api-key":         settings.AI.APIKey,
+		"anthropic-version": "2023-06-01",
+	}, jsonPayload)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return "", err
 	}
 
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", settings.AI.APIKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-
-	resp, err := a.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != 200 {
+	if statusCode != 200 {
 		var errResp struct {
 			Error struct {
 				Message string `json:"message"`
@@ -1186,9 +1224,10 @@ func (a *App) generateAnthropicResponse(settings *models.ChatbotSettings, sessio
 }
 
 // generateGoogleResponse generates a response using Google Gemini API
-func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
-		settings.AI.Model, settings.AI.APIKey)
+func (a *App) generateGoogleResponse(ctx context.Context, settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string, contextData string) (string, error) {
+	// The key goes in the x-goog-api-key header, never the query string
+	// (review SEC-23): a URL ends up in error messages and logs.
+	url := googleAIBaseURL + "/v1beta/models/" + neturl.PathEscape(settings.AI.Model) + ":generateContent"
 
 	// Build contents array
 	contents := []map[string]any{}
@@ -1253,22 +1292,14 @@ func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *
 		return "", fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload))
+	statusCode, body, err := a.postAI(ctx, url, map[string]string{
+		"x-goog-api-key": settings.AI.APIKey,
+	}, jsonPayload)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return "", err
 	}
 
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := a.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != 200 {
+	if statusCode != 200 {
 		var errResp struct {
 			Error struct {
 				Message string `json:"message"`
@@ -1297,6 +1328,10 @@ func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *
 
 	return "", fmt.Errorf("no response from Google AI")
 }
+
+// googleAIBaseURL is the Gemini API's base. A variable so tests can point it
+// at a local server.
+var googleAIBaseURL = "https://generativelanguage.googleapis.com"
 
 // getSessionHistory retrieves recent messages from the session
 func (a *App) getSessionHistory(sessionID uuid.UUID, limit int) []models.ChatbotSessionMessage {
@@ -1597,7 +1632,10 @@ type MediaInfo struct {
 // service's recorder (DUP-02): the row, the conversation, the contact's
 // last-message fields (last_inbound_at opens the 24-hour window) and the
 // message.incoming event commit in one transaction (COR-33).
-func (a *App) saveIncomingMessage(account *models.WhatsAppAccount, contact *models.Contact, whatsappMsgID, msgType, content string, mediaInfo *MediaInfo, replyToWAMID string) {
+//
+// It reports false only when the message was already recorded (a duplicate
+// delivery, COR-04), so the caller does not answer it again.
+func (a *App) saveIncomingMessage(ctx context.Context, account *models.WhatsAppAccount, contact *models.Contact, whatsappMsgID, msgType, content string, mediaInfo *MediaInfo, replyToWAMID string) bool {
 	in := messaging.Received{
 		Account:           account,
 		Contact:           contact,
@@ -1616,10 +1654,13 @@ func (a *App) saveIncomingMessage(account *models.WhatsAppAccount, contact *mode
 		in.MediaFilename = mediaInfo.MediaFilename
 	}
 
-	message, conv, err := a.Messaging().RecordInbound(context.Background(), in)
+	message, conv, err := a.Messaging().RecordInbound(ctx, in)
+	if errors.Is(err, messaging.ErrDuplicate) {
+		return false
+	}
 	if err != nil {
 		a.Log.Error("Failed to save incoming message", "error", err, "contact_id", contact.ID)
-		return
+		return true
 	}
 	if conv != nil {
 		a.attributeCampaignReply(conv)
@@ -1631,6 +1672,7 @@ func (a *App) saveIncomingMessage(account *models.WhatsAppAccount, contact *mode
 	// through the relay: the relay's fan-out is ids-only, and the inbox
 	// appends the bubble from this payload.
 	a.broadcastNewMessage(account.OrganizationID, message, contact)
+	return true
 }
 
 // isWithinBusinessHours checks if current time is within configured business hours
@@ -1651,30 +1693,24 @@ func (a *App) isWithinBusinessHours(orgID uuid.UUID, businessHours models.JSONBA
 // Cancelled is deliberately not "completed": a flow the customer abandoned and
 // one they finished are different outcomes, and reporting that cannot tell them
 // apart would make an unusable flow look successful.
-func (a *App) cancelChatSession(account *models.WhatsAppAccount, contact *models.Contact,
-	session *models.ChatbotSession, flow *models.ChatbotFlow) {
-
-	now := time.Now()
-	a.DB.Model(session).Updates(map[string]any{
-		"current_step": "",
-		"step_retries": 0,
-		"status":       models.SessionStatusCancelled,
-		"completed_at": now,
-	})
-	session.Status = models.SessionStatusCancelled
+func (a *App) cancelChatSession(turn *chatNodeCtx, flow *models.ChatbotFlow) {
+	session := turn.session
+	if !a.endChatSession(turn.context(), session, models.SessionStatusCancelled, chatbot.ReasonCancelledByCustomer) {
+		return
+	}
 
 	// The cancellation message is the flow's timeout_message when it has one:
 	// both say "this is over, here is what happens next", and a flow author
 	// who wrote one has already said how they want that phrased.
 	if msg := strings.TrimSpace(flow.TimeoutMessage); msg != "" {
-		if err := a.sendAndSaveTextMessage(account, contact, msg); err != nil {
+		msg = turn.render(msg)
+		if err := a.sendAndSaveTextMessage(turn.account, turn.contact, msg); err != nil {
 			a.Log.Error("send flow cancel message", "flow", flow.ID, "error", err)
 		} else {
 			a.logSessionMessage(session.ID, models.DirectionOutgoing, msg, "cancelled")
 		}
 	}
 
-	a.ClearContactChatbotTracking(session.ContactID)
 	a.Log.Info("Chatbot session cancelled by keyword", "session", session.ID, "flow", flow.ID)
 }
 
@@ -1685,26 +1721,30 @@ func (a *App) cancelChatSession(account *models.WhatsAppAccount, contact *models
 // nothing ever wrote it: an abandoned session stayed active forever, so the
 // customer's next unrelated message resumed a flow they had forgotten about
 // (plan 10, X14).
+//
+// Each account's sessions are timed out by that account's own timeout
+// (COR-21): the settings rows are per account with an organization-wide
+// default, and filtering sessions by organization alone applied whichever row
+// came last — usually the shortest — to every account.
 func (a *App) TimeoutStaleChatSessions(ctx context.Context) error {
-	var settings []models.ChatbotSettings
-	if err := a.DB.WithContext(ctx).Find(&settings).Error; err != nil {
+	scopes, err := a.chatbotSettingsScopes(ctx)
+	if err != nil {
 		return err
 	}
 
-	for i := range settings {
-		s := &settings[i]
-		minutes := s.SessionTimeoutMins
+	for _, sc := range scopes {
+		minutes := sc.settings.SessionTimeoutMins
 		if minutes <= 0 {
 			continue
 		}
 		cutoff := time.Now().Add(-time.Duration(minutes) * time.Minute)
 
 		var stale []models.ChatbotSession
-		if err := a.DB.WithContext(ctx).
+		q := a.DB.WithContext(ctx).
 			Where("organization_id = ? AND status = ? AND last_activity_at < ?",
-				s.OrganizationID, models.SessionStatusActive, cutoff).
-			Limit(500).Find(&stale).Error; err != nil {
-			a.Log.Error("load stale chatbot sessions", "org", s.OrganizationID, "error", err)
+				sc.settings.OrganizationID, models.SessionStatusActive, cutoff)
+		if err := sc.apply(q, "whats_app_account").Limit(500).Find(&stale).Error; err != nil {
+			a.Log.Error("load stale chatbot sessions", "org", sc.settings.OrganizationID, "error", err)
 			continue
 		}
 
@@ -1717,17 +1757,9 @@ func (a *App) TimeoutStaleChatSessions(ctx context.Context) error {
 
 // timeoutChatSession closes one abandoned session and tells the customer.
 func (a *App) timeoutChatSession(ctx context.Context, session *models.ChatbotSession) {
-	now := time.Now()
-	if err := a.DB.WithContext(ctx).Model(session).Updates(map[string]any{
-		"current_step": "",
-		"step_retries": 0,
-		"status":       models.SessionStatusTimeout,
-		"completed_at": now,
-	}).Error; err != nil {
-		a.Log.Error("time out chatbot session", "session", session.ID, "error", err)
+	if !a.endChatSession(ctx, session, models.SessionStatusTimeout, chatbot.ReasonTimeout) {
 		return
 	}
-	a.ClearContactChatbotTracking(session.ContactID)
 
 	if session.CurrentFlowID == nil {
 		return
@@ -1749,6 +1781,9 @@ func (a *App) timeoutChatSession(ctx context.Context, session *models.ChatbotSes
 	if err != nil {
 		return
 	}
+	turn := a.newChatTurn(ctx, account, &contact)
+	turn.session = session
+	msg = turn.render(msg)
 	if err := a.sendAndSaveTextMessage(account, &contact, msg); err != nil {
 		a.Log.Error("send flow timeout message", "session", session.ID, "error", err)
 		return

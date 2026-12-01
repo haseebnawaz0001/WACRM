@@ -232,13 +232,19 @@ func (a *App) CreateWebhook(r *fastglue.Request) error {
 		secret = generateVerifyToken() // Reuse the 32-byte hex generator
 	}
 
+	// Stored encrypted; getWebhooksCached decrypts it for signing.
+	sealed, err := a.sealSecret(secret)
+	if err != nil {
+		a.Log.Error("Failed to encrypt webhook secret", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create webhook", nil, "")
+	}
 	webhook := models.Webhook{
 		OrganizationID: orgID,
 		Name:           req.Name,
 		URL:            req.URL,
 		Events:         req.Events,
 		Headers:        headers,
-		Secret:         secret,
+		Secret:         sealed,
 		IsActive:       true,
 	}
 
@@ -310,7 +316,12 @@ func (a *App) UpdateWebhook(r *fastglue.Request) error {
 
 	// Update secret if provided (empty string clears it)
 	if req.Secret != "" {
-		webhook.Secret = req.Secret
+		sealed, err := a.sealSecret(req.Secret)
+		if err != nil {
+			a.Log.Error("Failed to encrypt webhook secret", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update webhook", nil, "")
+		}
+		webhook.Secret = sealed
 	}
 
 	webhook.IsActive = req.IsActive
@@ -400,6 +411,8 @@ func (a *App) TestWebhook(r *fastglue.Request) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	// The test is signed like a real delivery, with the decrypted secret.
+	webhook.Secret = a.openSecret(webhook.Secret)
 	if _, err := a.sendWebhookRequest(ctx, *webhook, jsonData); err != nil {
 		a.Log.Error("Webhook test failed", "error", err, "webhook_id", webhook.ID)
 		return r.SendErrorEnvelope(fasthttp.StatusBadGateway, "Webhook test failed", nil, "")

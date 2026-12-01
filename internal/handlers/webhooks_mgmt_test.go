@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crypto"
 	"github.com/shridarpatil/whatomate/internal/handlers"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/test/testutil"
@@ -277,7 +278,11 @@ func TestApp_CreateWebhook_Success(t *testing.T) {
 	require.NoError(t, app.DB.Where("id = ?", resp.Data.ID).First(&dbWebhook).Error)
 	assert.Equal(t, "Production Hook", dbWebhook.Name)
 	assert.Equal(t, org.ID, dbWebhook.OrganizationID)
-	assert.Equal(t, "my-secret", dbWebhook.Secret)
+	// Stored encrypted (batch J); it decrypts back to what was sent.
+	assert.True(t, crypto.IsEncrypted(dbWebhook.Secret))
+	plain, err := crypto.Decrypt(dbWebhook.Secret, app.Config.App.EncryptionKey)
+	require.NoError(t, err)
+	assert.Equal(t, "my-secret", plain)
 }
 
 func TestApp_CreateWebhook_MissingName(t *testing.T) {

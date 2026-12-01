@@ -78,24 +78,16 @@ func (a *App) RegisterJobs(s *scheduler.Scheduler) {
 		Timeout:  15 * time.Minute,
 		Run:      a.scanForDuplicates,
 	})
-	// Chatbot session timeouts (plan 10, X14). Runs every minute because the
-	// shortest timeout an organization can configure is one minute, and a
-	// session that times out ten minutes late has already resumed on the
-	// customer's next unrelated message.
+	// Chatbot idle handling (plan 10 X14, plan 03, review DUP-11): session
+	// timeouts, then SLA deadlines and client inactivity, per account. One
+	// job, under the scheduler's leader lock, so three replicas produce one
+	// pass rather than three sets of warnings. Every minute because the
+	// shortest timeout an organization can configure is one minute.
 	s.Register(scheduler.Job{
-		Name:     "chatbot_session_timeout",
+		Name:     "chatbot_idle",
 		Interval: time.Minute,
 		Timeout:  2 * time.Minute,
-		Run:      a.TimeoutStaleChatSessions,
-	})
-	// SLA deadlines (plan 03). Under the scheduler's leader lock, so three
-	// replicas produce one pass rather than three sets of warnings.
-	sla := NewSLAProcessor(a, time.Minute)
-	s.Register(scheduler.Job{
-		Name:     "sla_processor",
-		Interval: time.Minute,
-		Timeout:  2 * time.Minute,
-		Run:      sla.RunOnce,
+		Run:      a.RunChatbotIdle,
 	})
 	// Conversations that quietly ended (plan 10, S5). Independent of the SLA
 	// feature: an organization that does not want response-time alerting still

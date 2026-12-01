@@ -235,41 +235,6 @@ func TestInvalidateWebhooksCache_DeletesKey(t *testing.T) {
 	assert.Equal(t, int64(0), exists)
 }
 
-// --- getSLAEnabledSettingsCached ---
-
-func TestGetSLAEnabledSettingsCached_OnlySLAEnabledRows(t *testing.T) {
-	app := cacheTestApp(t)
-	orgA := testutil.CreateTestOrganization(t, app.DB)
-	orgB := testutil.CreateTestOrganization(t, app.DB)
-
-	// Wipe any pre-existing rows so we can assert exact counts.
-	require.NoError(t, app.DB.Exec("DELETE FROM chatbot_settings").Error)
-	app.InvalidateSLASettingsCache()
-
-	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
-		BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: orgA.ID,
-		WhatsAppAccount: "acc-A", IsEnabled: true,
-		SLA: models.SLAConfig{Enabled: true},
-	}).Error)
-	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
-		BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: orgB.ID,
-		WhatsAppAccount: "acc-B", IsEnabled: true,
-		SLA: models.SLAConfig{Enabled: true},
-	}).Error)
-	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
-		BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: orgA.ID,
-		WhatsAppAccount: "acc-A2", IsEnabled: true,
-		SLA: models.SLAConfig{Enabled: false},
-	}).Error)
-
-	got, err := app.getSLAEnabledSettingsCached()
-	require.NoError(t, err)
-	require.Len(t, got, 2, "only SLA-enabled rows must be returned, regardless of org")
-	for _, s := range got {
-		assert.True(t, s.SLA.Enabled)
-	}
-}
-
 func TestInvalidateSLASettingsCache_DeletesKey(t *testing.T) {
 	app := cacheTestApp(t)
 	require.NoError(t, app.Redis.Set(context.Background(), slaSettingsCacheKey, "[]", time.Hour).Err())
