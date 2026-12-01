@@ -1,23 +1,23 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
+	stdcontext "context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
-
-	"fmt"
 
 	"github.com/dop251/goja"
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/safehttp"
 	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -428,59 +428,46 @@ func (a *App) executeWebhookAction(action models.CustomAction, context map[strin
 		return nil, err
 	}
 
-	// Replace variables in URL
-	// The URL is a template the admin wrote; only the substituted values are
-	// encoded, so a path or query the admin typed still works.
-	url := replaceVariables(config.URL, context, templating.EscapeQuery)
-
-	// Replace variables in headers
-	headers := make(map[string]string)
-	for k, v := range config.Headers {
-		headers[k] = replaceVariables(v, context, templating.EscapeHeader)
-	}
-
-	// Replace variables in body or use default
-	var body string
-	if config.Body != "" {
-		body = replaceVariables(config.Body, context, templating.EscapeJSON)
-	} else {
-		// Default body with all context
-		bodyJSON, _ := json.Marshal(context)
-		body = string(bodyJSON)
-	}
-
-	// Make HTTP request
+	// Through the shared builder (review DUP-07): the URL's values are
+	// query-escaped, headers lose CR/LF and the body's values are JSON-escaped.
+	// A mistyped path is left as written (MissingKeep) so it is visible in the
+	// request rather than silently empty — what this action always did.
 	method := config.Method
 	if method == "" {
 		method = "POST"
 	}
+	rendered := safehttp.Request{
+		Method:  method,
+		URL:     config.URL,
+		Headers: config.Headers,
+		Body:    config.Body,
+		Vars:    context,
+		Missing: templating.MissingKeep,
+	}.Render()
+	if config.Body == "" {
+		// Default body with all context. Marshalled, not rendered: the
+		// context holds customer-chosen text that must not be read as a
+		// template.
+		bodyJSON, _ := json.Marshal(context)
+		rendered.Body = string(bodyJSON)
+	}
 
-	req, err := http.NewRequest(method, url, bytes.NewBufferString(body))
+	// The response is read up to a cap (review SEC-20): an action pointed at a
+	// huge response would otherwise read it all into memory.
+	resp, err := rendered.Do(stdcontext.Background(), a.HTTPClient, safehttp.Options{MaxBody: customActionMaxBody})
 	if err != nil {
 		return nil, err
 	}
-
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := a.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody := resp.Body
 
 	// Parse response
 	var responseData map[string]any
 	_ = json.Unmarshal(respBody, &responseData) // Ignore parse errors for optional response data
 
-	success := resp.StatusCode >= 200 && resp.StatusCode < 300
+	success := resp.OK()
 	message := "Webhook executed successfully"
 	if !success {
-		message = "Webhook returned status " + resp.Status
+		message = fmt.Sprintf("Webhook returned status %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 
 	return &ActionResult{
@@ -550,7 +537,25 @@ func (a *App) executeJavaScriptAction(action models.CustomAction, context map[st
 		return &ActionResult{Success: true, Message: "No code to execute"}, nil
 	}
 
+	// A slot in the bounded pool (review SEC-20). Scripts are user-written,
+	// on a server shared by every tenant: without a bound, a burst of clicks
+	// on a slow script takes every core.
+	select {
+	case jsSlots <- struct{}{}:
+		defer func() { <-jsSlots }()
+	case <-time.After(jsQueueWait):
+		return nil, errJSBusy
+	}
+
 	vm := goja.New()
+	// Unbounded recursion would otherwise grow the goroutine stack until the
+	// process dies.
+	vm.SetMaxCallStackSize(jsMaxCallStack)
+	// `while(true){}` is the whole attack: interrupt the VM when the budget
+	// runs out. goja has no memory limit; the time budget also bounds how
+	// much a script can allocate.
+	timer := time.AfterFunc(jsTimeout, func() { vm.Interrupt("timeout") })
+	defer timer.Stop()
 
 	// Inject context variables (read-only data)
 	if err := vm.Set("context", context); err != nil {
@@ -571,6 +576,10 @@ func (a *App) executeJavaScriptAction(action models.CustomAction, context map[st
 
 	val, err := vm.RunString(wrapped)
 	if err != nil {
+		var interrupted *goja.InterruptedError
+		if errors.As(err, &interrupted) {
+			return nil, fmt.Errorf("%w (%s)", errJSTimeout, jsTimeout)
+		}
 		return nil, fmt.Errorf("javascript execution error: %w", err)
 	}
 
@@ -613,6 +622,27 @@ func (a *App) executeJavaScriptAction(action models.CustomAction, context map[st
 
 	return result, nil
 }
+
+// Limits on custom actions (review SEC-20). Variables so tests can shorten
+// them.
+var (
+	// jsTimeout is how long one script may run.
+	jsTimeout = 3 * time.Second
+	// jsMaxCallStack bounds recursion.
+	jsMaxCallStack = 1024
+	// jsSlots bounds how many scripts run at once across the server.
+	jsSlots = make(chan struct{}, 8)
+	// jsQueueWait is how long a script waits for a slot before giving up.
+	jsQueueWait = 2 * time.Second
+)
+
+// customActionMaxBody caps how much of a webhook action's response is read.
+const customActionMaxBody = 1 << 20
+
+var (
+	errJSTimeout = errors.New("javascript action took too long and was stopped")
+	errJSBusy    = errors.New("too many javascript actions are running; try again")
+)
 
 // replaceVariables replaces {{variable}} placeholders with context values,
 // encoded for the destination.
