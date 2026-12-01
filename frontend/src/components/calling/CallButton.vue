@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Phone, Loader2, Clock, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   contactId: string
@@ -26,7 +27,7 @@ onMounted(async () => {
   if (permission.value) return // already known
   try {
     const resp = await outgoingCallsService.getPermission(props.contactId, props.whatsappAccount)
-    const perm = (resp.data as any).data ?? resp.data
+    const perm = unwrapResponse<{ status?: string; expires_at?: string }>(resp)
     if (perm.status === 'temporary' || perm.status === 'permanent') {
       store.callPermissions.set(props.contactId, {
         status: 'accepted',
@@ -65,7 +66,7 @@ async function handleCall() {
     let hasPermission = false
     try {
       const resp = await outgoingCallsService.getPermission(props.contactId, props.whatsappAccount)
-      const perm = (resp.data as any).data ?? resp.data
+      const perm = unwrapResponse<{ status?: string; expires_at?: string }>(resp)
       hasPermission = perm.status === 'temporary' || perm.status === 'permanent'
       if (hasPermission) {
         store.callPermissions.set(props.contactId, {

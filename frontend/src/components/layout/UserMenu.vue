@@ -28,6 +28,8 @@ import { toast } from 'vue-sonner'
 import { getInitials, getAvatarColor } from '@/lib/utils'
 import ThemeSwitcher from './ThemeSwitcher.vue'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
+import type { AgentTransfer } from '@/stores/transfers'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 
@@ -52,7 +54,7 @@ const handleAvailabilityChange = async (checked: boolean) => {
     isCheckingTransfers.value = true
     try {
       const response = await chatbotService.listTransfers({ status: 'active' })
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ transfers?: AgentTransfer[] }>(response)
       const transfers = data.transfers || []
       const userId = authStore.user?.id
       const myActiveTransfers = transfers.filter((t: any) => t.agent_id === userId)
@@ -81,7 +83,7 @@ const setAvailability = async (checked: boolean) => {
   isUpdatingAvailability.value = true
   try {
     const response = await usersService.updateAvailability(checked)
-    const data = response.data.data
+    const data = unwrapResponse<{ break_started_at?: string | null; transfers_to_queue?: number }>(response)
     authStore.setAvailability(checked, data.break_started_at)
 
     if (checked) {

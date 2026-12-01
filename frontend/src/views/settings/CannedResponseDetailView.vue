@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { validateWhatsAppButtons } from '@/lib/whatsappButtons'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
@@ -90,7 +90,7 @@ async function loadResponse() {
   isNotFound.value = false
   try {
     const res = await cannedResponsesService.get(responseId.value)
-    const data = (res.data as any).data || res.data
+    const data = unwrapResponse<CannedResponse>(res)
     response.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -143,7 +143,7 @@ async function save() {
         buttons: form.value.buttons,
       })
       toast.success(t('common.createdSuccess', { resource: t('resources.CannedResponse') }))
-      const created = (res.data as any).data || res.data
+      const created = unwrapResponse<CannedResponse>(res)
       // Set the response locally so the (reused) component switches to edit
       // mode without re-fetching. responseId watcher below guards against a
       // duplicate load when the route param flips from "new" to the new UUID.

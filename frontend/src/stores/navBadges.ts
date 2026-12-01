@@ -13,7 +13,8 @@
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { inboxService, tasksService } from '@/services/api'
+import { inboxService, tasksService, type InboxCounts } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 import { useAuthStore } from '@/stores/auth'
 import type { NavBadgeKey } from '@/components/layout/navigation'
 
@@ -37,8 +38,7 @@ export const useNavBadgesStore = defineStore('navBadges', () => {
 
     if (auth.hasPermission('chat', 'read')) {
       try {
-        const { data } = await inboxService.counts()
-        const counts = (data as any)?.data ?? data
+        const counts = unwrapResponse<Partial<InboxCounts> | null>(await inboxService.counts())
         inboxUnread.value = Number(counts?.mine ?? 0)
       } catch {
         // leave the last known value rather than flashing zero
@@ -47,8 +47,9 @@ export const useNavBadgesStore = defineStore('navBadges', () => {
 
     if (auth.hasPermission('tasks', 'read')) {
       try {
-        const { data } = await tasksService.list({ view: 'mine', status: 'open', limit: 1 })
-        const payload = (data as any)?.data ?? data
+        const payload = unwrapResponse<{ due_count?: number; total?: number } | null>(
+          await tasksService.list({ view: 'mine', status: 'open', limit: 1 }),
+        )
         // Overdue plus due today is what a person can act on now; the rest is
         // a plan, not a prompt.
         tasksDue.value = Number(payload?.due_count ?? payload?.total ?? 0)

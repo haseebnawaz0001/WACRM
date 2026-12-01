@@ -26,6 +26,7 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { formatDateTime, formatMoney } from '@/composables/useFormatters'
 import { ExternalLink, Trash2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{ deal: Deal; pipeline: Pipeline | null }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
@@ -66,8 +67,7 @@ function duration(seconds: number): string {
 
 async function loadHistory() {
   try {
-    const { data: envelope } = await dealsService.history(props.deal.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ history?: DealHistoryEntry[] }>(await dealsService.history(props.deal.id))
     history.value = data.history || []
   } catch {
     history.value = []
@@ -76,8 +76,7 @@ async function loadHistory() {
 
 async function loadOwners() {
   try {
-    const { data: envelope } = await usersService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<any>(await usersService.list())
     // full_name, which is what the users endpoint returns. It has never had a
     // `name`, so this fell through to the email every time and the owner picker
     // read "lena.fischer@demo.whatomate.local" where the rest of the product
@@ -95,7 +94,7 @@ async function loadOwners() {
 async function save() {
   isSaving.value = true
   try {
-    const { data: envelope } = await dealsService.update(props.deal.id, {
+    const response = await dealsService.update(props.deal.id, {
       title: draft.value.title,
       value: Number(draft.value.value) || 0,
       owner_id: draft.value.owner_id || '',
@@ -103,7 +102,7 @@ async function save() {
       clear_close_date: !draft.value.expected_close_date,
       lost_reason: draft.value.lost_reason
     })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ deal: Deal }>(response)
     draft.value = { ...data.deal }
     toast.success(t('common.savedSuccess'))
     emit('changed')
@@ -116,8 +115,7 @@ async function save() {
 
 async function moveTo(stageId: string) {
   try {
-    const { data: envelope } = await dealsService.move(props.deal.id, { stage_id: stageId })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ deal: Deal }>(await dealsService.move(props.deal.id, { stage_id: stageId }))
     draft.value = { ...data.deal }
     await loadHistory()
     emit('changed')

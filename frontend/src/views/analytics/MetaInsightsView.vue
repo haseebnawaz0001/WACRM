@@ -61,6 +61,7 @@ import { Line, Bar, barLineOptions } from '@/lib/charts'
 import { toast } from 'vue-sonner'
 import { useDateRange } from '@/composables/useDateRange'
 import { formatDate, formatTime, formatMoney, formatNumber, formatDuration } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 
 const { t } = useI18n()
@@ -123,7 +124,7 @@ const selectedAccountName = computed(() => {
 const fetchAccounts = async () => {
   try {
     const response = await metaAnalyticsService.getAccounts()
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ accounts?: MetaAnalyticsAccount[] }>(response)
     accounts.value = data.accounts || []
   } catch (error) {
     console.error('Failed to load accounts:', error)
@@ -160,7 +161,7 @@ const fetchAnalytics = async () => {
       analyticsData.value = []
       return
     }
-    const data = envelope?.data || envelope
+    const data = unwrapResponse<{ accounts?: MetaAnalyticsResponse[]; cached?: boolean }>(response)
     analyticsData.value = data.accounts || []
     isCached.value = data.cached || false
   } catch (err: any) {

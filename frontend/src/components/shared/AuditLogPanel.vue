@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { History, Plus, Pencil, Trash2, Loader2, ChevronDown } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   resourceType: string
@@ -39,7 +40,7 @@ async function loadLogs(append = false) {
       page: page.value,
       limit,
     })
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ audit_logs?: AuditLogEntry[]; total?: number }>(response)
     const entries = data.audit_logs || []
     if (append) {
       logs.value.push(...entries)

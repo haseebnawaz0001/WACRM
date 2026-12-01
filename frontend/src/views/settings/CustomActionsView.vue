@@ -16,7 +16,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, ConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Zap, Loader2, Globe, Webhook, Code, Ticket, User, BarChart, Link, Phone, Mail, FileText, ExternalLink } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -75,8 +75,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: CustomAction[] = data.custom_actions || []
+    const data = unwrapResponse<{ custom_actions?: CustomAction[]; total?: number }>(response)
+    const items = data.custom_actions || []
     return { items, total: data.total ?? items.length }
   },
   onError: (e) => toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.customActions') })))

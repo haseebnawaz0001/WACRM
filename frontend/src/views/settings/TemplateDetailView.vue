@@ -47,38 +47,9 @@ import {
   ChevronDown,
   Info,
 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel } from '@/lib/utils'
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  phone_id: string
-}
-
-interface Template {
-  id: string
-  whatsapp_account: string
-  meta_template_id: string
-  name: string
-  display_name: string
-  language: string
-  category: string
-  status: string
-  header_type: string
-  header_content: string
-  body_content: string
-  footer_content: string
-  buttons: any[]
-  sample_values: any[]
-  add_security_recommendation: boolean
-  code_expiration_minutes: number
-  created_by_name: string
-  updated_by_name: string
-  created_at: string
-  updated_at: string
-  quality_rating?: string
-}
+import type { WhatsAppAccount, Template } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -375,7 +346,7 @@ async function loadTemplate() {
   isNotFound.value = false
   try {
     const response = await templatesService.get(templateId.value)
-    const data = (response.data as any).data
+    const data = unwrapResponse<Template>(response)
     template.value = data
     syncForm()
     isDetailsOpen.value = false
@@ -390,7 +361,7 @@ async function loadTemplate() {
 async function loadAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = (response.data as any).data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccount[] } | null>(response)?.accounts || []
   } catch (err) {
     console.error('Failed to load accounts:', err)
   }
@@ -518,7 +489,7 @@ async function save() {
 
     if (isNew.value) {
       const response = await api.post('/templates', payload)
-      const created = (response.data as any).data
+      const created = unwrapResponse<Template>(response)
       hasChanges.value = false
       toast.success(t('templates.created', 'Template created'))
       router.replace(`/templates/${created.id}`)
@@ -568,7 +539,7 @@ async function uploadHeaderMedia() {
   headerMediaUploading.value = true
   try {
     const response = await templatesService.uploadMedia(form.value.whatsapp_account, headerMediaFile.value)
-    const data = (response.data as any).data
+    const data = unwrapResponse<{ handle: string }>(response)
     headerMediaHandle.value = data.handle
     form.value.header_content = data.handle
     toast.success(t('templates.mediaUploadedSuccess', 'Media uploaded successfully'))
@@ -602,7 +573,7 @@ async function confirmPublish() {
   isPublishing.value = true
   try {
     const response = await api.post(`/templates/${template.value.id}/publish`)
-    toast.success((response.data as any).data?.message || t('templates.publishSuccess', 'Template published'))
+    toast.success(unwrapResponse<{ message?: string } | null>(response)?.message || t('templates.publishSuccess', 'Template published'))
     publishDialogOpen.value = false
     await loadTemplate()
   } catch (err) {
@@ -635,8 +606,8 @@ const previewHeader = computed(() => replaceVariablesWithSamples(form.value.head
 async function loadFlows() {
   try {
     const response = await flowsService.list({ limit: 100 })
-    const data = (response.data as any).data || response.data
-    whatsappFlows.value = (data.flows || []).filter((f: any) => f.status === 'PUBLISHED')
+    const data = unwrapResponse<{ flows?: any[] }>(response)
+    whatsappFlows.value = (data.flows || []).filter((f) => f.status === 'PUBLISHED')
   } catch {
     // non-critical
   }

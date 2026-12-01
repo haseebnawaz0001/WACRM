@@ -32,6 +32,7 @@ import {
 import { Line, Bar, Doughnut, chartColors, barLineOptions, pieOptions } from '@/lib/charts'
 import { useDateRange } from '@/composables/useDateRange'
 import { formatDate } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 interface AgentAnalyticsSummary {
   total_transfers_handled: number
@@ -140,8 +141,7 @@ const fetchAnalytics = async () => {
       params.agent_id = selectedAgentId.value
     }
     const response = await agentAnalyticsService.getSummary(params)
-    const data = response.data.data || response.data
-    analytics.value = data
+    analytics.value = unwrapResponse<AgentAnalyticsResponse>(response)
   } catch (err) {
     console.error('Failed to load agent analytics:', err)
     error.value = t('agentAnalytics.errorLoadingAnalytics')

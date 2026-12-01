@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { chatbotService } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export interface AgentTransfer {
   id: string
@@ -113,7 +114,7 @@ export const useTransfersStore = defineStore('transfers', () => {
     isLoading.value = true
     try {
       const response = await chatbotService.listTransfers(params)
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ transfers?: AgentTransfer[]; general_queue_count?: number; team_queue_counts?: Record<string, number>; total_count?: number; offset?: number }>(response)
 
       if (params?.append && params.offset) {
         // Append for pagination
@@ -142,7 +143,7 @@ export const useTransfersStore = defineStore('transfers', () => {
         offset: params?.offset ?? 0,
         include: 'contact,agent,team,resumed_by' // Skip transferred_by for history
       })
-      const data = response.data.data || response.data
+      const data = unwrapResponse<{ transfers?: AgentTransfer[]; general_queue_count?: number; team_queue_counts?: Record<string, number>; total_count?: number; offset?: number }>(response)
 
       if (params?.append && params.offset) {
         historyTransfers.value = [...historyTransfers.value, ...(data.transfers || [])]

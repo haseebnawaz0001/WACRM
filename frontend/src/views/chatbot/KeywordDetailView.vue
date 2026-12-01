@@ -41,7 +41,7 @@ import {
   Save,
   Plus,
 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { automationsService } from '@/services/api'
 import CrmActionList from '@/components/crmactions/CrmActionList.vue'
 import type { CrmActionSpec } from '@/components/crmactions/schema'
@@ -94,7 +94,8 @@ async function loadKeyword() {
   isNotFound.value = false
   try {
     const response = await chatbotService.getKeyword(keywordId.value)
-    const data = (response.data as any).data?.rule || (response.data as any).data || response.data
+    const payload = unwrapResponse<Record<string, any> & { rule?: Record<string, any> }>(response)
+    const data = payload?.rule || payload
     keyword.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -175,7 +176,8 @@ async function save() {
 
     if (isNew.value) {
       const response = await chatbotService.createKeyword(data)
-      const created = (response.data as any).data?.rule || (response.data as any).data || response.data
+      const body = unwrapResponse<{ id: string; rule?: { id: string } }>(response)
+      const created = body?.rule || body
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.KeywordRule', 'Keyword Rule') }))
       router.replace(`/chatbot/keywords/${created.id}`)
@@ -217,8 +219,8 @@ const availableActionTypes = ref<string[]>([])
 
 onMounted(async () => {
   automationsService.catalog()
-    .then(({ data }) => {
-      availableActionTypes.value = ((data as any)?.data ?? data)?.actions || []
+    .then((response) => {
+      availableActionTypes.value = unwrapResponse<{ actions?: string[] } | null>(response)?.actions || []
     })
     .catch(() => { availableActionTypes.value = [] })
 

@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Pencil
 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 interface Props {
   open: boolean
@@ -100,7 +101,7 @@ async function fetchProfile() {
   isLoading.value = true
   try {
     const response = await api.get(`/accounts/${props.accountId}/business_profile`)
-    const data = response.data.data
+    const data = unwrapResponse<Partial<BusinessProfile>>(response)
 
     // Fill the form, ensure arrays have data
     profile.value = {

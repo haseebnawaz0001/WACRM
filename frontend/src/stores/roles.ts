@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { rolesService, permissionsService, type Role, type Permission } from '@/services/api'
 import { RESOURCE_LABELS } from '@/lib/constants'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export interface CreateRoleData {
   name: string
@@ -86,7 +87,7 @@ export const useRolesStore = defineStore('roles', () => {
     error.value = null
     try {
       const response = await rolesService.list(params)
-      const data = (response.data as any).data || response.data
+      const data = unwrapResponse<Partial<FetchRolesResponse>>(response)
       roles.value = data.roles || []
       return {
         roles: data.roles || [],
@@ -107,7 +108,7 @@ export const useRolesStore = defineStore('roles', () => {
     error.value = null
     try {
       const response = await rolesService.get(id)
-      const data = (response.data as any).data || response.data
+      const data = unwrapResponse<Role>(response)
       return data
     } catch (err: any) {
       error.value = err.response?.data?.message || 'Failed to fetch role'
@@ -120,7 +121,7 @@ export const useRolesStore = defineStore('roles', () => {
   async function fetchPermissions(): Promise<void> {
     try {
       const response = await permissionsService.list()
-      permissions.value = (response.data as any).data?.permissions || response.data?.permissions || []
+      permissions.value = unwrapResponse<{ permissions?: Permission[] }>(response)?.permissions || []
     } catch (err: any) {
       error.value = err.response?.data?.message || 'Failed to fetch permissions'
       throw err
@@ -132,7 +133,7 @@ export const useRolesStore = defineStore('roles', () => {
     error.value = null
     try {
       const response = await rolesService.create(data)
-      const newRole = (response.data as any).data || response.data
+      const newRole = unwrapResponse<Role>(response)
       roles.value.unshift(newRole)
       return newRole
     } catch (err: any) {
@@ -148,7 +149,7 @@ export const useRolesStore = defineStore('roles', () => {
     error.value = null
     try {
       const response = await rolesService.update(id, data)
-      const updatedRole = (response.data as any).data || response.data
+      const updatedRole = unwrapResponse<Role>(response)
       const index = roles.value.findIndex(r => r.id === id)
       if (index !== -1) {
         roles.value[index] = updatedRole

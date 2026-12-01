@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/shared'
 import { duplicatesService, type DuplicateCandidate } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{ contactId?: string | null }>()
 const emit = defineEmits<{ merged: [survivorId: string] }>()
@@ -51,8 +52,7 @@ async function load() {
   if (!props.contactId || !auth.hasPermission('contacts', 'write')) return
 
   try {
-    const { data } = await duplicatesService.list(50)
-    const rows = (data as any)?.data?.candidates ?? (data as any)?.candidates ?? []
+    const rows = unwrapResponse<{ candidates?: DuplicateCandidate[] } | null>(await duplicatesService.list(50))?.candidates ?? []
     candidate.value =
       rows.find(
         (c: DuplicateCandidate) =>

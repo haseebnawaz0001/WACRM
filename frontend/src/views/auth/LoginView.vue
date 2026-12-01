@@ -10,13 +10,10 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'vue-sonner'
 import { MessageSquare, Loader2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
+import type { SSOProvider } from '@/types'
 
 const { t } = useI18n()
-
-interface SSOProvider {
-  provider: string
-  name: string
-}
 
 const router = useRouter()
 const route = useRoute()
@@ -61,7 +58,7 @@ onMounted(async () => {
   // Fetch enabled SSO providers
   try {
     const response = await api.get('/auth/sso/providers', { params: ssoOrg.value ? { org: ssoOrg.value } : undefined })
-    ssoProviders.value = response.data.data || []
+    ssoProviders.value = unwrapResponse<SSOProvider[] | null>(response) || []
   } catch {
     ssoProviders.value = []
   }

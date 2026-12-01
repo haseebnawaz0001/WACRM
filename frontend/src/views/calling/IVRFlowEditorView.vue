@@ -6,7 +6,7 @@ import { useVueFlow, MarkerType, type NodeMouseEvent, type Edge, type EdgeMouseE
 import FlowCanvas from '@/components/shared/FlowCanvas.vue'
 import { useCallingStore } from '@/stores/calling'
 import { useTeamsStore } from '@/stores/teams'
-import { ivrFlowsService, type IVRNode, type IVREdge, type IVRFlowData, type IVRNodeType } from '@/services/api'
+import { ivrFlowsService, type IVRFlow, type IVRNode, type IVREdge, type IVRFlowData, type IVRNodeType } from '@/services/api'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Save, Workflow, Volume2, Grid3X3, Hash, Globe, Users, ExternalLink, Clock, PhoneOff, UserCheck } from 'lucide-vue-next'
@@ -29,6 +29,7 @@ import GotoFlowNode from '@/components/calling/nodes/GotoFlowNode.vue'
 import TimingNode from '@/components/calling/nodes/TimingNode.vue'
 import CRMConditionNode from '@/components/calling/nodes/CRMConditionNode.vue'
 import HangupNode from '@/components/calling/nodes/HangupNode.vue'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -390,7 +391,7 @@ async function loadFlow() {
   try {
     await Promise.all([callingStore.fetchIVRFlows(), teamsStore.fetchTeams()])
     const res = await ivrFlowsService.get(flowId.value)
-    const flow = (res.data as any)?.data || res.data
+    const flow = unwrapResponse<IVRFlow & { created_by?: { full_name?: string }; updated_by?: { full_name?: string } }>(res)
     flowName.value = flow.name
     isActive.value = flow.is_active
     isCallStart.value = flow.is_call_start

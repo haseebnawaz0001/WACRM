@@ -24,6 +24,7 @@ import WidgetBuilder from '@/components/dashboard/WidgetBuilder.vue'
 import LegacyWidgetDialog from '@/components/dashboard/LegacyWidgetDialog.vue'
 import { useDateRange } from '@/composables/useDateRange'
 import { useAppToast } from '@/composables/useAppToast'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { success, error: showError } = useAppToast()
 const { t } = useI18n()
@@ -220,7 +221,7 @@ watch(isDragMode, (newVal, oldVal) => {
 const fetchWidgets = async () => {
   try {
     const response = await widgetsService.list()
-    widgets.value = (response.data as any).data?.widgets || []
+    widgets.value = unwrapResponse<{ widgets?: DashboardWidget[] } | null>(response)?.widgets || []
   } catch (error) {
     // A failure used to go to the console and nothing else, so a dashboard that
     // could not load looked exactly like a dashboard with nothing on it: a
@@ -238,7 +239,7 @@ const fetchWidgetData = async () => {
   try {
     const { from, to } = dateRange.value
     const response = await widgetsService.getAllData({ from, to })
-    widgetData.value = (response.data as any).data?.data || {}
+    widgetData.value = unwrapResponse<{ data?: Record<string, WidgetData> } | null>(response)?.data || {}
   } catch (error) {
     console.error('Failed to load widget data:', error)
     widgetData.value = {}

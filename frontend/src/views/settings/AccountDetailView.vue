@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel, getVerificationBadgeClass, getVerificationStatusLabel, formatLimitTier } from '@/lib/utils'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
@@ -46,36 +46,7 @@ import {
   Check,
   X,
 } from 'lucide-vue-next'
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  app_id: string
-  phone_id: string
-  business_id: string
-  webhook_verify_token: string
-  api_version: string
-  is_default_incoming: boolean
-  is_default_outgoing: boolean
-  auto_read_receipt: boolean
-  // The API returns this (AccountResponse.business_calling_enabled) and the
-  // edit form reads it; it was simply missing from the local type.
-  business_calling_enabled: boolean
-  status: string
-  has_access_token: boolean
-  has_app_secret: boolean
-  // True when neither this account nor the server has an app secret, so the
-  // server refuses this number's incoming webhooks.
-  inbound_blocked?: boolean
-  phone_number?: string
-  display_name?: string
-  created_by_id?: string
-  created_by_name?: string
-  updated_by_id?: string
-  updated_by_name?: string
-  created_at: string
-  updated_at: string
-}
+import type { WhatsAppAccount } from '@/types'
 
 interface TestResult {
   success: boolean
@@ -145,7 +116,7 @@ async function loadAccount() {
   isNotFound.value = false
   try {
     const response = await api.get(`/accounts/${accountId.value}`)
-    const data = response.data.data || response.data
+    const data = unwrapResponse<WhatsAppAccount>(response)
     account.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -192,7 +163,7 @@ async function save() {
 
     if (isNew.value) {
       const response = await api.post('/accounts', payload)
-      const created = response.data.data || response.data
+      const created = unwrapResponse<WhatsAppAccount>(response)
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.Account') }))
       router.replace(`/settings/accounts/${created.id}`)
@@ -226,7 +197,7 @@ async function testConnection() {
   testingConnection.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/test`)
-    testResult.value = response.data.data
+    testResult.value = unwrapResponse<TestResult>(response)
     if (testResult.value?.success) {
       toast.success(t('accounts.connectionSuccess', 'Connection successful'))
     } else {
@@ -245,7 +216,7 @@ async function subscribeApp() {
   subscribing.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/subscribe`)
-    if (response.data.data?.success) {
+    if (unwrapResponse<{ success?: boolean } | null>(response)?.success) {
       toast.success(t('accounts.subscribeSuccess', 'Subscribed successfully'))
     } else {
       toast.error(t('accounts.subscribeFailed', 'Subscribe failed'))

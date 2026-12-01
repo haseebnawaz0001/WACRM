@@ -24,6 +24,7 @@ import { Bot, Loader2, Brain, X, Clock, AlertTriangle, UserPlus, MessageSquare, 
 import { chatbotService } from '@/services/api'
 import { useUsersStore } from '@/stores/users'
 import { useAuthStore } from '@/stores/auth'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const usersStore = useUsersStore()
@@ -204,7 +205,7 @@ onMounted(async () => {
       .map((u) => ({ id: u.id, full_name: u.full_name }))
 
     // Chatbot settings
-    const chatbotData = chatbotResponse.data.data || chatbotResponse.data
+    const chatbotData = unwrapResponse<{ settings?: Record<string, any> }>(chatbotResponse)
     if (chatbotData.settings) {
       const loadedHours = chatbotData.settings.business_hours || []
       const mergedHours = defaultBusinessHours.map(defaultDay => {

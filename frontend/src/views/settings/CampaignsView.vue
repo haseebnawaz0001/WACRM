@@ -17,7 +17,7 @@ import { campaignsService } from '@/services/api'
 import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, DateRangePicker, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import {
   Plus,
   Pencil,
@@ -32,29 +32,9 @@ import {
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 import { useDateRange } from '@/composables/useDateRange'
+import type { Campaign } from '@/types'
 
 const { t } = useI18n()
-
-interface Campaign {
-  id: string
-  name: string
-  template_name: string
-  template_id?: string
-  whatsapp_account?: string
-  header_media_id?: string
-  header_media_filename?: string
-  header_media_mime_type?: string
-  status: 'draft' | 'scheduled' | 'running' | 'paused' | 'completed' | 'failed' | 'queued' | 'processing' | 'cancelled'
-  total_recipients: number
-  sent_count: number
-  delivered_count: number
-  read_count: number
-  failed_count: number
-  scheduled_at?: string
-  started_at?: string
-  completed_at?: string
-  created_at: string
-}
 
 const columns = computed<Column<Campaign>[]>(() => [
   { key: 'name', label: t('campaigns.campaign'), sortable: true },
@@ -92,8 +72,8 @@ const {
     if (q.search) params.search = q.search
     const response = await campaignsService.list(params)
     // API returns: { status: "success", data: { campaigns: [...], total: N } }
-    const data = response.data.data || response.data
-    const items: Campaign[] = data.campaigns || []
+    const data = unwrapResponse<{ campaigns?: Campaign[]; total?: number }>(response)
+    const items = data.campaigns || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to fetch campaigns:', err),

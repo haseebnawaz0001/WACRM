@@ -17,7 +17,7 @@ import IVRPathTree from '@/components/calling/IVRPathTree.vue'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 import { formatDuration, formatDate as formatInZone } from '@/composables/useFormatters'
 
@@ -55,10 +55,10 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = response.data as any
+    const data = unwrapResponse<{ call_logs?: CallLog[]; total?: number } | null>(response)
     return {
-      items: data.data?.call_logs ?? data.call_logs ?? [],
-      total: data.data?.total ?? data.total ?? 0
+      items: data?.call_logs ?? [],
+      total: data?.total ?? 0
     }
   }
 })
@@ -161,7 +161,7 @@ async function viewDetail(log: CallLog) {
   // Fetch full call log detail (includes transfers)
   try {
     const res = await callLogsService.get(log.id)
-    const data = (res.data as any).data ?? res.data
+    const data = unwrapResponse<{ call_log?: CallLog; transfers?: CallTransfer[] }>(res)
     if (data.call_log) {
       selectedLog.value = data.call_log
     }
@@ -177,7 +177,7 @@ async function viewDetail(log: CallLog) {
     recordingLoading.value = true
     callLogsService.getRecordingURL(log.id)
       .then(res => {
-        const data = (res.data as any).data ?? res.data
+        const data = unwrapResponse<{ url: string }>(res)
         recordingURL.value = data.url
       })
       .catch(() => {
@@ -270,15 +270,13 @@ function statusIcon(status: string) {
 onMounted(async () => {
   try {
     const res = await accountsService.list()
-    const data = res.data as any
-    accounts.value = data.data?.accounts ?? data.accounts ?? []
+    accounts.value = unwrapResponse<{ accounts?: { name: string }[] } | null>(res)?.accounts ?? []
   } catch {
     // Ignore
   }
   try {
     const res = await ivrFlowsService.list()
-    const data = res.data as any
-    ivrFlows.value = data.data?.ivr_flows ?? data.ivr_flows ?? []
+    ivrFlows.value = unwrapResponse<{ ivr_flows?: IVRFlow[] } | null>(res)?.ivr_flows ?? []
   } catch {
     // Ignore
   }

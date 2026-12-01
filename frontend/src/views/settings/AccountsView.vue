@@ -12,7 +12,7 @@ import { api } from '@/services/api'
 import { useOrganizationsStore } from '@/stores/organizations'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import {
   Plus,
@@ -25,6 +25,7 @@ import {
   Smartphone,
   Network
 } from 'lucide-vue-next'
+import type { WhatsAppAccount } from '@/types'
 
 declare global {
   interface Window {
@@ -35,21 +36,6 @@ declare global {
 const { t } = useI18n()
 const organizationsStore = useOrganizationsStore()
 const authStore = useAuthStore()
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  app_id: string
-  phone_id: string
-  business_id: string
-  api_version: string
-  is_default_incoming: boolean
-  is_default_outgoing: boolean
-  status: string
-  has_access_token: boolean
-  has_app_secret: boolean
-  created_at: string
-}
 
 const accounts = ref<WhatsAppAccount[]>([])
 const isLoading = ref(true)
@@ -93,7 +79,7 @@ async function fetchAccounts() {
   fetchError.value = false
   try {
     const response = await api.get('/accounts')
-    accounts.value = response.data.data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccount[] } | null>(response)?.accounts || []
   } catch {
     fetchError.value = true
     toast.error(t('common.failedLoad', { resource: t('resources.accounts') }))
@@ -105,10 +91,11 @@ async function fetchAccounts() {
 async function fetchWhatsAppConfig() {
   try {
     const response = await api.get('/embedded-signup/config')
+    const config = unwrapResponse<{ whatsapp_app_id: string; whatsapp_config_id: string; whatsapp_api_version?: string }>(response)
     whatsappConfig.value = {
-      app_id: response.data.data.whatsapp_app_id,
-      config_id: response.data.data.whatsapp_config_id,
-      api_version: response.data.data.whatsapp_api_version || 'v21.0'
+      app_id: config.whatsapp_app_id,
+      config_id: config.whatsapp_config_id,
+      api_version: config.whatsapp_api_version || 'v21.0'
     }
     if (whatsappConfig.value.app_id && whatsappConfig.value.config_id) {
       loadFacebookSDK()
@@ -205,8 +192,7 @@ async function exchangeCodeForToken(code: string, phoneNumberId: string, wabaId:
       waba_id: wabaId
     })
 
-    const account = response.data.data.account
-    const pin = response.data.data.pin
+    const { account, pin } = unwrapResponse<{ account: WhatsAppAccount; pin?: string }>(response)
 
     if (account.status === 'pending_registration') {
       toast.warning(t('accounts.createdNeedsRegistration'))

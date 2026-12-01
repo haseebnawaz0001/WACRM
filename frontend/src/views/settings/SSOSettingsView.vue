@@ -16,24 +16,12 @@ import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { toast } from 'vue-sonner'
 import { ShieldCheck, Settings2, ExternalLink, Info, Copy, Check, Loader2 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useAuthStore } from '@/stores/auth'
 import { useOrganizationsStore } from '@/stores/organizations'
+import type { SSOProvider } from '@/types'
 
 const { t } = useI18n()
-
-interface SSOProvider {
-  provider: string
-  client_id: string
-  has_secret: boolean
-  is_enabled: boolean
-  allow_auto_create: boolean
-  default_role: string
-  allowed_domains: string
-  auth_url?: string
-  token_url?: string
-  user_info_url?: string
-}
 
 interface ProviderConfig {
   name: string
@@ -168,7 +156,7 @@ async function fetchProviders() {
   fetchError.value = false
   try {
     const response = await api.get('/settings/sso')
-    providers.value = response.data.data || []
+    providers.value = unwrapResponse<SSOProvider[] | null>(response) || []
   } catch (error) {
     fetchError.value = true
     toast.error(getErrorMessage(error, t('common.failedLoad', { resource: t('resources.ssoProviders') })))

@@ -10,22 +10,13 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Key } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
+import type { APIKey } from '@/types'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-
-interface APIKey {
-  id: string
-  name: string
-  key_prefix: string
-  last_used_at: string | null
-  expires_at: string | null
-  is_active: boolean
-  created_at: string
-}
 
 const isDeleting = ref(false)
 
@@ -46,8 +37,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: APIKey[] = data.api_keys || []
+    const data = unwrapResponse<{ api_keys?: APIKey[]; total?: number }>(response)
+    const items = data.api_keys || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.apiKeys') }))),

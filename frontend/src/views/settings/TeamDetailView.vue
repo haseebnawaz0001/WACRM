@@ -47,6 +47,7 @@ import {
   UserMinus,
   Shield,
 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -105,7 +106,7 @@ async function loadTeam() {
   isNotFound.value = false
   try {
     const response = await teamsService.get(teamId.value)
-    const data = (response.data as any).data?.team || response.data?.team
+    const data = unwrapResponse<{ team: Team & { members?: TeamMember[] } }>(response)?.team
     team.value = data
     members.value = data.members || []
     syncForm()

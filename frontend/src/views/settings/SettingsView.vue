@@ -17,6 +17,8 @@ import { toast } from 'vue-sonner'
 import { Settings, Bell, Loader2, Globe, Phone, Upload, Play, Pause, Music, Inbox } from 'lucide-vue-next'
 import { usersService, organizationService } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import type { User } from '@/stores/auth'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 
@@ -155,7 +157,7 @@ onMounted(async () => {
     ])
 
     // Organization settings
-    const orgData = orgResponse.data.data || orgResponse.data
+    const orgData = unwrapResponse<{ name?: string; settings?: Record<string, any> }>(orgResponse)
     if (orgData) {
       generalSettings.value = {
         organization_name: orgData.name || 'My Organization',
@@ -186,7 +188,7 @@ onMounted(async () => {
     }
 
     // User notification settings
-    const user = userResponse.data.data || userResponse.data
+    const user = unwrapResponse<User>(userResponse)
     if (user.settings) {
       notificationSettings.value = {
         email_notifications: user.settings.email_notifications ?? true,
@@ -226,7 +228,7 @@ async function saveGeneralSettings() {
     generalSettings.value.meta_app_secret = ''
     // Refresh organization settings to update has_meta_app_secret status
     const orgResponse = await organizationService.getSettings()
-    const orgData = orgResponse.data.data || orgResponse.data
+    const orgData = unwrapResponse<{ settings?: Record<string, any> }>(orgResponse)
     if (orgData) {
       generalSettings.value.has_meta_app_secret = orgData.settings?.has_meta_app_secret || false
     }
@@ -288,7 +290,7 @@ async function uploadAudio(type: 'hold_music' | 'ringback', event: Event) {
 
   try {
     const response = await organizationService.uploadOrgAudio(file, type)
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ filename: string }>(response)
     if (isHold) callingSettings.value.hold_music_file = data.filename
     else callingSettings.value.ringback_file = data.filename
     toast.success(t('settings.audioUploaded'))

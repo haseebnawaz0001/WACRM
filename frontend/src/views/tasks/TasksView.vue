@@ -35,6 +35,7 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { ListChecks, Plus, Check, X } from 'lucide-vue-next'
 import { formatDate, formatTime, dayKey } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -55,8 +56,9 @@ const canWrite = computed(() => authStore.hasPermission('tasks', 'write'))
 
 async function fetchTasks() {
   try {
-    const { data: envelope } = await tasksService.list({ view: view.value, status: status.value, limit: 100 })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ tasks?: Task[] }>(
+      await tasksService.list({ view: view.value, status: status.value, limit: 100 }),
+    )
     tasks.value = data.tasks || []
     fetchError.value = false
   } catch {
@@ -70,8 +72,7 @@ watch([view, status], fetchTasks)
 
 async function fetchTypes() {
   try {
-    const { data: envelope } = await tasksService.types()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ task_types?: TaskType[] }>(await tasksService.types())
     types.value = data.task_types || []
   } catch {
     types.value = []
