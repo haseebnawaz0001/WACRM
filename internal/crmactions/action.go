@@ -204,6 +204,10 @@ func Execute(ctx context.Context, d Deps, rc RunContext, actionType string, cfg 
 	if !ok {
 		return nil, Permanent{fmt.Errorf("crmactions: unknown action %q", actionType)}
 	}
+	// Everything the action publishes, through whichever service, carries the
+	// run's Origin: services open their transactions with this context and
+	// crmevents.PublishTx reads it back (COR-01).
+	ctx = crmevents.WithOrigin(ctx, rc.Origin)
 	return action.Execute(ctx, d, rc, cfg)
 }
 
