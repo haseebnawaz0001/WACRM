@@ -101,6 +101,8 @@ func auditedResourceTypes(t *testing.T, root string, consts map[string]string) m
 			switch sel.Sel.Name {
 			case "logAudit":
 				argIndex = 2
+			case "logAuditTx": // a.logAuditTx(tx, orgID, userID, resourceType, ...)
+				argIndex = 3
 			case "LogAudit":
 				argIndex = 4
 			default:
@@ -246,6 +248,8 @@ func auditedActions(t *testing.T, root string, consts map[string]string) map[str
 			switch sel.Sel.Name {
 			case "logAudit":
 				argIndex = 4
+			case "logAuditTx":
+				argIndex = 5
 			case "LogAudit":
 				argIndex = 6
 			default:
