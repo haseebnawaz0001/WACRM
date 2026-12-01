@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shridarpatil/whatomate/internal/audit"
 	"github.com/shridarpatil/whatomate/internal/crypto"
 	"github.com/shridarpatil/whatomate/internal/database"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -301,7 +300,28 @@ func (a *App) UpdateOrganizationSettings(r *fastglue.Request) error {
 		org.Name = *req.Name
 	}
 
-	if err := a.DB.Save(&org).Error; err != nil {
+	// The settings and their per-tab audit entries commit together (SEC-34).
+	// Each audit entry is a no-op when there are zero changes.
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&org).Error; err != nil {
+			return err
+		}
+		if generalTouched {
+			newGeneral := generalSettingsSnapshot(org.Name, org.Settings)
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsGeneral, orgID, models.AuditActionUpdated, oldGeneral, newGeneral); err != nil {
+				return err
+			}
+		}
+		if callingTouched {
+			newCalling := callingSettingsSnapshot(org.Settings)
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsCalling, orgID, models.AuditActionUpdated, oldCalling, newCalling); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		a.Log.Error("Failed to update settings", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update settings", nil, "")
 	}
@@ -312,19 +332,6 @@ func (a *App) UpdateOrganizationSettings(r *fastglue.Request) error {
 
 	if a.CallManager != nil {
 		a.CallManager.InvalidateOrgCallingSettingsCache(orgID)
-	}
-
-	// Emit per-tab audit entries. LogAudit is a no-op when there are zero changes.
-	userName := audit.GetUserName(a.DB, userID)
-	if generalTouched {
-		newGeneral := generalSettingsSnapshot(org.Name, org.Settings)
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsGeneral, orgID, models.AuditActionUpdated, oldGeneral, newGeneral)
-	}
-	if callingTouched {
-		newCalling := callingSettingsSnapshot(org.Settings)
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsCalling, orgID, models.AuditActionUpdated, oldCalling, newCalling)
 	}
 
 	return r.SendEnvelope(map[string]any{
@@ -741,32 +748,35 @@ func (a *App) AddOrganizationMember(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgRoleTooPowerful, nil, "")
 	}
 
-	if revive {
-		if err := a.DB.Unscoped().Model(&existing).Updates(map[string]any{
-			"deleted_at": nil,
-			"role_id":    roleID,
-		}).Error; err != nil {
-			a.Log.Error("Failed to restore organization member", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to add member", nil, "")
+	// The membership and its audit row commit together (SEC-34).
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if revive {
+			if err := tx.Unscoped().Model(&existing).Updates(map[string]any{
+				"deleted_at": nil,
+				"role_id":    roleID,
+			}).Error; err != nil {
+				return fmt.Errorf("restore organization member: %w", err)
+			}
+		} else {
+			userOrg := models.UserOrganization{
+				UserID:         targetUser.ID,
+				OrganizationID: orgID,
+				RoleID:         &roleID,
+				IsDefault:      false,
+			}
+			if err := tx.Create(&userOrg).Error; err != nil {
+				return err
+			}
 		}
-	} else {
-		userOrg := models.UserOrganization{
-			UserID:         targetUser.ID,
-			OrganizationID: orgID,
-			RoleID:         &roleID,
-			IsDefault:      false,
-		}
-		if err := a.DB.Create(&userOrg).Error; err != nil {
-			a.Log.Error("Failed to add organization member", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to add member", nil, "")
-		}
+		return a.logAuditTx(tx, orgID, actorID, "organization_member", targetUser.ID, models.AuditActionCreated, nil,
+			map[string]any{"user_id": targetUser.ID, "email": targetUser.Email, "role_id": roleID})
+	}); err != nil {
+		a.Log.Error("Failed to add organization member", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to add member", nil, "")
 	}
 
 	// The member may have had a cached (empty or stale) permission set for this org.
 	a.InvalidateUserPermissionsCache(targetUser.ID)
-
-	a.logAudit(orgID, actorID, "organization_member", targetUser.ID, models.AuditActionCreated, nil,
-		map[string]any{"user_id": targetUser.ID, "email": targetUser.Email, "role_id": roleID})
 
 	return r.SendEnvelope(map[string]string{"message": "Member added successfully"})
 }

@@ -110,13 +110,16 @@ func (a *App) CreateTaskType(r *fastglue.Request) error {
 		taskType.Position = a.nextTaskTypePosition(orgID)
 	}
 
-	if err := a.DB.Create(taskType).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(taskType).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, taskType.ID,
+			models.AuditActionCreated, nil, taskTypeAuditSnapshot(taskType))
+	}); err != nil {
 		a.Log.Error("Failed to create task type", "error", err, "key", req.Key)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create task type", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, taskType.ID,
-		models.AuditActionCreated, nil, taskTypeAuditSnapshot(taskType))
 	return r.SendEnvelope(map[string]any{"task_type": taskType})
 }
 
@@ -187,13 +190,16 @@ func (a *App) UpdateTaskType(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
-	if err := a.DB.Save(&taskType).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&taskType).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, taskType.ID,
+			models.AuditActionUpdated, before, taskTypeAuditSnapshot(&taskType))
+	}); err != nil {
 		a.Log.Error("Failed to update task type", "error", err, "id", id)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update task type", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, taskType.ID,
-		models.AuditActionUpdated, before, taskTypeAuditSnapshot(&taskType))
 	return r.SendEnvelope(map[string]any{"task_type": taskType})
 }
 
@@ -278,13 +284,16 @@ func (a *App) DeleteTaskType(r *fastglue.Request) error {
 			map[string]any{"tasks": used}, "")
 	}
 
-	if err := a.DB.Delete(&models.TaskType{}, "id = ?", taskType.ID).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&models.TaskType{}, "id = ?", taskType.ID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, taskType.ID,
+			models.AuditActionDeleted, taskTypeAuditSnapshot(&taskType), nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete task type", "error", err, "id", id)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete task type", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, taskType.ID,
-		models.AuditActionDeleted, taskTypeAuditSnapshot(&taskType), nil)
 	return r.SendEnvelope(map[string]any{"message": "Task type deleted"})
 }
 

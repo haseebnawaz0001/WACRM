@@ -146,14 +146,17 @@ func (a *App) CreateCannedResponse(r *fastglue.Request) error {
 		CreatedByID:    userID,
 	}
 
-	if err := a.DB.Create(&cannedResponse).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&cannedResponse).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"canned_response", cannedResponse.ID, models.AuditActionCreated, nil, cannedResponseAuditSnapshot(&cannedResponse))
+	}); err != nil {
 		a.Log.Error("Failed to create canned response", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
 			"Failed to create canned response", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"canned_response", cannedResponse.ID, models.AuditActionCreated, nil, cannedResponseAuditSnapshot(&cannedResponse))
 
 	return r.SendEnvelope(cannedResponseToResponse(cannedResponse))
 }
@@ -222,14 +225,17 @@ func (a *App) UpdateCannedResponse(r *fastglue.Request) error {
 	cannedResponse.IsActive = req.IsActive
 	cannedResponse.Buttons = buttonsToJSONBArray(req.Buttons)
 
-	if err := a.DB.Save(&cannedResponse).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&cannedResponse).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"canned_response", cannedResponse.ID, models.AuditActionUpdated, oldSnap, cannedResponseAuditSnapshot(&cannedResponse))
+	}); err != nil {
 		a.Log.Error("Failed to update canned response", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
 			"Failed to update canned response", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"canned_response", cannedResponse.ID, models.AuditActionUpdated, oldSnap, cannedResponseAuditSnapshot(&cannedResponse))
 
 	return r.SendEnvelope(cannedResponseToResponse(cannedResponse))
 }
@@ -253,14 +259,17 @@ func (a *App) DeleteCannedResponse(r *fastglue.Request) error {
 			"Canned response not found", nil, "")
 	}
 
-	if err := a.DB.Delete(&cannedResponse).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&cannedResponse).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"canned_response", cannedResponse.ID, models.AuditActionDeleted, cannedResponseAuditSnapshot(&cannedResponse), nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete canned response", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
 			"Failed to delete canned response", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"canned_response", cannedResponse.ID, models.AuditActionDeleted, cannedResponseAuditSnapshot(&cannedResponse), nil)
 
 	return r.SendEnvelope(map[string]string{"message": "Canned response deleted"})
 }

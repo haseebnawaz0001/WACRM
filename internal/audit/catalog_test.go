@@ -69,7 +69,30 @@ func modelsResourceConstants(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// auditedResourceTypes reads every logAudit / LogAudit call site and returns the
+// auditArgIndex says where the resource type and the action sit in a call that
+// writes an audit row, or ok=false when the call is not one. These are every
+// way the server writes the audit log:
+//
+//	a.logAuditTx(tx, orgID, userID, resourceType, resourceID, action, ...)
+//	a.logAuditSummary(orgID, userID, resourceType, resourceID, action, ...)
+//	audit.Write(db, orgID, userID, userName, resourceType, resourceID, action, ...)
+//
+// A new way of writing one has to be added here, or its resources go unseen.
+func auditArgIndex(sel *ast.SelectorExpr) (resource, action int, ok bool) {
+	switch sel.Sel.Name {
+	case "logAuditTx":
+		return 3, 5, true
+	case "logAuditSummary":
+		return 2, 4, true
+	case "Write":
+		if pkg, isIdent := sel.X.(*ast.Ident); isIdent && pkg.Name == "audit" {
+			return 4, 6, true
+		}
+	}
+	return 0, 0, false
+}
+
+// auditedResourceTypes reads every audit-writing call site and returns the
 // resource type each one writes.
 func auditedResourceTypes(t *testing.T, root string, consts map[string]string) map[string]string {
 	t.Helper()
@@ -95,20 +118,8 @@ func auditedResourceTypes(t *testing.T, root string, consts map[string]string) m
 				return true
 			}
 
-			// a.logAudit(orgID, userID, resourceType, ...) and
-			// audit.LogAudit(db, orgID, userID, userName, resourceType, ...)
-			var argIndex int
-			switch sel.Sel.Name {
-			case "logAudit":
-				argIndex = 2
-			case "logAuditTx": // a.logAuditTx(tx, orgID, userID, resourceType, ...)
-				argIndex = 3
-			case "LogAudit":
-				argIndex = 4
-			default:
-				return true
-			}
-			if len(call.Args) <= argIndex {
+			argIndex, _, isAudit := auditArgIndex(sel)
+			if !isAudit || len(call.Args) <= argIndex {
 				return true
 			}
 
@@ -216,7 +227,7 @@ func modelsAuditActionConstants(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// auditedActions reads every logAudit / LogAudit call site and returns the verb
+// auditedActions reads every audit-writing call site and returns the verb
 // each one writes.
 func auditedActions(t *testing.T, root string, consts map[string]string) map[string]string {
 	t.Helper()
@@ -242,20 +253,8 @@ func auditedActions(t *testing.T, root string, consts map[string]string) map[str
 				return true
 			}
 
-			// a.logAudit(orgID, userID, resourceType, resourceID, action, ...)
-			// audit.LogAudit(db, orgID, userID, userName, resourceType, resourceID, action, ...)
-			var argIndex int
-			switch sel.Sel.Name {
-			case "logAudit":
-				argIndex = 4
-			case "logAuditTx":
-				argIndex = 5
-			case "LogAudit":
-				argIndex = 6
-			default:
-				return true
-			}
-			if len(call.Args) <= argIndex {
+			_, argIndex, isAudit := auditArgIndex(sel)
+			if !isAudit || len(call.Args) <= argIndex {
 				return true
 			}
 

@@ -333,53 +333,61 @@ func (a *App) CreateUser(r *fastglue.Request) error {
 	// Check for soft-deleted user with same email and restore them
 	var softDeleted models.User
 	if err := a.DB.Unscoped().Where("email = ? AND deleted_at IS NOT NULL", req.Email).First(&softDeleted).Error; err == nil {
-		// Restore the soft-deleted user with new details
-		if err := a.DB.Unscoped().Model(&softDeleted).Updates(map[string]any{
-			"deleted_at":      nil,
-			"organization_id": orgID,
-			"password_hash":   string(hashedPassword),
-			"full_name":       req.FullName,
-			"role_id":         roleID,
-			"is_active":       true,
-			"is_super_admin":  isSuperAdmin,
-		}).Error; err != nil {
+		// Restore the soft-deleted user with new details; the restore and its
+		// audit row commit together (SEC-34).
+		if err := a.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Unscoped().Model(&softDeleted).Updates(map[string]any{
+				"deleted_at":      nil,
+				"organization_id": orgID,
+				"password_hash":   string(hashedPassword),
+				"full_name":       req.FullName,
+				"role_id":         roleID,
+				"is_active":       true,
+				"is_super_admin":  isSuperAdmin,
+			}).Error; err != nil {
+				return err
+			}
+
+			// Restore or create UserOrganization entry. Best effort, as it
+			// always was: a savepoint keeps a failure here from aborting the
+			// rest of the transaction.
+			_ = tx.Transaction(func(sp *gorm.DB) error {
+				var existingOrg models.UserOrganization
+				if err := sp.Unscoped().Where("user_id = ? AND organization_id = ?", softDeleted.ID, orgID).First(&existingOrg).Error; err == nil {
+					return sp.Unscoped().Model(&existingOrg).Updates(map[string]any{
+						"deleted_at": nil,
+						"role_id":    roleID,
+						"is_default": true,
+					}).Error
+				}
+				return sp.Create(&models.UserOrganization{
+					UserID:         softDeleted.ID,
+					OrganizationID: orgID,
+					RoleID:         roleID,
+					IsDefault:      true,
+				}).Error
+			})
+
+			// Load role for response
+			if roleID != nil {
+				var role models.CustomRole
+				if err := tx.Where("id = ?", *roleID).First(&role).Error; err == nil {
+					softDeleted.Role = &role
+				}
+			}
+			softDeleted.OrganizationID = orgID
+			softDeleted.PasswordHash = string(hashedPassword)
+			softDeleted.FullName = req.FullName
+			softDeleted.RoleID = roleID
+			softDeleted.IsActive = true
+			softDeleted.IsSuperAdmin = isSuperAdmin
+
+			return a.logAuditTx(tx, orgID, userID,
+				"user", softDeleted.ID, models.AuditActionCreated, nil, userAuditSnapshot(&softDeleted))
+		}); err != nil {
 			a.Log.Error("Failed to restore user", "error", err)
 			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create user", nil, "")
 		}
-
-		// Restore or create UserOrganization entry
-		var existingOrg models.UserOrganization
-		if err := a.DB.Unscoped().Where("user_id = ? AND organization_id = ?", softDeleted.ID, orgID).First(&existingOrg).Error; err == nil {
-			a.DB.Unscoped().Model(&existingOrg).Updates(map[string]any{
-				"deleted_at": nil,
-				"role_id":    roleID,
-				"is_default": true,
-			})
-		} else {
-			a.DB.Create(&models.UserOrganization{
-				UserID:         softDeleted.ID,
-				OrganizationID: orgID,
-				RoleID:         roleID,
-				IsDefault:      true,
-			})
-		}
-
-		// Load role for response
-		if roleID != nil {
-			var role models.CustomRole
-			if err := a.DB.Where("id = ?", *roleID).First(&role).Error; err == nil {
-				softDeleted.Role = &role
-			}
-		}
-		softDeleted.OrganizationID = orgID
-		softDeleted.PasswordHash = string(hashedPassword)
-		softDeleted.FullName = req.FullName
-		softDeleted.RoleID = roleID
-		softDeleted.IsActive = true
-		softDeleted.IsSuperAdmin = isSuperAdmin
-
-		a.logAudit(orgID, userID,
-			"user", softDeleted.ID, models.AuditActionCreated, nil, userAuditSnapshot(&softDeleted))
 
 		return r.SendEnvelope(userToResponse(softDeleted))
 	}
@@ -394,28 +402,33 @@ func (a *App) CreateUser(r *fastglue.Request) error {
 		IsSuperAdmin:   isSuperAdmin,
 	}
 
-	if err := a.DB.Create(&user).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+
+		// Create UserOrganization entry, in a savepoint so a failure stays
+		// non-fatal as it always was.
+		userOrg := models.UserOrganization{
+			UserID:         user.ID,
+			OrganizationID: orgID,
+			RoleID:         roleID,
+			IsDefault:      true,
+		}
+		if err := tx.Transaction(func(sp *gorm.DB) error { return sp.Create(&userOrg).Error }); err != nil {
+			a.Log.Error("Failed to create user organization entry", "error", err)
+			// Non-fatal: user was already created
+		}
+
+		// Load role for response
+		tx.Preload("Role").First(&user, user.ID)
+
+		return a.logAuditTx(tx, orgID, userID,
+			"user", user.ID, models.AuditActionCreated, nil, userAuditSnapshot(&user))
+	}); err != nil {
 		a.Log.Error("Failed to create user", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create user", nil, "")
 	}
-
-	// Create UserOrganization entry
-	userOrg := models.UserOrganization{
-		UserID:         user.ID,
-		OrganizationID: orgID,
-		RoleID:         roleID,
-		IsDefault:      true,
-	}
-	if err := a.DB.Create(&userOrg).Error; err != nil {
-		a.Log.Error("Failed to create user organization entry", "error", err)
-		// Non-fatal: user was already created
-	}
-
-	// Load role for response
-	a.DB.Preload("Role").First(&user, user.ID)
-
-	a.logAudit(orgID, userID,
-		"user", user.ID, models.AuditActionCreated, nil, userAuditSnapshot(&user))
 
 	return r.SendEnvelope(userToResponse(user))
 }
@@ -1022,14 +1035,17 @@ func (a *App) UpdateCurrentUserSettings(r *fastglue.Request) error {
 		}
 	}
 
-	if err := a.DB.Save(&user).Error; err != nil {
+	newNotif := notificationSettingsSnapshot(user.Settings)
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&user).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceSettingsNotification, userID, models.AuditActionUpdated, oldNotif, newNotif)
+	}); err != nil {
 		a.Log.Error("Failed to update user settings", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update settings", nil, "")
 	}
-
-	newNotif := notificationSettingsSnapshot(user.Settings)
-	a.logAudit(orgID, userID,
-		models.ResourceSettingsNotification, userID, models.AuditActionUpdated, oldNotif, newNotif)
 
 	return r.SendEnvelope(map[string]any{
 		"message":  "Settings updated successfully",

@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shridarpatil/whatomate/internal/audit"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // ChatbotSettingsResponse represents the response for chatbot settings
@@ -497,65 +497,79 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		settings.ClientInactivity.AutoCloseMessage = *req.ClientAutoCloseMessage
 	}
 
-	if err := a.DB.Save(&settings).Error; err != nil {
-		a.Log.Error("Failed to save settings", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save settings", nil, "")
-	}
+	// The settings and their per-tab audit entries commit together (SEC-34).
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&settings).Error; err != nil {
+			return err
+		}
 
-	// GORM skips false (zero-value) bool fields on INSERT when the column has
-	// a database default of true, so the DB default wins. After creating the
-	// row we explicitly set any default:true bool columns that were requested
-	// as false.
-	if isNew {
-		zeroOverrides := map[string]any{}
-		if req.AllowAutomatedOutsideHours != nil && !*req.AllowAutomatedOutsideHours {
-			zeroOverrides["allow_automated_outside_hours"] = false
-		}
-		if req.AllowAgentQueuePickup != nil && !*req.AllowAgentQueuePickup {
-			zeroOverrides["allow_agent_queue_pickup"] = false
-		}
-		if req.AssignToSameAgent != nil && !*req.AssignToSameAgent {
-			zeroOverrides["assign_to_same_agent"] = false
-		}
-		if len(zeroOverrides) > 0 {
-			if err := a.DB.Model(&settings).Updates(zeroOverrides).Error; err != nil {
-				a.Log.Error("Failed to save settings", "error", err)
-				return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save settings", nil, "")
+		// GORM skips false (zero-value) bool fields on INSERT when the column has
+		// a database default of true, so the DB default wins. After creating the
+		// row we explicitly set any default:true bool columns that were requested
+		// as false.
+		if isNew {
+			zeroOverrides := map[string]any{}
+			if req.AllowAutomatedOutsideHours != nil && !*req.AllowAutomatedOutsideHours {
+				zeroOverrides["allow_automated_outside_hours"] = false
+			}
+			if req.AllowAgentQueuePickup != nil && !*req.AllowAgentQueuePickup {
+				zeroOverrides["allow_agent_queue_pickup"] = false
+			}
+			if req.AssignToSameAgent != nil && !*req.AssignToSameAgent {
+				zeroOverrides["assign_to_same_agent"] = false
+			}
+			if len(zeroOverrides) > 0 {
+				if err := tx.Model(&settings).Updates(zeroOverrides).Error; err != nil {
+					return err
+				}
 			}
 		}
+
+		// Emit per-tab audit entries. Each is a no-op when no fields changed.
+		if messagesTouched {
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsChatbotMessages, orgID, models.AuditActionUpdated,
+				oldMessages, chatbotMessagesSnapshot(&settings)); err != nil {
+				return err
+			}
+		}
+		if agentsTouched {
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsChatbotAgents, orgID, models.AuditActionUpdated,
+				oldAgents, chatbotAgentsSnapshot(&settings)); err != nil {
+				return err
+			}
+		}
+		if hoursTouched {
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsChatbotHours, orgID, models.AuditActionUpdated,
+				oldHours, chatbotHoursSnapshot(&settings)); err != nil {
+				return err
+			}
+		}
+		if slaTouched {
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsChatbotSLA, orgID, models.AuditActionUpdated,
+				oldSLA, chatbotSLASnapshot(&settings)); err != nil {
+				return err
+			}
+		}
+		if aiTouched {
+			if err := a.logAuditTx(tx, orgID, userID,
+				models.ResourceSettingsChatbotAI, orgID, models.AuditActionUpdated,
+				oldAI, chatbotAISnapshot(&settings)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		a.Log.Error("Failed to save settings", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save settings", nil, "")
 	}
 
 	// Invalidate caches
 	a.InvalidateChatbotSettingsCache(orgID)
 	a.InvalidateSLASettingsCache() // SLA settings are part of chatbot settings
-
-	// Emit per-tab audit entries. LogAudit is a no-op when no fields changed.
-	userName := audit.GetUserName(a.DB, userID)
-	if messagesTouched {
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsChatbotMessages, orgID, models.AuditActionUpdated,
-			oldMessages, chatbotMessagesSnapshot(&settings))
-	}
-	if agentsTouched {
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsChatbotAgents, orgID, models.AuditActionUpdated,
-			oldAgents, chatbotAgentsSnapshot(&settings))
-	}
-	if hoursTouched {
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsChatbotHours, orgID, models.AuditActionUpdated,
-			oldHours, chatbotHoursSnapshot(&settings))
-	}
-	if slaTouched {
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsChatbotSLA, orgID, models.AuditActionUpdated,
-			oldSLA, chatbotSLASnapshot(&settings))
-	}
-	if aiTouched {
-		audit.LogAudit(a.DB, orgID, userID, userName,
-			models.ResourceSettingsChatbotAI, orgID, models.AuditActionUpdated,
-			oldAI, chatbotAISnapshot(&settings))
-	}
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Settings updated successfully",
@@ -676,15 +690,18 @@ func (a *App) CreateKeywordRule(r *fastglue.Request) error {
 		UpdatedByID:     &userID,
 	}
 
-	if err := a.DB.Create(&rule).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&rule).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "keyword_rule", rule.ID, models.AuditActionCreated, nil, &rule)
+	}); err != nil {
 		a.Log.Error("Failed to create keyword rule", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create keyword rule", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateKeywordRulesCache(orgID)
-
-	a.logAudit(orgID, userID, "keyword_rule", rule.ID, models.AuditActionCreated, nil, &rule)
 
 	return r.SendEnvelope(map[string]any{
 		"id":      rule.ID.String(),
@@ -792,15 +809,18 @@ func (a *App) UpdateKeywordRule(r *fastglue.Request) error {
 	}
 	rule.UpdatedByID = &userID
 
-	if err := a.DB.Save(rule).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(rule).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "keyword_rule", rule.ID, models.AuditActionUpdated, &oldRule, rule)
+	}); err != nil {
 		a.Log.Error("Failed to update keyword rule", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update keyword rule", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateKeywordRulesCache(orgID)
-
-	a.logAudit(orgID, userID, "keyword_rule", rule.ID, models.AuditActionUpdated, &oldRule, rule)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Keyword rule updated successfully",
@@ -825,15 +845,18 @@ func (a *App) DeleteKeywordRule(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Keyword rule not found", nil, "")
 	}
 
-	if err := a.DB.Delete(&rule).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&rule).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "keyword_rule", id, models.AuditActionDeleted, &rule, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete keyword rule", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete keyword rule", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateKeywordRulesCache(orgID)
-
-	a.logAudit(orgID, userID, "keyword_rule", id, models.AuditActionDeleted, &rule, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Keyword rule deleted successfully",
@@ -936,16 +959,19 @@ func (a *App) CreateChatbotFlow(r *fastglue.Request) error {
 		UpdatedByID:       &userID,
 	}
 
-	if err := a.DB.Create(&flow).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&flow).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"chatbot_flow", flow.ID, models.AuditActionCreated, nil, &flow)
+	}); err != nil {
 		a.Log.Error("Failed to create flow", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create flow", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateChatbotFlowsCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"chatbot_flow", flow.ID, models.AuditActionCreated, nil, &flow)
 
 	return r.SendEnvelope(map[string]any{
 		"id":      flow.ID.String(),
@@ -1051,15 +1077,18 @@ func (a *App) UpdateChatbotFlow(r *fastglue.Request) error {
 	}
 	flow.UpdatedByID = &userID
 
-	if err := a.DB.Save(flow).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(flow).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"chatbot_flow", flow.ID, models.AuditActionUpdated, &oldFlow, flow)
+	}); err != nil {
 		a.Log.Error("Failed to update flow", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update flow", nil, "")
 	}
 
 	a.InvalidateChatbotFlowsCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"chatbot_flow", flow.ID, models.AuditActionUpdated, &oldFlow, flow)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Flow updated successfully",
@@ -1229,15 +1258,18 @@ func (a *App) CreateAIContext(r *fastglue.Request) error {
 		UpdatedByID:     &userID,
 	}
 
-	if err := a.DB.Create(&ctx).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&ctx).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "ai_context", ctx.ID, models.AuditActionCreated, nil, &ctx)
+	}); err != nil {
 		a.Log.Error("Failed to create AI context", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create AI context", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateAIContextsCache(orgID)
-
-	a.logAudit(orgID, userID, "ai_context", ctx.ID, models.AuditActionCreated, nil, &ctx)
 
 	return r.SendEnvelope(map[string]any{
 		"id":      ctx.ID.String(),
@@ -1343,15 +1375,18 @@ func (a *App) UpdateAIContext(r *fastglue.Request) error {
 	}
 	aiCtx.UpdatedByID = &userID
 
-	if err := a.DB.Save(aiCtx).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(aiCtx).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "ai_context", aiCtx.ID, models.AuditActionUpdated, &oldCtx, aiCtx)
+	}); err != nil {
 		a.Log.Error("Failed to update AI context", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update AI context", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateAIContextsCache(orgID)
-
-	a.logAudit(orgID, userID, "ai_context", aiCtx.ID, models.AuditActionUpdated, &oldCtx, aiCtx)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "AI context updated successfully",
@@ -1376,15 +1411,18 @@ func (a *App) DeleteAIContext(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "AI context not found", nil, "")
 	}
 
-	if err := a.DB.Delete(&aiCtx).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&aiCtx).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "ai_context", id, models.AuditActionDeleted, &aiCtx, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete AI context", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete AI context", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateAIContextsCache(orgID)
-
-	a.logAudit(orgID, userID, "ai_context", id, models.AuditActionDeleted, &aiCtx, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "AI context deleted successfully",

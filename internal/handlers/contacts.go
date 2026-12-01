@@ -1681,14 +1681,18 @@ func (a *App) DeleteContact(r *fastglue.Request) error {
 	// that number quietly restoring the record, and it ends the chatbot
 	// session, the queued transfer and the open conversation the contact left
 	// behind.
-	if err := a.Contacts().Delete(context.Background(), orgID, contactID,
-		contacts.ReasonUser, crmevents.UserActor(userID, "")); err != nil {
+	//
+	// The audit row is written in the transaction that marks the contact
+	// deleted (SEC-34).
+	if err := a.Contacts().DeleteWith(context.Background(), orgID, contactID,
+		contacts.ReasonUser, crmevents.UserActor(userID, ""),
+		func(tx *gorm.DB, _ *models.Contact) error {
+			return a.logAuditTx(tx, orgID, userID,
+				models.ResourceContacts, contactID, models.AuditActionDeleted, contact, nil)
+		}); err != nil {
 		a.Log.Error("Failed to delete contact", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete contact", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		models.ResourceContacts, contactID, models.AuditActionDeleted, contact, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Contact deleted successfully",

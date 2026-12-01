@@ -14,6 +14,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/tasks"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // TaskResponse is the API shape of a task.
@@ -239,15 +240,23 @@ func (a *App) CreateTask(r *fastglue.Request) error {
 		}
 	}
 
-	task, err := a.Tasks().Create(context.Background(), in)
+	var task *models.Task
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if task, err = tasks.New(tx).Create(context.Background(), in); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, task.ID, models.AuditActionCreated, nil,
+			map[string]any{"title": task.Title, "due_at": task.DueAt, "owner_id": task.OwnerID})
+	})
 	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to create task")
+		}
 		// These errors name what is wrong with the request, so they are worth
 		// returning rather than flattening into a 500.
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, task.ID, models.AuditActionCreated, nil,
-		map[string]any{"title": task.Title, "due_at": task.DueAt, "owner_id": task.OwnerID})
 
 	return r.SendEnvelope(map[string]any{"task": toTaskResponse(*task)})
 }
@@ -425,7 +434,15 @@ func (a *App) UpdateTask(r *fastglue.Request) error {
 		in.RemindAt = &remind
 	}
 
-	task, err := a.Tasks().Update(context.Background(), orgID, taskID, in, crmActorForUser(userID))
+	var task *models.Task
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if task, err = tasks.New(tx).Update(context.Background(), orgID, taskID, in, crmActorForUser(userID)); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, task.ID, models.AuditActionUpdated, nil,
+			map[string]any{"title": task.Title, "due_at": task.DueAt})
+	})
 	switch {
 	case errors.Is(err, tasks.ErrNotFound):
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Task not found", nil, "")
@@ -438,9 +455,6 @@ func (a *App) UpdateTask(r *fastglue.Request) error {
 		a.Log.Error("Failed to update task", "error", err, "task_id", taskID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update task", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, task.ID, models.AuditActionUpdated, nil,
-		map[string]any{"title": task.Title, "due_at": task.DueAt})
 
 	return r.SendEnvelope(map[string]any{"task": toTaskResponse(*task)})
 }
@@ -463,7 +477,15 @@ func (a *App) ReopenTask(r *fastglue.Request) error {
 		return nil
 	}
 
-	task, err := a.Tasks().Reopen(context.Background(), orgID, taskID, crmActorForUser(userID))
+	var task *models.Task
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if task, err = tasks.New(tx).Reopen(context.Background(), orgID, taskID, crmActorForUser(userID)); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, task.ID, models.AuditActionUpdated, nil,
+			map[string]any{"status": task.Status})
+	})
 	switch {
 	case errors.Is(err, tasks.ErrNotFound):
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Task not found", nil, "")
@@ -471,9 +493,6 @@ func (a *App) ReopenTask(r *fastglue.Request) error {
 		a.Log.Error("Failed to reopen task", "error", err, "task_id", taskID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to reopen task", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, task.ID, models.AuditActionUpdated, nil,
-		map[string]any{"status": task.Status})
 
 	return r.SendEnvelope(map[string]any{"task": toTaskResponse(*task)})
 }

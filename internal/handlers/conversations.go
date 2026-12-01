@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // MaxBulkConversations caps one bulk inbox action (plan 03).
@@ -153,52 +155,72 @@ func (a *App) BulkConversations(r *fastglue.Request) error {
 	}
 
 	actor := crmevents.UserActor(userID, "")
-	svc := a.Conversations()
 	ctx := context.Background()
 
-	applied := 0
-	failures := map[string]string{}
+	var applied int
+	var failures map[string]string
 
-	for _, id := range req.IDs {
-		var conv models.Conversation
-		if err := a.DB.Where("id = ? AND organization_id = ?", id, orgID).
-			First(&conv).Error; err != nil {
-			failures[id.String()] = "not found"
-			continue
+	// The whole batch and its audit row commit together (SEC-34). Each
+	// conversation runs in its own savepoint, so one that fails is rolled back
+	// on its own and the rest still apply.
+	errUnknownAction := errors.New("unknown bulk action")
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		applied = 0
+		failures = map[string]string{}
+
+		for _, id := range req.IDs {
+			var conv models.Conversation
+			if err := a.DB.Where("id = ? AND organization_id = ?", id, orgID).
+				First(&conv).Error; err != nil {
+				failures[id.String()] = "not found"
+				continue
+			}
+
+			var visible int64
+			scoped := a.scopeAssignedContact(
+				a.DB.Model(&models.Contact{}).Where("id = ? AND organization_id = ?", conv.ContactID, orgID),
+				userID, orgID)
+			if err := scoped.Count(&visible).Error; err != nil || visible == 0 {
+				failures[id.String()] = "not found"
+				continue
+			}
+
+			actionErr := tx.Transaction(func(sp *gorm.DB) error {
+				svc := a.conversationsOn(sp)
+				var err error
+				switch req.Action {
+				case "resolve":
+					_, err = svc.Resolve(ctx, orgID, conv.ContactID, models.ResolutionAgent, actor)
+				case "pending":
+					_, err = svc.SetPending(ctx, orgID, conv.ContactID, actor)
+				case "snooze":
+					_, err = svc.Snooze(ctx, orgID, conv.ContactID, req.Until.UTC(), actor)
+				case "assign":
+					_, err = svc.Assign(ctx, orgID, conv.ContactID, req.AssigneeID, req.TeamID, actor)
+				default:
+					err = errUnknownAction
+				}
+				return err
+			})
+			if errors.Is(actionErr, errUnknownAction) {
+				return actionErr
+			}
+			if actionErr != nil {
+				failures[id.String()] = actionErr.Error()
+				continue
+			}
+			applied++
 		}
 
-		var visible int64
-		scoped := a.scopeAssignedContact(
-			a.DB.Model(&models.Contact{}).Where("id = ? AND organization_id = ?", conv.ContactID, orgID),
-			userID, orgID)
-		if err := scoped.Count(&visible).Error; err != nil || visible == 0 {
-			failures[id.String()] = "not found"
-			continue
-		}
-
-		var actionErr error
-		switch req.Action {
-		case "resolve":
-			_, actionErr = svc.Resolve(ctx, orgID, conv.ContactID, models.ResolutionAgent, actor)
-		case "pending":
-			_, actionErr = svc.SetPending(ctx, orgID, conv.ContactID, actor)
-		case "snooze":
-			_, actionErr = svc.Snooze(ctx, orgID, conv.ContactID, req.Until.UTC(), actor)
-		case "assign":
-			_, actionErr = svc.Assign(ctx, orgID, conv.ContactID, req.AssigneeID, req.TeamID, actor)
-		default:
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Unknown bulk action", nil, "")
-		}
-
-		if actionErr != nil {
-			failures[id.String()] = actionErr.Error()
-			continue
-		}
-		applied++
+		return a.logAuditTx(tx, orgID, userID, models.ResourceChat, uuid.Nil, models.AuditActionUpdated, nil,
+			map[string]any{"action": req.Action, "requested": len(req.IDs), "applied": applied})
+	})
+	if errors.Is(err, errUnknownAction) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Unknown bulk action", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceChat, uuid.Nil, models.AuditActionUpdated, nil,
-		map[string]any{"action": req.Action, "requested": len(req.IDs), "applied": applied})
+	if err != nil {
+		return a.sendAuditFailure(r, err, "Failed to update conversations")
+	}
 
 	return r.SendEnvelope(map[string]any{
 		"applied":  applied,

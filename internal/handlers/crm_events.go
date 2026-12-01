@@ -322,7 +322,13 @@ func (a *App) OrgLocation(orgID uuid.UUID) *time.Location {
 // opens, reopens, or counts an agent as having responded — live in one place
 // rather than being re-derived at each call site.
 func (a *App) Conversations() *conversation.Service {
-	svc := conversation.New(a.DB)
+	return a.conversationsOn(a.DB)
+}
+
+// conversationsOn is Conversations bound to db, so a handler can make a
+// conversation change and its audit row in one transaction (SEC-34).
+func (a *App) conversationsOn(db *gorm.DB) *conversation.Service {
+	svc := conversation.New(db)
 	svc.SettingsFor = a.inboxSettings
 	return svc
 }

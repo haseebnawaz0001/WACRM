@@ -21,6 +21,12 @@ import (
 // written an error envelope to the response. Callers should return nil to the framework.
 var errEnvelopeSent = errors.New("error envelope sent")
 
+// errAuditWrite marks a failed audit-log write inside a change's transaction.
+// The change rolls back with it (SEC-34); handlers that map service errors to
+// 4xx responses check for it first so a failed audit write reads as a server
+// error rather than as a problem with the request.
+var errAuditWrite = errors.New("audit log write failed")
+
 // parsePathUUID extracts a UUID from a path parameter. On failure, it sends a
 // 400 error envelope and returns uuid.Nil plus an error.
 func parsePathUUID(r *fastglue.Request, param, label string) (uuid.UUID, error) {
@@ -108,16 +114,18 @@ func findByIDAndOrg[T any](db *gorm.DB, r *fastglue.Request, id, orgID uuid.UUID
 	return &model, nil
 }
 
-// logAudit records an audit-log entry for a change that is already committed,
-// resolving the actor's display name automatically.
+// logAuditSummary records an audit-log entry for work that has no single
+// transaction to join: a summary of many changes that each committed on their
+// own, by design, so one bad row does not undo the rest. The contact import is
+// the one caller — it applies every row in its own transaction and then
+// records what the import did as a whole.
 //
-// The write is synchronous, but it cannot be undone with the change, so a
-// failure is logged at error level with the resource it describes: a change
-// with no audit row has to be findable in the logs (SEC-34). A handler that
-// makes its change in a transaction uses logAuditTx instead.
-func (a *App) logAudit(orgID, userID uuid.UUID, resourceType string, resourceID uuid.UUID, action models.AuditAction, oldData, newData any, extraChanges ...map[string]any) {
-	if err := audit.Write(a.DB, orgID, userID, audit.GetUserName(a.DB, userID), resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
-		a.Log.Error("Audit log write failed; the change was made without an audit row",
+// Anything that changes data in one transaction uses logAuditTx inside it
+// instead (SEC-34). A failure here cannot be rolled back with the change, so
+// it is logged at error level with the resource it describes.
+func (a *App) logAuditSummary(orgID, userID uuid.UUID, resourceType string, resourceID uuid.UUID, action models.AuditAction, oldData, newData any, extraChanges ...map[string]any) {
+	if err := a.logAuditTx(a.DB, orgID, userID, resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
+		a.Log.Error("Audit log write failed; the changes it summarises were made without it",
 			"error", err, "organization_id", orgID, "user_id", userID,
 			"resource_type", resourceType, "resource_id", resourceID, "action", action)
 	}
@@ -129,9 +137,18 @@ func (a *App) logAudit(orgID, userID uuid.UUID, resourceType string, resourceID 
 // made.
 func (a *App) logAuditTx(tx *gorm.DB, orgID, userID uuid.UUID, resourceType string, resourceID uuid.UUID, action models.AuditAction, oldData, newData any, extraChanges ...map[string]any) error {
 	if err := audit.Write(tx, orgID, userID, audit.GetUserName(tx, userID), resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
-		return fmt.Errorf("audit log for %s %s: %w", resourceType, resourceID, err)
+		return fmt.Errorf("%w for %s %s: %w", errAuditWrite, resourceType, resourceID, err)
 	}
 	return nil
+}
+
+// sendAuditFailure answers a request whose change was rolled back because its
+// audit row could not be written (SEC-34). Handlers whose other failures are
+// the caller's fault (4xx) check errors.Is(err, errAuditWrite) and send this
+// instead, so a server-side failure is not reported as a bad request.
+func (a *App) sendAuditFailure(r *fastglue.Request, err error, msg string) error {
+	a.Log.Error(msg, "error", err)
+	return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, msg, nil, "")
 }
 
 // listEnvelope builds the standard paginated list response payload used across

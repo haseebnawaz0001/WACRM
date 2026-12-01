@@ -12,6 +12,7 @@ import (
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // TemplateRequest represents the request body for creating/updating a template
@@ -185,13 +186,16 @@ func (a *App) CreateTemplate(r *fastglue.Request) error {
 		QualityRating:             "UNKNOWN",
 	}
 
-	if err := a.DB.Create(&template).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&template).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"template", template.ID, models.AuditActionCreated, nil, &template)
+	}); err != nil {
 		a.Log.Error("Failed to create template", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create template", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"template", template.ID, models.AuditActionCreated, nil, &template)
 
 	return r.SendEnvelope(templateToResponse(template))
 }
@@ -306,17 +310,20 @@ func (a *App) UpdateTemplate(r *fastglue.Request) error {
 	template.CodeExpirationMinutes = req.CodeExpirationMinutes
 	template.UpdatedByID = &userID
 
-	if err := a.DB.Save(template).Error; err != nil {
-		a.Log.Error("Failed to update template", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update template", nil, "")
-	}
-
 	// Build per-button changes
 	var extraChanges []map[string]any
 	extraChanges = append(extraChanges, diffButtons(oldTemplate.Buttons, template.Buttons)...)
 
-	a.logAudit(orgID, userID,
-		"template", template.ID, models.AuditActionUpdated, &oldTemplate, template, extraChanges...)
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(template).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"template", template.ID, models.AuditActionUpdated, &oldTemplate, template, extraChanges...)
+	}); err != nil {
+		a.Log.Error("Failed to update template", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update template", nil, "")
+	}
 
 	return r.SendEnvelope(templateToResponse(*template))
 }
@@ -359,7 +366,13 @@ func (a *App) DeleteTemplate(r *fastglue.Request) error {
 		}
 	}
 
-	if err := a.DB.Delete(template).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(template).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"template", id, models.AuditActionDeleted, template, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete template", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete template", nil, "")
 	}
@@ -367,9 +380,6 @@ func (a *App) DeleteTemplate(r *fastglue.Request) error {
 	// Campaigns pointing at a template that no longer exists would fire on
 	// schedule and fail every recipient without saying why (plan 10, S8).
 	paused := a.GuardDeletedTemplateDependents(template)
-
-	a.logAudit(orgID, userID,
-		"template", id, models.AuditActionDeleted, template, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message":          "Template deleted successfully",
@@ -433,15 +443,18 @@ func (a *App) SubmitTemplate(r *fastglue.Request) error {
 	}
 	template.Status = "PENDING"
 
-	if err := a.DB.Save(template).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(template).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"template", template.ID, models.AuditActionUpdated, nil, nil,
+			map[string]any{"field": "published", "old_value": oldStatus, "new_value": "PENDING"},
+		)
+	}); err != nil {
 		a.Log.Error("Failed to update template after submission", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Template submitted but failed to update local record", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"template", template.ID, models.AuditActionUpdated, nil, nil,
-		map[string]any{"field": "published", "old_value": oldStatus, "new_value": "PENDING"},
-	)
 
 	return r.SendEnvelope(map[string]any{
 		"message":          message,

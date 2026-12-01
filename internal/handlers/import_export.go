@@ -807,7 +807,7 @@ func (a *App) importContacts(r *fastglue.Request, orgID, userID uuid.UUID,
 	// An import is the change people come to the audit log to find: it can
 	// touch thousands of records at once and "updated" on each of them says
 	// nothing about where they came from (plan 10, 4.10).
-	a.logAudit(orgID, userID, models.ResourceContacts, uuid.Nil, models.AuditActionImported, nil,
+	a.logAuditSummary(orgID, userID, models.ResourceContacts, uuid.Nil, models.AuditActionImported, nil,
 		map[string]any{
 			"created":        result.Created,
 			"updated":        result.Updated,

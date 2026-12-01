@@ -430,13 +430,16 @@ func (a *App) DeleteRole(r *fastglue.Request) error {
 	oldSnap := roleAuditSnapshot(role)
 
 	// Delete the role (permissions associations will be cleared automatically)
-	if err := a.DB.Delete(role).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(role).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"role", id, models.AuditActionDeleted, oldSnap, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete role", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete role", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		"role", id, models.AuditActionDeleted, oldSnap, nil)
 
 	return r.SendEnvelope(map[string]string{"message": "Role deleted successfully"})
 }

@@ -146,7 +146,13 @@ func (a *App) CreateIVRFlow(r *fastglue.Request) error {
 		UpdatedByID:     &userID,
 	}
 
-	if err := a.DB.Create(&flow).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&flow).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"ivr_flow", flow.ID, models.AuditActionCreated, nil, &flow)
+	}); err != nil {
 		a.Log.Error("Failed to create IVR flow", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create IVR flow", nil, "")
 	}
@@ -154,9 +160,6 @@ func (a *App) CreateIVRFlow(r *fastglue.Request) error {
 	if a.CallManager != nil {
 		a.CallManager.InvalidateIVRFlowCache(flow.ID, flow.OrganizationID, flow.WhatsAppAccount)
 	}
-
-	a.logAudit(orgID, userID,
-		"ivr_flow", flow.ID, models.AuditActionCreated, nil, &flow)
 
 	return r.SendEnvelope(flow)
 }
@@ -248,26 +251,28 @@ func (a *App) UpdateIVRFlow(r *fastglue.Request) error {
 		updates["whatsapp_account"] = req.WhatsAppAccount
 	}
 
-	if err := a.DB.Model(flow).Updates(updates).Error; err != nil {
-		a.Log.Error("Failed to update IVR flow", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update IVR flow", nil, "")
-	}
-
-	// Reload for response
-	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(flow, flowID)
-
-	if a.CallManager != nil {
-		a.CallManager.InvalidateIVRFlowCache(flow.ID, flow.OrganizationID, flow.WhatsAppAccount)
-	}
-
 	// Compare IVR menu nodes for audit
 	var extraChanges []map[string]any
 	if req.Menu != nil {
 		extraChanges = diffIVRMenuNodes(a.DB, oldFlow.Menu, req.Menu)
 	}
 
-	a.logAudit(orgID, userID,
-		"ivr_flow", flow.ID, models.AuditActionUpdated, &oldFlow, flow, extraChanges...)
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(flow).Updates(updates).Error; err != nil {
+			return err
+		}
+		// Reload for response
+		tx.Preload("CreatedBy").Preload("UpdatedBy").First(flow, flowID)
+		return a.logAuditTx(tx, orgID, userID,
+			"ivr_flow", flow.ID, models.AuditActionUpdated, &oldFlow, flow, extraChanges...)
+	}); err != nil {
+		a.Log.Error("Failed to update IVR flow", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update IVR flow", nil, "")
+	}
+
+	if a.CallManager != nil {
+		a.CallManager.InvalidateIVRFlowCache(flow.ID, flow.OrganizationID, flow.WhatsAppAccount)
+	}
 
 	return r.SendEnvelope(flow)
 }
@@ -437,7 +442,13 @@ func (a *App) DeleteIVRFlow(r *fastglue.Request) error {
 		return nil
 	}
 
-	if err := a.DB.Delete(flow).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(flow).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"ivr_flow", flow.ID, models.AuditActionDeleted, flow, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete IVR flow", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete IVR flow", nil, "")
 	}
@@ -445,9 +456,6 @@ func (a *App) DeleteIVRFlow(r *fastglue.Request) error {
 	if a.CallManager != nil {
 		a.CallManager.InvalidateIVRFlowCache(flow.ID, flow.OrganizationID, flow.WhatsAppAccount)
 	}
-
-	a.logAudit(orgID, userID,
-		"ivr_flow", flow.ID, models.AuditActionDeleted, flow, nil)
 
 	return r.SendEnvelope(map[string]string{"message": "IVR flow deleted"})
 }

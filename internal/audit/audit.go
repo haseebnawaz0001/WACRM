@@ -2,7 +2,6 @@ package audit
 
 import (
 	"encoding/json"
-	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -110,33 +109,11 @@ func ComputeChanges(oldData, newData any) []map[string]any {
 	return changes
 }
 
-// LogAudit writes an audit log entry, synchronously (review SEC-34).
-//
-// It used to write from a goroutine, so a crash or a failed insert lost the
-// record while the change it described stood. A caller that changes data in
-// a transaction should use Write with that transaction instead, so the change
-// and its audit row commit together; LogAudit is for changes already
-// committed. Optional extraChanges are appended to the computed diff (useful
-// for masked sensitive fields).
-func LogAudit(
-	db *gorm.DB,
-	orgID, userID uuid.UUID,
-	userName string,
-	resourceType string,
-	resourceID uuid.UUID,
-	action models.AuditAction,
-	oldData, newData any,
-	extraChanges ...map[string]any,
-) {
-	if err := Write(db, orgID, userID, userName, resourceType, resourceID, action, oldData, newData, extraChanges...); err != nil {
-		slog.Error("failed to create audit log", "error", err,
-			"resource_type", resourceType, "resource_id", resourceID, "action", action)
-	}
-}
-
-// Write records an audit entry through db, which may be a transaction: pass
-// the transaction that makes the change and a rollback takes the audit row
-// with it, a commit keeps both. An update that changed nothing writes nothing.
+// Write records an audit entry through db, which should be the transaction
+// that makes the change: a rollback takes the audit row with it, a commit
+// keeps both (review SEC-34). An update that changed nothing writes nothing.
+// Optional extraChanges are appended to the computed diff (useful for masked
+// sensitive fields).
 func Write(
 	db *gorm.DB,
 	orgID, userID uuid.UUID,
