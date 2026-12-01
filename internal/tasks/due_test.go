@@ -49,7 +49,10 @@ func TestDueFor_CountsOverdueAndTodayOnly(t *testing.T) {
 	now := time.Now().UTC()
 	taskDueAt(t, db, org.ID, owner.ID, contact.ID, typeID, now.Add(-2*time.Hour))
 	taskDueAt(t, db, org.ID, owner.ID, contact.ID, typeID, now.Add(-48*time.Hour))
-	taskDueAt(t, db, org.ID, owner.ID, contact.ID, typeID, now.Add(30*time.Minute))
+	// Halfway to midnight is always later today. "Now plus 30 minutes" was
+	// tomorrow whenever the suite ran after 23:30 UTC.
+	midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+	taskDueAt(t, db, org.ID, owner.ID, contact.ID, typeID, now.Add(midnight.Sub(now)/2))
 	taskDueAt(t, db, org.ID, owner.ID, contact.ID, typeID, now.Add(20*24*time.Hour))
 
 	counts, err := tasks.New(db).DueFor(context.Background(), org.ID, owner.ID, time.UTC)
