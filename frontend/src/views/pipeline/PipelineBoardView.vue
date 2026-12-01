@@ -26,18 +26,20 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle
 } from '@/components/ui/dialog'
-import { PageHeader, SearchInput, ErrorState, ContactPicker } from '@/components/shared'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { PageHeader, SearchInput, ErrorState, ContactPicker, FilterBuilder } from '@/components/shared'
 import DealCard from './DealCard.vue'
 import DealDetailSheet from './DealDetailSheet.vue'
 import {
-  pipelinesService, dealsService,
-  type Pipeline, type BoardColumn, type Deal
+  pipelinesService, dealsService, contactsService,
+  type Pipeline, type BoardColumn, type Deal, type FilterNode, type FilterFieldInfo, type BoardFilters
 } from '@/services/api'
+import { emptyContactFilter, countContactRules, contactFilterParam } from './boardContactFilter'
 import { useAuthStore } from '@/stores/auth'
 import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { useDebounceFn } from '@vueuse/core'
-import { KanbanSquare, Plus, Settings2 } from 'lucide-vue-next'
+import { KanbanSquare, Plus, Settings2, Users } from 'lucide-vue-next'
 import { formatMoney } from '@/composables/useFormatters'
 import { unwrapResponse } from '@/lib/api-utils'
 
@@ -55,6 +57,64 @@ const fetchError = ref(false)
 const search = ref('')
 const ownerFilter = ref('all')
 const statusFilter = ref('open')
+
+// --- Contacts who match (batch K's contact_filter, given a UI) ---
+
+/** The filter the board is showing; the draft is what the popover edits. */
+const appliedContactFilter = ref<FilterNode>(emptyContactFilter())
+const draftContactFilter = ref<FilterNode>(emptyContactFilter())
+const contactFilterOpen = ref(false)
+const appliedContactRules = computed(() => countContactRules(appliedContactFilter.value))
+
+// The fields come from the registry segments use, loaded the first time the
+// filter is opened rather than with every board.
+const contactFields = ref<FilterFieldInfo[]>([])
+let contactFieldsLoaded = false
+async function loadContactFields() {
+  if (contactFieldsLoaded) return
+  contactFieldsLoaded = true
+  try {
+    const data = unwrapResponse<{ fields?: FilterFieldInfo[] }>(await contactsService.filterFields())
+    contactFields.value = data.fields || []
+  } catch {
+    contactFieldsLoaded = false
+    contactFields.value = []
+  }
+}
+
+watch(contactFilterOpen, open => {
+  if (!open) return
+  draftContactFilter.value = JSON.parse(JSON.stringify(appliedContactFilter.value))
+  loadContactFields()
+})
+
+/** The filters every board request carries, so "load more" matches the columns. */
+function boardFilters(): BoardFilters {
+  return {
+    search: search.value || undefined,
+    owner_id: ownerFilter.value === 'me' ? 'me' : undefined,
+    status: statusFilter.value,
+    contact_filter: contactFilterParam(appliedContactFilter.value)
+  }
+}
+
+async function applyContactFilter() {
+  const previous = appliedContactFilter.value
+  appliedContactFilter.value = draftContactFilter.value
+  contactFilterOpen.value = false
+  // A filter the server refuses (a half-filled condition, say) is reported
+  // and undone, rather than replacing the board with an error.
+  if (!(await fetchBoard({ contactFilterChanged: true }))) {
+    appliedContactFilter.value = previous
+  }
+}
+
+function clearContactFilter() {
+  draftContactFilter.value = emptyContactFilter()
+  appliedContactFilter.value = emptyContactFilter()
+  contactFilterOpen.value = false
+  fetchBoard()
+}
 
 const selectedDeal = ref<Deal | null>(null)
 const showCreate = ref(false)
@@ -79,31 +139,33 @@ async function fetchPipelines() {
   }
 }
 
-async function fetchBoard() {
+async function fetchBoard(opts: { contactFilterChanged?: boolean } = {}): Promise<boolean> {
   if (!pipeline.value) {
     isLoading.value = false
-    return
+    return true
   }
   try {
-    const response = await pipelinesService.board(pipeline.value.id, {
-      search: search.value || undefined,
-      owner_id: ownerFilter.value === 'me' ? 'me' : undefined,
-      status: statusFilter.value
-    })
+    const response = await pipelinesService.board(pipeline.value.id, boardFilters())
     const data = unwrapResponse<{ pipeline: Pipeline; columns?: BoardColumn[] }>(response)
     pipeline.value = data.pipeline
     columns.value = data.columns || []
     fetchError.value = false
-  } catch {
-    fetchError.value = true
+    return true
+  } catch (error: any) {
+    if (opts.contactFilterChanged && error?.response?.status === 400) {
+      toast.error(error?.response?.data?.message || t('pipeline.contactFilterInvalid'))
+    } else {
+      fetchError.value = true
+    }
+    return false
   } finally {
     isLoading.value = false
   }
 }
 
-const debouncedSearch = useDebounceFn(fetchBoard, 300)
+const debouncedSearch = useDebounceFn(() => fetchBoard(), 300)
 watch(search, debouncedSearch)
-watch([ownerFilter, statusFilter], fetchBoard)
+watch([ownerFilter, statusFilter], () => fetchBoard())
 watch(pipeline, (next, previous) => {
   if (next?.id !== previous?.id) fetchBoard()
 })
@@ -184,11 +246,7 @@ async function loadMore(column: BoardColumn) {
   if (!pipeline.value || !column.deals.length) return
   const cursor = column.deals[column.deals.length - 1].board_position
   try {
-    const response = await pipelinesService.stageDeals(pipeline.value.id, column.stage.id, cursor, {
-      search: search.value || undefined,
-      owner_id: ownerFilter.value === 'me' ? 'me' : undefined,
-      status: statusFilter.value
-    })
+    const response = await pipelinesService.stageDeals(pipeline.value.id, column.stage.id, cursor, boardFilters())
     const data = unwrapResponse<{ deals?: Deal[]; has_more: boolean }>(response)
     column.deals.push(...(data.deals || []))
     column.has_more = data.has_more
@@ -341,9 +399,39 @@ onUnmounted(() => {
           <SelectItem value="all">{{ t('pipeline.statusAll') }}</SelectItem>
         </SelectContent>
       </Select>
+
+      <Popover v-model:open="contactFilterOpen">
+        <PopoverTrigger as-child>
+          <Button variant="outline" size="sm" class="h-8">
+            <Users class="me-1.5 h-4 w-4" />
+            {{ t('pipeline.contactsWhoMatch') }}
+            <Badge v-if="appliedContactRules" variant="secondary" class="ms-1.5 px-1.5 py-0 text-[11px]">
+              {{ appliedContactRules }}
+            </Badge>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" class="w-[min(40rem,calc(100vw-2rem))]">
+          <p class="text-sm font-medium">{{ t('pipeline.contactsWhoMatch') }}</p>
+          <p class="mt-1 text-xs text-muted-foreground">{{ t('pipeline.contactsWhoMatchHint') }}</p>
+          <div class="mt-3 max-h-[60vh] overflow-y-auto">
+            <FilterBuilder v-model="draftContactFilter" :fields="contactFields" />
+          </div>
+          <div class="mt-3 flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="!appliedContactRules && !countContactRules(draftContactFilter)"
+              @click="clearContactFilter"
+            >
+              {{ t('pipeline.clearContactFilter') }}
+            </Button>
+            <Button size="sm" @click="applyContactFilter">{{ t('pipeline.applyContactFilter') }}</Button>
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
 
-    <ErrorState v-if="fetchError" :message="t('pipeline.loadFailed')" @retry="fetchBoard" />
+    <ErrorState v-if="fetchError" :message="t('pipeline.loadFailed')" @retry="() => fetchBoard()" />
 
     <!-- Columns of cards, which is what arrives. A centred "Loading" makes the
          board look empty until the moment it does not. -->
@@ -492,7 +580,7 @@ onUnmounted(() => {
       :deal="selectedDeal"
       :pipeline="pipeline"
       @close="selectedDeal = null"
-      @changed="fetchBoard"
+      @changed="() => fetchBoard()"
     />
   </div>
 </template>

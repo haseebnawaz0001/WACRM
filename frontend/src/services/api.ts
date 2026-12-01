@@ -711,6 +711,8 @@ export interface BoardFilters {
   search?: string
   status?: string
   limit?: number
+  /** A JSON contact filter (the segment filter tree): deals whose contact matches. */
+  contact_filter?: string
 }
 
 export const pipelinesService = {
