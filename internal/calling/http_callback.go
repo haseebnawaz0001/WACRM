@@ -1,8 +1,8 @@
 package calling
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -45,42 +45,42 @@ func callbackClient(timeout time.Duration) *http.Client {
 // internal host and read the response back through the IVR. The request goes
 // through the same validation and SSRF-safe dialer as webhooks (plan 10, X12).
 func executeHTTPCallback(url, method string, headers map[string]string, body string, timeout time.Duration) (*HTTPCallbackResult, error) {
-	if err := safehttp.ValidateURL(url); err != nil {
-		return nil, fmt.Errorf("http callback URL: %w", err)
+	// The templates were rendered by interpolateTemplate with the same escape
+	// modes the shared builder uses; sending goes through the builder's send
+	// half (review DUP-07) for validation, the body cap and a URL-free error.
+	if body != "" && !hasHeader(headers, "Content-Type") {
+		withType := make(map[string]string, len(headers)+1)
+		for k, v := range headers {
+			withType[k] = v
+		}
+		withType["Content-Type"] = "application/json"
+		headers = withType
 	}
-
-	var bodyReader io.Reader
-	if body != "" {
-		bodyReader = strings.NewReader(body)
-	}
-
-	req, err := http.NewRequest(method, url, bodyReader)
+	resp, err := safehttp.Rendered{
+		Method:  method,
+		URL:     url,
+		Headers: headers,
+		Body:    body,
+	}.Do(context.Background(), callbackClient(timeout), safehttp.Options{
+		Validate: true,
+		MaxBody:  64 * 1024,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("http callback: %w", err)
 	}
-
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	if body != "" && req.Header.Get("Content-Type") == "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := callbackClient(timeout).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024)) // limit to 64KB
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
 	return &HTTPCallbackResult{
 		StatusCode: resp.StatusCode,
-		Body:       string(respBody),
+		Body:       string(resp.Body),
 	}, nil
+}
+
+func hasHeader(headers map[string]string, name string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // interpolateTemplate replaces {{key}} placeholders with values from the

@@ -6,11 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/shridarpatil/whatomate/internal/safehttp"
 )
 
 func init() {
@@ -53,15 +54,24 @@ func (callWebhook) Validate(cfg Config) error {
 }
 
 func (callWebhook) Execute(ctx context.Context, d Deps, rc RunContext, cfg Config) (map[string]any, error) {
-	endpoint := render(cfg.Str("url"), rc.Vars)
 	method := strings.ToUpper(cfg.Str("method"))
 	if method == "" {
 		method = http.MethodPost
 	}
-	body := render(cfg.Str("body"), rc.Vars)
+	// Through the shared builder (review SEC-22 / DUP-07): every value is
+	// encoded for where it lands — query-escaped in the URL, CR/LF stripped
+	// in headers, JSON-escaped in the body — so a contact whose name is
+	// `","admin":true,"x":"` fills in a string instead of adding a field.
+	rendered := safehttp.Request{
+		Method:  method,
+		URL:     cfg.Str("url"),
+		Headers: cfg.StringMap("headers"),
+		Body:    cfg.Str("body"),
+		Vars:    rc.Vars,
+	}.Render()
 
 	if rc.DryRun {
-		return map[string]any{"url": endpoint, "method": method, "body": body}, nil
+		return map[string]any{"url": rendered.URL, "method": rendered.Method, "body": rendered.Body}, nil
 	}
 	if d.HTTPClient == nil {
 		// Without the SSRF-safe client this action would happily fetch the
@@ -69,34 +79,22 @@ func (callWebhook) Execute(ctx context.Context, d Deps, rc RunContext, cfg Confi
 		return nil, Permanent{ErrUnavailable}
 	}
 
+	if secret := cfg.Str("signing_secret"); cfg.Boolean("sign") && secret != "" {
+		rendered.Headers["X-WACRM-Signature"] = sign(secret, rendered.Body)
+	}
+
 	timeout := WebhookMaxTimeout
 	if seconds := cfg.Integer("timeout_s"); seconds > 0 {
 		timeout = time.Duration(seconds) * time.Second
 	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
-	req, err := http.NewRequestWithContext(callCtx, method, endpoint, strings.NewReader(body))
-	if err != nil {
-		return nil, Permanent{err}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	for key, value := range cfg.StringMap("headers") {
-		req.Header.Set(key, render(value, rc.Vars))
-	}
-	if secret := cfg.Str("signing_secret"); cfg.Boolean("sign") && secret != "" {
-		req.Header.Set("X-WACRM-Signature", sign(secret, body))
-	}
-
-	response, err := d.HTTPClient.Do(req)
+	response, err := rendered.Do(ctx, d.HTTPClient, safehttp.Options{Timeout: timeout, MaxBody: WebhookMaxBody})
 	if err != nil {
 		// A timeout or a refused connection may well work in a minute.
 		return nil, Retryable{err}
 	}
-	defer response.Body.Close()
 
-	preview, _ := io.ReadAll(io.LimitReader(response.Body, WebhookMaxBody))
-	out := map[string]any{"status_code": response.StatusCode, "response": string(preview)}
+	out := map[string]any{"status_code": response.StatusCode, "response": string(response.Body)}
 
 	switch {
 	case response.StatusCode >= 500:
