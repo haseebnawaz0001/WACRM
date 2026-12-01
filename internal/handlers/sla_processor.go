@@ -215,7 +215,19 @@ func (p *SLAProcessor) escalateTransfers(sc settingsScope, now time.Time) {
 			updates["sla_breached_at"] = now
 		}
 
-		if err := p.app.DB.Model(&transfer).Updates(updates).Error; err != nil {
+		// The escalation and its event commit together (review DUP-04), so the
+		// timeline and webhook subscribers never miss an escalation that
+		// happened, nor hear of one that rolled back.
+		if err := p.app.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&transfer).Updates(updates).Error; err != nil {
+				return err
+			}
+			return crmevents.PublishTx(tx, crmevents.New(orgID, "conversation.sla_escalated",
+				crmevents.SystemActor(), map[string]any{
+					"transfer_id": transfer.ID.String(),
+					"level":       newLevel,
+				}).ForContact(transfer.ContactID))
+		}); err != nil {
 			p.app.Log.Error("Failed to escalate transfer", "error", err, "transfer_id", transfer.ID)
 			continue
 		}
@@ -230,14 +242,6 @@ func (p *SLAProcessor) escalateTransfers(sc settingsScope, now time.Time) {
 
 		// Send notification to escalation contacts
 		p.notifyEscalation(transfer, settings, newLevel)
-
-		// And to everything outside the SLA screen: the timeline, webhook
-		// subscribers, and anybody reconstructing what happened afterwards.
-		p.app.PublishEvent(crmevents.New(orgID, "conversation.sla_escalated",
-			crmevents.SystemActor(), map[string]any{
-				"transfer_id": transfer.ID.String(),
-				"level":       newLevel,
-			}).ForContact(transfer.ContactID))
 
 		// Broadcast update
 		p.broadcastTransferUpdate(transfer, websocket.TypeTransferEscalated)
@@ -272,36 +276,40 @@ func (p *SLAProcessor) markSLABreached(sc settingsScope, now time.Time) {
 		return
 	}
 
-	ids := make([]uuid.UUID, 0, len(breaching))
-	for _, t := range breaching {
-		ids = append(ids, t.ID)
-	}
-
-	result := p.app.DB.Model(&models.AgentTransfer{}).
-		// The flag is re-checked in the UPDATE so a concurrent pass cannot
-		// announce the same breach twice.
-		Where("id IN ? AND sla_breached = ?", ids, false).
-		Updates(map[string]any{
-			"sla_breached":    true,
-			"sla_breached_at": now,
-		})
-
-	if result.Error != nil {
-		p.app.Log.Error("Failed to mark SLA breached", "error", result.Error, "org_id", orgID)
-		return
-	}
-	if result.RowsAffected == 0 {
-		return
-	}
-
-	p.app.Log.Warn("Marked transfers as SLA breached", "count", result.RowsAffected, "org_id", orgID)
-
+	// Each transfer is marked and announced in one transaction (review
+	// DUP-04). The flag is re-checked in the UPDATE, so a concurrent pass
+	// that already marked a transfer announces it and this one does not:
+	// a bulk update followed by announcing every transfer in the list would
+	// announce some breaches twice.
+	marked := 0
 	for _, transfer := range breaching {
-		p.app.PublishEvent(crmevents.New(orgID, "conversation.sla_breached",
-			crmevents.SystemActor(), map[string]any{
-				"transfer_id": transfer.ID.String(),
-				"waited_for":  now.Sub(transfer.TransferredAt).Round(time.Second).String(),
-			}).ForContact(transfer.ContactID))
+		err := p.app.DB.Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&models.AgentTransfer{}).
+				Where("id = ? AND sla_breached = ?", transfer.ID, false).
+				Updates(map[string]any{
+					"sla_breached":    true,
+					"sla_breached_at": now,
+				})
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			if err := crmevents.PublishTx(tx, crmevents.New(orgID, "conversation.sla_breached",
+				crmevents.SystemActor(), map[string]any{
+					"transfer_id": transfer.ID.String(),
+					"waited_for":  now.Sub(transfer.TransferredAt).Round(time.Second).String(),
+				}).ForContact(transfer.ContactID)); err != nil {
+				return err
+			}
+			marked++
+			return nil
+		})
+		if err != nil {
+			p.app.Log.Error("Failed to mark SLA breached", "error", err, "transfer_id", transfer.ID)
+		}
+	}
+
+	if marked > 0 {
+		p.app.Log.Warn("Marked transfers as SLA breached", "count", marked, "org_id", orgID)
 	}
 }
 
