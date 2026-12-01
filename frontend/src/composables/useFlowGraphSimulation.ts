@@ -69,11 +69,9 @@ async function requestEvaluation(body: {
 /**
  * useFlowGraphSimulation walks a v2 ChatFlowGraph node by node, mirroring
  * the backend runChatGraph executor. It powers the in-browser flow preview
- * so authors can simulate exactly the runtime the server uses.
- *
- * The exposed shape intentionally matches the legacy useFlowSimulation
- * (state, currentStep, isWaitingForInput, expectedInputType, actions)
- * so InteractivePreview can swap composables with minimal churn.
+ * so authors can simulate the runtime the server uses. Walking the graph
+ * happens here; every decision that depends on author text (conditions,
+ * templates, business hours, CRM conditions) is made by the server.
  */
 export function useFlowGraphSimulation(
   graph: Ref<ChatFlowGraph | null>,
