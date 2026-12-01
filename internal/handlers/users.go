@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/mail"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ type UserRequest struct {
 	FullName string     `json:"full_name"`
 	RoleID   *uuid.UUID `json:"role_id"`
 	IsActive *bool      `json:"is_active"`
+	// CurrentPassword is required when a user changes their own email.
+	CurrentPassword string `json:"current_password"`
 }
 
 // superAdminField is used to extract is_super_admin separately from the request body.
@@ -427,8 +430,10 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		return nil
 	}
 
+	isSelf := currentUserID == id
+
 	// Users can update themselves, others need users:write permission
-	if currentUserID != id && !a.HasPermission(currentUserID, models.ResourceUsers, models.ActionWrite, orgID) {
+	if !isSelf && !a.HasPermission(currentUserID, models.ResourceUsers, models.ActionWrite, orgID) {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Insufficient permissions", nil, "")
 	}
 
@@ -446,27 +451,82 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 
 	isMember := user.OrganizationID != orgID
 
-	// Load org-specific role for members
-	if isMember {
-		var userOrg models.UserOrganization
-		if err := a.DB.Where("user_id = ? AND organization_id = ?", id, orgID).Preload("Role").First(&userOrg).Error; err == nil && userOrg.RoleID != nil {
-			user.RoleID = userOrg.RoleID
-			user.Role = userOrg.Role
-		}
+	// The role that matters here is the one held in this org.
+	var userOrg models.UserOrganization
+	if err := a.DB.Where("user_id = ? AND organization_id = ?", id, orgID).Preload("Role").First(&userOrg).Error; err == nil && userOrg.RoleID != nil {
+		user.RoleID = userOrg.RoleID
+		user.Role = userOrg.Role
 	}
+	currentRoleID := user.RoleID
 
 	// Snapshot before changes for audit log diff.
 	oldSnap := userAuditSnapshot(&user)
 
 	var req UserRequest
 	if err := r.Decode(&req, "json"); err != nil {
-		a.Log.Error("UpdateUser: Failed to decode request", "error", err, "body", string(r.RequestCtx.PostBody()))
+		a.Log.Error("UpdateUser: Failed to decode request", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
+	actorIsSuper := a.IsSuperAdmin(currentUserID)
+	roleRequested := req.RoleID != nil && (currentRoleID == nil || *currentRoleID != *req.RoleID)
+	emailChanging := req.Email != "" && !strings.EqualFold(req.Email, user.Email)
+	passwordChanging := req.Password != ""
+
 	// Only users with users:write permission can change roles
-	if req.RoleID != nil && !a.HasPermission(currentUserID, models.ResourceUsers, models.ActionWrite, orgID) {
+	if roleRequested && !a.HasPermission(currentUserID, models.ResourceUsers, models.ActionWrite, orgID) {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Insufficient permissions to change roles", nil, "")
+	}
+
+	if isSelf {
+		// Your own role is changed by someone else (SEC-12).
+		if roleRequested && !actorIsSuper {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgOwnRole, nil, "")
+		}
+		// Your own password goes through Change password, which checks the
+		// current one; your email needs the current password too. Otherwise
+		// a borrowed session is enough to take the account over (SEC-12).
+		if passwordChanging {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+				"To change your own password, use Change password on your profile page.", nil, "")
+		}
+		if emailChanging {
+			if req.CurrentPassword == "" ||
+				bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)) != nil {
+				return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+					"To change your own email, enter your current password.", nil, "")
+			}
+		}
+	} else {
+		// Editing someone else: never a super admin unless you are one, and
+		// never someone with access you lack (SEC-10, SEC-12).
+		if !a.checkCanManage(r, currentUserID, orgID, &user, currentRoleID) {
+			return nil
+		}
+		// Someone who also belongs to another org would carry this org's
+		// password reset into that one, so only a super admin may change their
+		// sign-in details (SEC-10).
+		if (emailChanging || passwordChanging) && !actorIsSuper {
+			var otherOrgs int64
+			a.DB.Model(&models.UserOrganization{}).
+				Where("user_id = ? AND organization_id <> ?", id, orgID).Count(&otherOrgs)
+			if otherOrgs > 0 {
+				return r.SendErrorEnvelope(fasthttp.StatusForbidden,
+					"This person also belongs to another organization, so only a super admin can change their email or password.", nil, "")
+			}
+		}
+	}
+
+	var newRole *models.CustomRole
+	if req.RoleID != nil {
+		var role models.CustomRole
+		if err := a.DB.Where("id = ? AND organization_id = ?", req.RoleID, orgID).First(&role).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid role", nil, "")
+		}
+		newRole = &role
+		if roleRequested && !a.canGrantRole(currentUserID, orgID, &role.ID) {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgRoleTooPowerful, nil, "")
+		}
 	}
 
 	// For cross-org members, only allow role updates
@@ -474,23 +534,24 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		if req.RoleID == nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Only role can be updated for organization members", nil, "")
 		}
-		// Validate role exists and belongs to org
-		var newRole models.CustomRole
-		if err := a.DB.Where("id = ? AND organization_id = ?", req.RoleID, orgID).First(&newRole).Error; err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid role", nil, "")
-		}
-		// Update role in user_organizations only
-		if err := a.DB.Model(&models.UserOrganization{}).
-			Where("user_id = ? AND organization_id = ?", id, orgID).
-			Update("role_id", req.RoleID).Error; err != nil {
-			a.Log.Error("Failed to update member role", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update member role", nil, "")
+		err := a.DB.Transaction(func(tx *gorm.DB) error {
+			if isAdminRole(tx, orgID, currentRoleID) && !isAdminRole(tx, orgID, req.RoleID) {
+				if err := guardLastAdmin(tx, orgID, id); err != nil {
+					return err
+				}
+			}
+			return tx.Model(&models.UserOrganization{}).
+				Where("user_id = ? AND organization_id = ?", id, orgID).
+				Update("role_id", req.RoleID).Error
+		})
+		if err != nil {
+			return a.sendLastAdminOr(r, err, "Failed to update member role", "Failed to update member role")
 		}
 		a.InvalidateUserPermissionsCache(user.ID)
 
 		// Return updated response
 		user.RoleID = req.RoleID
-		user.Role = &newRole
+		user.Role = newRole
 
 		a.logAudit(orgID, currentUserID,
 			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user))
@@ -501,7 +562,7 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	}
 
 	// Native user: full update
-	if req.Email != "" {
+	if emailChanging {
 		if _, err := mail.ParseAddress(req.Email); err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid email format", nil, "")
 		}
@@ -514,7 +575,7 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	if req.FullName != "" {
 		user.FullName = req.FullName
 	}
-	if req.Password != "" {
+	if passwordChanging {
 		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			a.Log.Error("Failed to hash password", "error", err)
@@ -526,47 +587,57 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	// Handle role update
 	roleChanged := false
 	if req.RoleID != nil {
-		// Validate role exists and belongs to org
-		var newRole models.CustomRole
-		if err := a.DB.Where("id = ? AND organization_id = ?", req.RoleID, orgID).First(&newRole).Error; err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid role", nil, "")
-		}
-		// Prevent self-demotion from admin
-		if currentUserID == id && user.Role != nil && user.Role.Name == "admin" && newRole.Name != "admin" {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot demote yourself", nil, "")
-		}
-		if user.RoleID == nil || *user.RoleID != *req.RoleID {
-			roleChanged = true
-		}
+		roleChanged = roleRequested
 		user.RoleID = req.RoleID
 		user.Role = nil // Clear the preloaded role to prevent GORM from using the old association
 	}
 
 	deactivated := false
+	activeChanged := false
 	if req.IsActive != nil {
 		// Prevent user from deactivating themselves
-		if currentUserID == id && !*req.IsActive {
+		if isSelf && !*req.IsActive {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot deactivate yourself", nil, "")
 		}
 		deactivated = user.IsActive && !*req.IsActive
+		activeChanged = user.IsActive != *req.IsActive
 		user.IsActive = *req.IsActive
 	}
 
 	// Handle super admin update - only superadmins can change this
+	superAdminChanged := false
 	if saField := parseSuperAdminField(r); saField != nil {
-		if !a.IsSuperAdmin(currentUserID) {
+		if !actorIsSuper {
 			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "Only super admins can modify super admin status", nil, "")
 		}
 		// Prevent removing own super admin status
-		if currentUserID == id && !*saField && user.IsSuperAdmin {
+		if isSelf && !*saField && user.IsSuperAdmin {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot remove your own super admin status", nil, "")
 		}
+		superAdminChanged = user.IsSuperAdmin != *saField
 		user.IsSuperAdmin = *saField
 	}
 
-	if err := a.DB.Save(&user).Error; err != nil {
-		a.Log.Error("Failed to update user", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update user", nil, "")
+	losesAdmin := deactivated || (roleChanged && isAdminRole(a.DB, orgID, currentRoleID) && !isAdminRole(a.DB, orgID, req.RoleID))
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if losesAdmin {
+			if err := guardLastAdmin(tx, orgID, id); err != nil {
+				return err
+			}
+		}
+		if err := tx.Save(&user).Error; err != nil {
+			return err
+		}
+		if roleChanged {
+			// Keep the membership row, which is what permissions read, in step.
+			return tx.Model(&models.UserOrganization{}).
+				Where("user_id = ? AND organization_id = ?", user.ID, orgID).
+				Update("role_id", user.RoleID).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return a.sendLastAdminOr(r, err, "Failed to update user", "Failed to update user")
 	}
 
 	// A deactivated user's live work has to go somewhere (plan 10, S8).
@@ -577,13 +648,16 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		a.releaseUserWork(orgID, id, currentUserID)
 	}
 
-	// Invalidate permissions cache if role changed
-	if roleChanged {
-		// Sync role change to UserOrganization for this org
-		a.DB.Model(&models.UserOrganization{}).
-			Where("user_id = ? AND organization_id = ?", user.ID, orgID).
-			Update("role_id", user.RoleID)
+	// Anything that changes what the user may do clears their cached
+	// permissions and session status, so it applies on their next request
+	// rather than when a cache entry happens to expire (SEC-13).
+	if roleChanged || activeChanged || superAdminChanged {
 		a.InvalidateUserPermissionsCache(user.ID)
+	}
+	// A deactivated account, or one whose password someone else reset, must
+	// sign in again everywhere (SEC-04, SEC-10).
+	if deactivated || (passwordChanging && !isSelf) {
+		a.revokeUserSessions(user.ID)
 	}
 
 	// Load role for response
@@ -629,14 +703,27 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "User not found", nil, "")
 	}
 
+	var targetRoleID *uuid.UUID
+	var membership models.UserOrganization
+	if err := a.DB.Where("user_id = ? AND organization_id = ?", id, orgID).First(&membership).Error; err == nil {
+		targetRoleID = membership.RoleID
+	}
+	if !a.checkCanManage(r, currentUserID, orgID, &user, targetRoleID) {
+		return nil
+	}
+
 	isMember := user.OrganizationID != orgID
 
 	if isMember {
 		// Cross-org member: only remove from this organization
-		result := a.DB.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{})
-		if result.Error != nil {
-			a.Log.Error("Failed to remove member", "error", result.Error)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to remove member", nil, "")
+		err := a.DB.Transaction(func(tx *gorm.DB) error {
+			if err := guardLastAdmin(tx, orgID, id); err != nil {
+				return err
+			}
+			return tx.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{}).Error
+		})
+		if err != nil {
+			return a.sendLastAdminOr(r, err, "Failed to remove member", "Failed to remove member")
 		}
 		a.InvalidateUserPermissionsCache(id)
 		cleanup := a.releaseUserWork(orgID, id, currentUserID)
@@ -650,38 +737,64 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 		})
 	}
 
-	// Native user: check last admin constraint, then delete user account
-
-	// Load org-specific role for admin check
-	var userOrg models.UserOrganization
-	if err := a.DB.Where("user_id = ? AND organization_id = ?", id, orgID).Preload("Role").First(&userOrg).Error; err == nil && userOrg.Role != nil && userOrg.Role.Name == "admin" {
-		var adminRole models.CustomRole
-		if err := a.DB.Where("organization_id = ? AND name = ? AND is_system = ?", orgID, "admin", true).First(&adminRole).Error; err == nil {
-			var adminCount int64
-			a.DB.Model(&models.UserOrganization{}).
-				Where("organization_id = ? AND role_id = ? AND deleted_at IS NULL", orgID, adminRole.ID).
-				Count(&adminCount)
-			if adminCount <= 1 {
-				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot delete the last admin", nil, "")
-			}
-		}
-	}
-
-	// Release the work before the row goes: once the user is soft-deleted the
-	// rows pointing at them are still there, just pointing at nothing.
-	cleanup := a.releaseUserWork(orgID, id, currentUserID)
-
-	result := a.DB.Where("id = ?", id).Delete(&models.User{})
-	if result.Error != nil {
-		a.Log.Error("Failed to delete user", "error", result.Error)
+	// Native user: the account goes, and with it every membership. Each org
+	// the user belongs to must keep an admin, not just this one (SEC-30).
+	var orgIDs []uuid.UUID
+	if err := a.DB.Model(&models.UserOrganization{}).Where("user_id = ?", id).Pluck("organization_id", &orgIDs).Error; err != nil {
+		a.Log.Error("Failed to list user memberships", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete user", nil, "")
 	}
-	if result.RowsAffected == 0 {
+
+	// Check first, so a refused delete does not release the user's work. The
+	// work is released before the row goes (once the user is soft-deleted the
+	// rows pointing at them point at nothing), and the delete re-checks under
+	// lock in case another admin was removed in between.
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		for _, oid := range orgIDs {
+			if err := guardLastAdmin(tx, oid, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errLastAdmin) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+				"This person is the last admin of one of their organizations. Make someone else an admin there first.", nil, "")
+		}
+		return a.sendLastAdminOr(r, err, "Failed to check admins", "Failed to delete user")
+	}
+
+	cleanup := a.releaseUserWork(orgID, id, currentUserID)
+
+	var rowsAffected int64
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		// Re-check under lock: another admin may have been removed meanwhile.
+		for _, oid := range orgIDs {
+			if err := guardLastAdmin(tx, oid, id); err != nil {
+				return err
+			}
+		}
+		res := tx.Where("id = ?", id).Delete(&models.User{})
+		if res.Error != nil {
+			return res.Error
+		}
+		rowsAffected = res.RowsAffected
+		return tx.Where("user_id = ?", id).Delete(&models.UserOrganization{}).Error
+	})
+	if err != nil {
+		if errors.Is(err, errLastAdmin) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+				"This person is the last admin of one of their organizations. Make someone else an admin there first.", nil, "")
+		}
+		return a.sendLastAdminOr(r, err, "Failed to delete user", "Failed to delete user")
+	}
+	if rowsAffected == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "User not found", nil, "")
 	}
 
-	// Delete all UserOrganization entries for this user
-	a.DB.Where("user_id = ?", id).Delete(&models.UserOrganization{})
+	a.InvalidateUserPermissionsCache(id)
+	a.revokeUserSessions(id)
 
 	a.logAudit(orgID, currentUserID,
 		"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)

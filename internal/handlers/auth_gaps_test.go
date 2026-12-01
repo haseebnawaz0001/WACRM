@@ -25,6 +25,7 @@ func generateRefreshTokenWithJTI(t *testing.T, secret string, user *models.User,
 		OrganizationID: user.OrganizationID,
 		Email:          user.Email,
 		RoleID:         user.RoleID,
+		TokenType:      middleware.TokenTypeRefresh,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiry)),

@@ -22,14 +22,33 @@ type RateLimitOpts struct {
 	Window     time.Duration // Fixed window duration.
 	KeyPrefix  string        // Redis key prefix (e.g., "login", "register").
 	TrustProxy bool          // Trust X-Forwarded-For / X-Real-IP headers.
+	// TrustedProxyHops is how many reverse proxies in front of the server
+	// append to X-Forwarded-For. The client address is the entry that many
+	// places from the right; everything left of it was written by the client
+	// and can say anything (SEC-19). Zero means one.
+	TrustedProxyHops int
 }
+
+// incrWithExpiry increments the window counter and makes sure it expires, in
+// one round trip the server runs atomically. The TTL check also repairs a key
+// left without an expiry, so a counter can never block a client forever
+// (SEC-19).
+var incrWithExpiry = redis.NewScript(`
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`)
 
 // RateLimit returns a fastglue middleware that enforces a fixed-window
 // rate limit per client IP using Redis INCR + EXPIRE.
 // It fails open: if Redis is unavailable the request is allowed through.
 func RateLimit(opts RateLimitOpts) fastglue.FastMiddleware {
 	return func(r *fastglue.Request) *fastglue.Request {
-		ip := extractClientIP(r, opts.TrustProxy)
+		ip := extractClientIP(r, opts.TrustProxy, opts.TrustedProxyHops)
 		key := fmt.Sprintf("ratelimit:%s:%s", opts.KeyPrefix, ip)
 		return enforce(opts, r, key)
 	}
@@ -44,7 +63,7 @@ func UserAwareRateLimit(opts RateLimitOpts) fastglue.FastMiddleware {
 		if uid, ok := r.RequestCtx.UserValue(ContextKeyUserID).(uuid.UUID); ok && uid != uuid.Nil {
 			identity = "u:" + uid.String()
 		} else {
-			identity = "ip:" + extractClientIP(r, opts.TrustProxy)
+			identity = "ip:" + extractClientIP(r, opts.TrustProxy, opts.TrustedProxyHops)
 		}
 		key := fmt.Sprintf("ratelimit:%s:%s", opts.KeyPrefix, identity)
 		return enforce(opts, r, key)
@@ -58,26 +77,15 @@ func enforce(opts RateLimitOpts, r *fastglue.Request, key string) *fastglue.Requ
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	count, err := opts.Redis.Incr(ctx, key).Result()
-	if err != nil {
+	res, err := incrWithExpiry.Run(ctx, opts.Redis, []string{key}, opts.Window.Milliseconds()).Int64Slice()
+	if err != nil || len(res) != 2 {
 		// Fail open — log and allow request.
-		opts.Log.Error("Rate limit Redis INCR failed", "error", err, "key", key)
+		opts.Log.Error("Rate limit Redis update failed", "error", err, "key", key)
 		return r
 	}
-
-	// Set expiry on first increment (new window).
-	if count == 1 {
-		if err := opts.Redis.Expire(ctx, key, opts.Window).Err(); err != nil {
-			opts.Log.Error("Rate limit Redis EXPIRE failed", "error", err, "key", key)
-		}
-	}
+	count, ttl := res[0], time.Duration(res[1])*time.Millisecond
 
 	if count > int64(opts.Max) {
-		// Look up remaining TTL for Retry-After header.
-		ttl, err := opts.Redis.TTL(ctx, key).Result()
-		if err != nil || ttl < 0 {
-			ttl = opts.Window
-		}
 		retryAfter := max(int(ttl.Seconds()), 1)
 
 		r.RequestCtx.Response.Header.Set("Retry-After", fmt.Sprintf("%d", retryAfter))
@@ -90,14 +98,26 @@ func enforce(opts RateLimitOpts, r *fastglue.Request, key string) *fastglue.Requ
 }
 
 // extractClientIP returns the client IP address from the request.
-// When trustProxy is true, it checks X-Forwarded-For and X-Real-IP headers first.
-func extractClientIP(r *fastglue.Request, trustProxy bool) string {
+//
+// When trustProxy is true the server sits behind hops reverse proxies, each of
+// which appends the address it received the request from to X-Forwarded-For.
+// The client is therefore the entry hops places from the right. Entries to the
+// left of it were sent by the client and are ignored: trusting the left-most
+// one let anyone pick a fresh "IP" per request and walk past the login limit.
+func extractClientIP(r *fastglue.Request, trustProxy bool, hops int) string {
 	if trustProxy {
-		// X-Forwarded-For may contain a chain: "client, proxy1, proxy2"
+		if hops < 1 {
+			hops = 1
+		}
 		if xff := string(r.RequestCtx.Request.Header.Peek("X-Forwarded-For")); xff != "" {
-			parts := strings.SplitN(xff, ",", 2)
-			ip := strings.TrimSpace(parts[0])
-			if ip != "" {
+			parts := strings.Split(xff, ",")
+			idx := len(parts) - hops
+			if idx < 0 {
+				// Fewer entries than proxies: the left-most is the closest we
+				// have to the client, and it was written by our own proxy.
+				idx = 0
+			}
+			if ip := strings.TrimSpace(parts[idx]); ip != "" {
 				return ip
 			}
 		}

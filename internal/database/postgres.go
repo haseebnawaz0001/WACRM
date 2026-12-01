@@ -143,6 +143,9 @@ func GetMigrationModels() []MigrationModel {
 		{"AutomationRun", &models.AutomationRun{}},
 		{"AutomationContactState", &models.AutomationContactState{}},
 		{"AutomationWait", &models.AutomationWait{}},
+
+		// batch A (code review)
+		{"OrganizationInvite", &models.OrganizationInvite{}},
 	}
 }
 
@@ -415,6 +418,10 @@ func getIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_tasks_owner_due ON tasks(organization_id, owner_id, status, due_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_contact_activities_type_time ON contact_activities(organization_id, type, occurred_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_deal_stage_history_org_time ON deal_stage_history(organization_id, created_at)`,
+
+		// batch A (code review)
+		// Invites are listed per org, newest first (SEC-07).
+		`CREATE INDEX IF NOT EXISTS idx_organization_invites_org_created ON organization_invites(organization_id, created_at DESC)`,
 	}
 }
 

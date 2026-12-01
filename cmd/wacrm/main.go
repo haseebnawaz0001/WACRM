@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -264,7 +265,6 @@ func runServer(args []string) {
 	// Setup middleware (CORS is handled by corsWrapper at fasthttp level)
 	g.Before(middleware.SecurityHeaders())
 	g.Before(middleware.RequestLogger(lo))
-	g.Before(middleware.Recovery(lo))
 	g.Before(middleware.CSRFProtection())
 
 	// Setup routes
@@ -281,7 +281,9 @@ func runServer(args []string) {
 
 	// Create server with CORS wrapper
 	server := &fasthttp.Server{
-		Handler:            corsWrapper(g.Handler(), allowedOrigins),
+		// RecoverPanics is outermost so a panic anywhere — a route, a Before
+		// hook, the CORS wrapper — answers 500 instead of killing the process.
+		Handler:            middleware.RecoverPanics(lo, corsWrapper(g.Handler(), allowedOrigins)),
 		ReadTimeout:        time.Duration(cfg.Server.ReadTimeout) * time.Second,
 		WriteTimeout:       time.Duration(cfg.Server.WriteTimeout) * time.Second,
 		MaxRequestBodySize: 15 * 1024 * 1024,
@@ -528,18 +530,22 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 			"window_seconds", cfg.RateLimit.WindowSeconds)
 
 		g.POST("/api/auth/login", withRateLimit(app.Login, middleware.RateLimitOpts{
-			Redis: rdb, Log: lo, Max: cfg.RateLimit.LoginMaxAttempts, Window: window, KeyPrefix: "login", TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.LoginMaxAttempts, Window: window, KeyPrefix: "login", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		}))
 		g.POST("/api/auth/register", withRateLimit(app.Register, middleware.RateLimitOpts{
-			Redis: rdb, Log: lo, Max: cfg.RateLimit.RegisterMaxAttempts, Window: window, KeyPrefix: "register", TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.RegisterMaxAttempts, Window: window, KeyPrefix: "register", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
+		}))
+		g.GET("/api/auth/invites/{token}", withRateLimit(app.GetInvitePreview, middleware.RateLimitOpts{
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.RegisterMaxAttempts, Window: window, KeyPrefix: "invite_preview", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		}))
 		g.POST("/api/auth/refresh", withRateLimit(app.RefreshToken, middleware.RateLimitOpts{
-			Redis: rdb, Log: lo, Max: cfg.RateLimit.RefreshMaxAttempts, Window: window, KeyPrefix: "refresh", TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.RefreshMaxAttempts, Window: window, KeyPrefix: "refresh", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		}))
 	} else {
 		g.POST("/api/auth/login", app.Login)
 		g.POST("/api/auth/register", app.Register)
 		g.POST("/api/auth/refresh", app.RefreshToken)
+		g.GET("/api/auth/invites/{token}", app.GetInvitePreview)
 	}
 	g.POST("/api/auth/logout", app.Logout)
 	g.POST("/api/auth/switch-org", app.SwitchOrg)
@@ -550,10 +556,10 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	if cfg.RateLimit.Enabled {
 		window := time.Duration(cfg.RateLimit.WindowSeconds) * time.Second
 		g.GET("/api/auth/sso/{provider}/init", withRateLimit(app.InitSSO, middleware.RateLimitOpts{
-			Redis: rdb, Log: lo, Max: cfg.RateLimit.SSOMaxAttempts, Window: window, KeyPrefix: "sso_init", TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.SSOMaxAttempts, Window: window, KeyPrefix: "sso_init", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		}))
 		g.GET("/api/auth/sso/{provider}/callback", withRateLimit(app.CallbackSSO, middleware.RateLimitOpts{
-			Redis: rdb, Log: lo, Max: cfg.RateLimit.SSOMaxAttempts, Window: window, KeyPrefix: "sso_callback", TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis: rdb, Log: lo, Max: cfg.RateLimit.SSOMaxAttempts, Window: window, KeyPrefix: "sso_callback", TrustProxy: cfg.RateLimit.TrustProxy, TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		}))
 	} else {
 		g.GET("/api/auth/sso/{provider}/init", app.InitSSO)
@@ -567,33 +573,26 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	// WebSocket route (auth via message-based flow after upgrade)
 	g.GET("/ws", app.WebSocketHandler)
 
-	// For protected routes, we'll use a path-based middleware approach
-	// Apply auth middleware globally but check path in the middleware
+	// Authentication. Which routes skip it comes from the route permission
+	// table (route_permissions.go), so the table and the middleware cannot
+	// drift apart (SEC-32). Everything else under /api needs a valid access
+	// token or API key, re-checked against the user's current status.
+	auth := middleware.AuthWithOptions(middleware.AuthOptions{
+		Secret:  app.Config.JWT.Secret,
+		DB:      app.DB,
+		Session: app.CheckSession,
+	})
 	g.Before(func(r *fastglue.Request) *fastglue.Request {
+		method := string(r.RequestCtx.Method())
 		// Skip auth for OPTIONS preflight requests (handled by CORS middleware)
-		if string(r.RequestCtx.Method()) == "OPTIONS" {
+		if method == "OPTIONS" {
 			return r
 		}
 		path := string(r.RequestCtx.Path())
-		// Skip auth for public routes
-		if path == "/health" || path == "/ready" ||
-			path == "/api/auth/login" || path == "/api/auth/register" || path == "/api/auth/refresh" ||
-			path == "/api/auth/logout" || path == "/api/webhook" || path == "/ws" {
+		if !strings.HasPrefix(path, "/api") || isPublicRoute(method, path) {
 			return r
 		}
-		// Skip auth for SSO routes (they handle their own auth via state tokens)
-		if len(path) >= 13 && path[:13] == "/api/auth/sso" {
-			return r
-		}
-		// Skip auth for custom action redirects (uses one-time token)
-		if len(path) >= 28 && path[:28] == "/api/custom-actions/redirect" {
-			return r
-		}
-		// Apply auth for all other /api routes (supports both JWT and API key)
-		if len(path) > 4 && path[:4] == "/api" {
-			return middleware.AuthWithDB(app.Config.JWT.Secret, app.DB)(r)
-		}
-		return r
+		return auth(r)
 	})
 
 	// Global rate limit on all /api/ routes, keyed by user ID (or IP if unauthenticated).
@@ -608,12 +607,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 			apiWindow = 60
 		}
 		apiRL := middleware.UserAwareRateLimit(middleware.RateLimitOpts{
-			Redis:      rdb,
-			Log:        lo,
-			Max:        apiMax,
-			Window:     time.Duration(apiWindow) * time.Second,
-			KeyPrefix:  "api_global",
-			TrustProxy: cfg.RateLimit.TrustProxy,
+			Redis:            rdb,
+			Log:              lo,
+			Max:              apiMax,
+			Window:           time.Duration(apiWindow) * time.Second,
+			KeyPrefix:        "api_global",
+			TrustProxy:       cfg.RateLimit.TrustProxy,
+			TrustedProxyHops: cfg.RateLimit.TrustedProxyHops,
 		})
 		g.Before(func(r *fastglue.Request) *fastglue.Request {
 			path := string(r.RequestCtx.Path())
@@ -787,6 +787,9 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 
 	// User Management (admin only - enforced by middleware)
 	g.GET("/api/users", app.ListUsers)
+	g.GET("/api/invites", app.ListInvites)
+	g.POST("/api/invites", app.CreateInvite)
+	g.DELETE("/api/invites/{id}", app.RevokeInvite)
 	g.POST("/api/users", app.CreateUser)
 	g.GET("/api/users/{id}", app.GetUser)
 	g.PUT("/api/users/{id}", app.UpdateUser)

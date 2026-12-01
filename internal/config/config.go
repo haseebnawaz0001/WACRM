@@ -185,6 +185,9 @@ type RateLimitConfig struct {
 	TrustProxy          bool `koanf:"trust_proxy"`
 	APIMaxRequests      int  `koanf:"api_max_requests"`
 	APIWindowSeconds    int  `koanf:"api_window_seconds"`
+	// TrustedProxyHops is how many reverse proxies append to X-Forwarded-For
+	// in front of the server. 0 means 1. Only read when TrustProxy is true.
+	TrustedProxyHops int `koanf:"trusted_proxy_hops"`
 }
 
 // Load loads configuration from file and environment variables

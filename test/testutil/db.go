@@ -179,6 +179,8 @@ func runMigrations(db *gorm.DB) error {
 		&models.AutomationRun{},
 		&models.AutomationContactState{},
 		&models.AutomationWait{},
+		// batch A (code review)
+		&models.OrganizationInvite{},
 	)
 }
 

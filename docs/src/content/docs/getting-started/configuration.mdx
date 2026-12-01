@@ -78,6 +78,7 @@ refresh_max_attempts = 30
 sso_max_attempts = 10
 window_seconds = 60
 trust_proxy = false           # true if behind a reverse proxy (uses X-Forwarded-For / X-Real-IP)
+trusted_proxy_hops = 1        # how many proxies append to X-Forwarded-For (e.g. 2 for Cloudflare + nginx)
 api_max_requests = 200        # Cap across all /api routes, keyed by user (IP when unauthenticated)
 api_window_seconds = 60
 
@@ -218,6 +219,7 @@ Off by default. Turn on with `enabled = true` for any internet-facing deployment
 | `api_max_requests` | Cap across all `/api` routes, keyed by authenticated user ID (falling back to IP for unauthenticated requests). Defaults to `200` when unset or `0`. |
 | `api_window_seconds` | Window for `api_max_requests`. Defaults to `60` when unset or `0`. |
 | `trust_proxy` | Set to `true` only if you run behind a trusted reverse proxy (nginx, Cloudflare, ALB) — otherwise clients can spoof their IP via `X-Forwarded-For`. |
+| `trusted_proxy_hops` | How many reverse proxies sit in front of the server (default 1). The client IP is taken that many entries from the right of `X-Forwarded-For`; anything to the left was written by the client and is ignored. |
 
 Implemented as Redis fixed-window counters. The limiter **fails open**: if Redis is unreachable the error is logged and the request is allowed through.
 

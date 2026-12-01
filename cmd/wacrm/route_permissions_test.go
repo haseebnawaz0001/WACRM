@@ -45,8 +45,8 @@ func TestRoutePermissions_UnauthenticatedRoutesAreTheExpectedSet(t *testing.T) {
 		"GET /api/auth/sso/providers",
 		"GET /api/auth/sso/{provider}/callback",
 		"GET /api/auth/sso/{provider}/init",
+		"GET /api/auth/invites/{token}",
 		"GET /api/custom-actions/redirect/{token}",
-		"GET /api/embedded-signup/config",
 		"GET /api/webhook",
 		"POST /api/auth/login",
 		"POST /api/auth/logout",
@@ -70,6 +70,7 @@ func TestRoutePermissions_SelfAndScopedRoutesStayNarrow(t *testing.T) {
 
 	wantSelf := []string{
 		"GET /api/auth/ws-token",
+		"GET /api/embedded-signup/config",
 		"GET /api/me",
 		"GET /api/me/organizations",
 		"GET /api/notifications",
