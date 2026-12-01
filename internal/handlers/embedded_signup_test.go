@@ -51,6 +51,7 @@ func TestApp_ExchangeToken_Success_AutoRegistration(t *testing.T) {
 				// Phone info - use timestamp to ensure unique account names
 				w.WriteHeader(http.StatusOK)
 				_ = json.NewEncoder(w).Encode(map[string]string{
+					"id":                   phoneID,
 					"verified_name":        fmt.Sprintf("Test Business %d", time.Now().UnixNano()),
 					"display_phone_number": "+1234567890",
 				})
@@ -153,6 +154,7 @@ func TestApp_ExchangeToken_Success_PendingRegistration(t *testing.T) {
 			} else {
 				w.WriteHeader(http.StatusOK)
 				_ = json.NewEncoder(w).Encode(map[string]string{
+					"id":            phoneID,
 					"verified_name": fmt.Sprintf("Test Business %d", time.Now().UnixNano()),
 				})
 			}
@@ -300,6 +302,7 @@ func TestApp_ExchangeToken_Success_CodeOnly_Discovery(t *testing.T) {
 		case strings.Contains(path, phoneID): // Phone Info
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]string{
+				"id":                   phoneID,
 				"verified_name":        "Discovered Phone",
 				"display_phone_number": "+1999999999",
 			})

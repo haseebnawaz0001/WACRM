@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crypto"
@@ -154,6 +155,12 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTaken, nil, "")
 	}
 
+	// The account is created active, so Meta has to confirm the token can
+	// use this number first (SEC-18).
+	if err := a.verifyPhoneWithMeta(req.PhoneID, req.AccessToken, apiVersion); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+	}
+
 	// Unsetting the old defaults and inserting the new account succeed or
 	// fail together, so a failed insert cannot leave the org with no default
 	// account (SEC-31).
@@ -222,6 +229,27 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	var req AccountRequest
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
+	}
+
+	// A new number, token or API version is checked with Meta before it is
+	// saved: the account stays active, and inbound messages for the number
+	// would start arriving here (SEC-18). account holds decrypted secrets.
+	if (req.PhoneID != "" && req.PhoneID != account.PhoneID) ||
+		(req.AccessToken != "" && req.AccessToken != account.AccessToken) ||
+		(req.APIVersion != "" && req.APIVersion != account.APIVersion) {
+		phoneID, token, version := account.PhoneID, account.AccessToken, account.APIVersion
+		if req.PhoneID != "" {
+			phoneID = req.PhoneID
+		}
+		if req.AccessToken != "" {
+			token = req.AccessToken
+		}
+		if req.APIVersion != "" {
+			version = req.APIVersion
+		}
+		if err := a.verifyPhoneWithMeta(phoneID, token, version); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+		}
 	}
 
 	// Update fields if provided
@@ -670,6 +698,9 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 	// 3. We can now create/update the account
 	account, phoneInfo, existingAccount, oldAccount, err := a.createOrUpdateAccount(ctx, orgID, phoneID, wabaID, name, req.WebhookVerifyToken, accessToken, appSecret)
 	if err != nil {
+		if errors.Is(err, errPhoneUnverified) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, errPhoneNotVerified, nil, "")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, err.Error(), nil, "")
 	}
 
@@ -840,6 +871,12 @@ func (a *App) createOrUpdateAccount(ctx context.Context, orgID uuid.UUID, phoneI
 		return nil, nil, false, nil, fmt.Errorf("failed to check phone number: %w", err)
 	} else if taken {
 		return nil, nil, false, nil, errors.New(errPhoneIDTaken)
+	}
+
+	// Registration can make the account active, so Meta has to confirm the
+	// exchanged token can use this number first (SEC-18).
+	if err := a.verifyPhoneWithMeta(phoneID, accessToken, a.Config.WhatsApp.APIVersion); err != nil {
+		return nil, nil, false, nil, err
 	}
 
 	// Fetch phone info from Meta using WhatsApp service unconditionally
@@ -1045,7 +1082,37 @@ func (a *App) defaultAPIVersion() string {
 const (
 	errPhoneIDTaken       = "This phone number ID is already connected to another WhatsApp account. A number can only be connected once."
 	errPhoneIDTakenOrName = "Another WhatsApp account already uses this name or phone number ID."
+	errPhoneNotVerified   = "Meta did not confirm that this access token can use this phone number ID. Check the phone number ID and the token's permissions, then try again."
 )
+
+// errPhoneUnverified is returned by the embedded-signup path when Meta does
+// not confirm the number, so the handler can answer 400 with the plain text.
+var errPhoneUnverified = errors.New(errPhoneNotVerified)
+
+// verifyPhoneWithMeta asks Meta whether accessToken can read phoneID before
+// an account using them is activated (SEC-18). Inbound webhooks are routed by
+// phone_id, so activating a number the token cannot read would let one tenant
+// claim another's number. The request goes through the app's outbound client
+// (safehttp in production).
+//
+// A server with no WhatsApp client configured cannot ask, and logs that it
+// skipped the check; every real deployment builds one at startup.
+func (a *App) verifyPhoneWithMeta(phoneID, accessToken, apiVersion string) error {
+	if a.WhatsApp == nil {
+		a.Log.Warn("No WhatsApp client configured; phone number not verified with Meta", "phone_id", phoneID)
+		return nil
+	}
+	if apiVersion == "" {
+		apiVersion = a.defaultAPIVersion()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.WhatsApp.WithHTTPClient(a.HTTPClient).VerifyPhoneAccess(ctx, phoneID, accessToken, apiVersion); err != nil {
+		a.Log.Warn("Meta did not confirm phone number access", "phone_id", phoneID, "error", err)
+		return errPhoneUnverified
+	}
+	return nil
+}
 
 // phoneIDTaken reports whether a live account other than excludeID, in any
 // organization, already holds phoneID.

@@ -61,6 +61,13 @@ func newMockWhatsAppServer() *mockWhatsAppServer {
 			m.handleMessages(w, r)
 		case strings.HasPrefix(r.URL.Path, "/v18.0/phone-123") && strings.HasSuffix(r.URL.Path, "/media") && r.Method == http.MethodPost:
 			m.handleMediaUpload(w, r)
+		// GET /{phone_id}: the ownership check made before an account is
+		// activated (SEC-18). The token above can read every phone-123 number.
+		case strings.HasPrefix(r.URL.Path, "/v18.0/phone-123") && r.Method == http.MethodGet &&
+			strings.Count(r.URL.Path, "/") == 2:
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"id": strings.TrimPrefix(r.URL.Path, "/v18.0/"),
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
