@@ -415,6 +415,11 @@ func getIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_tasks_owner_due ON tasks(organization_id, owner_id, status, due_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_contact_activities_type_time ON contact_activities(organization_id, type, occurred_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_deal_stage_history_org_time ON deal_stage_history(organization_id, created_at)`,
+
+		// batch F (code review)
+		// Campaign start, retry and the worker's completion check all read a
+		// campaign's recipients by status (COR-03).
+		`CREATE INDEX IF NOT EXISTS idx_bulk_recipients_campaign_status ON bulk_message_recipients(campaign_id, status)`,
 	}
 }
 

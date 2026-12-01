@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -401,6 +402,24 @@ func (a *App) DeleteCampaign(r *fastglue.Request) error {
 	})
 }
 
+// Campaign states each action may move a campaign out of. Every transition is a
+// conditional UPDATE on these, so two requests racing for the same transition
+// cannot both win (COR-03).
+var (
+	startableCampaignStatuses = []models.CampaignStatus{
+		models.CampaignStatusDraft, models.CampaignStatusScheduled, models.CampaignStatusPaused,
+	}
+	runningCampaignStatuses = []models.CampaignStatus{
+		models.CampaignStatusProcessing, models.CampaignStatusQueued,
+	}
+	retryableCampaignStatuses = []models.CampaignStatus{
+		models.CampaignStatusCompleted, models.CampaignStatusPaused, models.CampaignStatusFailed,
+	}
+	finishedCampaignStatuses = []models.CampaignStatus{
+		models.CampaignStatusCompleted, models.CampaignStatusCancelled,
+	}
+)
+
 // StartCampaign implements starting a campaign
 func (a *App) StartCampaign(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceCampaigns, models.ActionExecute)
@@ -419,7 +438,7 @@ func (a *App) StartCampaign(r *fastglue.Request) error {
 	}
 
 	// Check if campaign can be started
-	if campaign.Status != models.CampaignStatusDraft && campaign.Status != models.CampaignStatusScheduled && campaign.Status != models.CampaignStatusPaused {
+	if !slices.Contains(startableCampaignStatuses, campaign.Status) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Campaign cannot be started in current state", nil, "")
 	}
 
@@ -449,16 +468,23 @@ func (a *App) StartCampaign(r *fastglue.Request) error {
 		}
 	}
 
-	// Update status to processing
+	// Move to processing only if nobody else did first. A double click, or a
+	// click racing the scheduler, would otherwise enqueue every recipient
+	// twice (COR-03). The status read above is only for the error message.
 	now := time.Now()
-	updates := map[string]any{
-		"status":     models.CampaignStatusProcessing,
-		"started_at": now,
-	}
-
-	if err := a.DB.Model(campaign).Updates(updates).Error; err != nil {
-		a.Log.Error("Failed to start campaign", "error", err)
+	result := a.DB.Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND organization_id = ? AND status IN ?", id, orgID, startableCampaignStatuses).
+		Updates(map[string]any{
+			"status": models.CampaignStatusProcessing,
+			// A resumed campaign keeps the time it first went out.
+			"started_at": gorm.Expr("COALESCE(started_at, ?)", now),
+		})
+	if result.Error != nil {
+		a.Log.Error("Failed to start campaign", "error", result.Error)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to start campaign", nil, "")
+	}
+	if result.RowsAffected == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "Campaign is already running or has changed state", nil, "")
 	}
 
 	a.Log.Info("Campaign started", "campaign_id", id, "recipients", len(recipients))
@@ -477,10 +503,17 @@ func (a *App) StartCampaign(r *fastglue.Request) error {
 		}
 	}
 
+	// Jobs for a resumed campaign may still be on the stream from before the
+	// pause. Enqueuing every pending recipient again is safe: the worker
+	// claims each recipient (pending -> sending) before sending, so the second
+	// job for a recipient finds it claimed and does nothing.
 	if err := a.Queue.EnqueueRecipients(r.RequestCtx, jobs); err != nil {
 		a.Log.Error("Failed to enqueue recipients", "error", err)
-		// Revert status on failure
-		a.DB.Model(campaign).Update("status", models.CampaignStatusDraft)
+		// Put it back to where it was. Any jobs that did reach the stream
+		// find the campaign not processing and send nothing.
+		a.DB.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND status = ?", id, models.CampaignStatusProcessing).
+			Update("status", campaign.Status)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to queue recipients", nil, "")
 	}
 
@@ -519,13 +552,22 @@ func (a *App) PauseCampaign(r *fastglue.Request) error {
 		return nil
 	}
 
-	if campaign.Status != models.CampaignStatusProcessing && campaign.Status != models.CampaignStatusQueued {
+	if !slices.Contains(runningCampaignStatuses, campaign.Status) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Campaign is not running", nil, "")
 	}
 
-	if err := a.DB.Model(campaign).Update("status", models.CampaignStatusPaused).Error; err != nil {
-		a.Log.Error("Failed to pause campaign", "error", err)
+	// Pausing takes effect at the worker's next claim: a recipient is only
+	// claimed while its campaign is processing, so at most the sends already
+	// in flight complete. Queued jobs stay on the stream and are skipped.
+	result := a.DB.Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND organization_id = ? AND status IN ?", id, orgID, runningCampaignStatuses).
+		Update("status", models.CampaignStatusPaused)
+	if result.Error != nil {
+		a.Log.Error("Failed to pause campaign", "error", result.Error)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to pause campaign", nil, "")
+	}
+	if result.RowsAffected == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "Campaign is not running", nil, "")
 	}
 
 	a.Log.Info("Campaign paused", "campaign_id", id)
@@ -553,13 +595,19 @@ func (a *App) CancelCampaign(r *fastglue.Request) error {
 		return nil
 	}
 
-	if campaign.Status == models.CampaignStatusCompleted || campaign.Status == models.CampaignStatusCancelled {
+	if slices.Contains(finishedCampaignStatuses, campaign.Status) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Campaign already finished", nil, "")
 	}
 
-	if err := a.DB.Model(campaign).Update("status", models.CampaignStatusCancelled).Error; err != nil {
-		a.Log.Error("Failed to cancel campaign", "error", err)
+	result := a.DB.Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND organization_id = ? AND status NOT IN ?", id, orgID, finishedCampaignStatuses).
+		Update("status", models.CampaignStatusCancelled)
+	if result.Error != nil {
+		a.Log.Error("Failed to cancel campaign", "error", result.Error)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to cancel campaign", nil, "")
+	}
+	if result.RowsAffected == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Campaign already finished", nil, "")
 	}
 
 	a.Log.Info("Campaign cancelled", "campaign_id", id)
@@ -588,29 +636,52 @@ func (a *App) RetryFailed(r *fastglue.Request) error {
 	}
 
 	// Only allow retry on completed or paused campaigns
-	if campaign.Status != models.CampaignStatusCompleted && campaign.Status != models.CampaignStatusPaused && campaign.Status != models.CampaignStatusFailed {
+	if !slices.Contains(retryableCampaignStatuses, campaign.Status) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Can only retry failed messages on completed, paused, or failed campaigns", nil, "")
 	}
 
-	// Get failed recipients
-	var failedRecipients []models.BulkMessageRecipient
-	if err := a.DB.Where("campaign_id = ? AND status = ?", id, models.MessageStatusFailed).Find(&failedRecipients).Error; err != nil {
+	var failedCount int64
+	if err := a.DB.Model(&models.BulkMessageRecipient{}).
+		Where("campaign_id = ? AND status = ?", id, models.MessageStatusFailed).
+		Count(&failedCount).Error; err != nil {
 		a.Log.Error("Failed to load failed recipients", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load failed recipients", nil, "")
 	}
-
-	if len(failedRecipients) == 0 {
+	if failedCount == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "No failed messages to retry", nil, "")
 	}
 
-	// Reset failed recipients to pending
-	if err := a.DB.Model(&models.BulkMessageRecipient{}).
+	// Take the campaign first, conditionally, so that of two retries racing
+	// only one resets and enqueues anything (COR-03). Resetting recipients
+	// before this would let the loser's reset race the winner's sends.
+	result := a.DB.Model(&models.BulkMessageCampaign{}).
+		Where("id = ? AND organization_id = ? AND status IN ?", id, orgID, retryableCampaignStatuses).
+		Update("status", models.CampaignStatusProcessing)
+	if result.Error != nil {
+		a.Log.Error("Failed to update campaign status", "error", result.Error)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
+	}
+	if result.RowsAffected == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "Campaign is already running or has changed state", nil, "")
+	}
+	restoreStatus := func() {
+		a.DB.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND status = ?", id, models.CampaignStatusProcessing).
+			Update("status", campaign.Status)
+	}
+
+	// Reset failed recipients to pending, keeping which ones so a failed
+	// enqueue can put them back.
+	var failedRecipients []models.BulkMessageRecipient
+	if err := a.DB.Model(&failedRecipients).
+		Clauses(clause.Returning{}).
 		Where("campaign_id = ? AND status = ?", id, models.MessageStatusFailed).
 		Updates(map[string]any{
 			"status":        models.MessageStatusPending,
 			"error_message": "",
 		}).Error; err != nil {
 		a.Log.Error("Failed to reset failed recipients", "error", err)
+		restoreStatus()
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to reset failed recipients", nil, "")
 	}
 
@@ -627,17 +698,20 @@ func (a *App) RetryFailed(r *fastglue.Request) error {
 	// Recalculate campaign stats from messages table
 	a.recalculateCampaignStats(id)
 
-	// Update campaign status to processing
-	if err := a.DB.Model(campaign).Update("status", models.CampaignStatusProcessing).Error; err != nil {
-		a.Log.Error("Failed to update campaign status", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
-	}
-
 	a.Log.Info("Retrying failed messages", "campaign_id", id, "failed_count", len(failedRecipients))
 
-	// Enqueue failed recipients as individual jobs for parallel processing
-	jobs := make([]*queue.RecipientJob, len(failedRecipients))
-	for i, recipient := range failedRecipients {
+	// Enqueue every pending recipient: the ones just reset, and on a paused
+	// campaign the ones never sent, which would otherwise keep it from
+	// completing. A recipient that still has a job on the stream gets a
+	// second one; the worker's claim makes that harmless.
+	var pending []models.BulkMessageRecipient
+	if err := a.DB.Where("campaign_id = ? AND status = ?", id, models.MessageStatusPending).
+		Find(&pending).Error; err != nil {
+		a.Log.Error("Failed to load recipients for retry", "error", err)
+		pending = failedRecipients
+	}
+	jobs := make([]*queue.RecipientJob, len(pending))
+	for i, recipient := range pending {
 		jobs[i] = &queue.RecipientJob{
 			CampaignID:     id,
 			RecipientID:    recipient.ID,
@@ -651,6 +725,20 @@ func (a *App) RetryFailed(r *fastglue.Request) error {
 
 	if err := a.Queue.EnqueueRecipients(r.RequestCtx, jobs); err != nil {
 		a.Log.Error("Failed to enqueue recipients for retry", "error", err)
+		// Undo the retry so it can be tried again. Jobs that did reach the
+		// stream find the campaign not processing and send nothing.
+		restoreStatus()
+		ids := make([]uuid.UUID, len(failedRecipients))
+		for i, rec := range failedRecipients {
+			ids[i] = rec.ID
+		}
+		reverted := a.DB.Model(&models.BulkMessageRecipient{}).
+			Where("id IN ? AND status = ?", ids, models.MessageStatusPending).
+			Update("status", models.MessageStatusFailed)
+		if reverted.Error == nil && reverted.RowsAffected > 0 {
+			a.DB.Model(&models.BulkMessageCampaign{}).Where("id = ?", id).
+				Update("failed_count", gorm.Expr("failed_count + ?", reverted.RowsAffected))
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to queue recipients", nil, "")
 	}
 

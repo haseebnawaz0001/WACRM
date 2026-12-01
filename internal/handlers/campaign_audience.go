@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -367,6 +368,10 @@ func (a *App) marketingFrequencyCapHours(orgID uuid.UUID) int {
 	}
 }
 
+// errAudienceAlreadyMaterialized rolls back a materialisation that lost the
+// race to another start of the same campaign.
+var errAudienceAlreadyMaterialized = errors.New("campaign audience already materialised")
+
 // materializeSegmentAudience turns a campaign's segment into recipient rows.
 //
 // It runs at start rather than at save, so the audience is who matched when the
@@ -405,6 +410,31 @@ func (a *App) materializeSegmentAudience(orgID, userID uuid.UUID, campaign *mode
 	}
 
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		// Stamp the campaign first, and only if no one else has. Two starts
+		// racing (a double click, or a click and the scheduler) both pass the
+		// MaterializedAt check above; without this the audience was inserted
+		// twice and every contact got the template twice (COR-03). The
+		// conditional update locks the row, so the second transaction waits,
+		// matches nothing, and inserts nothing.
+		now := time.Now().UTC()
+		stamped := tx.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND materialized_at IS NULL", campaign.ID).
+			Updates(map[string]any{
+				// The filter as it stood, so "who did this go to and why" is
+				// answerable later even if the segment has since been edited.
+				"audience_filter":  segment.Filter,
+				"audience_count":   len(contacts),
+				"excluded_count":   excludedTotal,
+				"materialized_at":  now,
+				"total_recipients": gorm.Expr("total_recipients + ?", len(contacts)),
+			})
+		if stamped.Error != nil {
+			return stamped.Error
+		}
+		if stamped.RowsAffected == 0 {
+			return errAudienceAlreadyMaterialized
+		}
+
 		if len(contacts) > 0 {
 			rows := make([]models.BulkMessageRecipient, 0, len(contacts))
 			for _, contact := range contacts {
@@ -429,19 +459,11 @@ func (a *App) materializeSegmentAudience(orgID, userID uuid.UUID, campaign *mode
 				return err
 			}
 		}
-
-		now := time.Now().UTC()
-		return tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", campaign.ID).
-			Updates(map[string]any{
-				// The filter as it stood, so "who did this go to and why" is
-				// answerable later even if the segment has since been edited.
-				"audience_filter":  segment.Filter,
-				"audience_count":   len(contacts),
-				"excluded_count":   excludedTotal,
-				"materialized_at":  now,
-				"total_recipients": gorm.Expr("total_recipients + ?", len(contacts)),
-			}).Error
+		return nil
 	})
+	if errors.Is(err, errAudienceAlreadyMaterialized) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
