@@ -14,6 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { PageHeader, AuditLogPanel } from '@/components/shared'
+import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import MessageButtonsEditor from '@/components/shared/MessageButtonsEditor.vue'
 import type { ButtonConfig } from '@/types/flow-preview'
 import { validateWhatsAppButtons } from '@/lib/whatsappButtons'
@@ -165,6 +167,30 @@ watch(isSLAEnabled, (newValue) => {
   slaSettings.value.sla_enabled = newValue
 })
 
+// Unsaved changes. Each tab saves its own fields, so each keeps a snapshot of
+// what was last loaded or saved; leaving with any tab edited asks first.
+function pick<T extends Record<string, any>>(obj: T, keys: (keyof T)[]): string {
+  return JSON.stringify(keys.map(k => obj[k]))
+}
+const sections = {
+  messages: () => pick(chatbotSettings.value, ['greeting_message', 'greeting_buttons', 'fallback_message', 'fallback_buttons', 'session_timeout_minutes']),
+  agents: () => pick(chatbotSettings.value, ['allow_agent_queue_pickup', 'assign_to_same_agent', 'agent_current_conversation_only']),
+  hours: () => pick(chatbotSettings.value, ['business_hours_enabled', 'business_hours', 'out_of_hours_message', 'allow_automated_outside_hours']),
+  ai: () => JSON.stringify(aiSettings.value),
+  sla: () => JSON.stringify(slaSettings.value)
+}
+type Section = keyof typeof sections
+const savedSections = ref<Partial<Record<Section, string>>>({})
+function markSaved(...names: Section[]) {
+  for (const name of names) savedSections.value[name] = sections[name]()
+}
+const hasChanges = computed(() =>
+  (Object.keys(sections) as Section[]).some(
+    name => savedSections.value[name] !== undefined && savedSections.value[name] !== sections[name]()
+  )
+)
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
+
 onMounted(async () => {
   try {
     const [chatbotResponse] = await Promise.all([
@@ -232,6 +258,7 @@ onMounted(async () => {
         client_auto_close_message: chatbotData.settings.client_auto_close_message || ''
       }
     }
+    markSaved('messages', 'agents', 'hours', 'ai', 'sla')
   } catch (error) {
     console.error('Failed to load settings:', error)
   } finally {
@@ -261,6 +288,7 @@ async function saveMessagesSettings() {
       fallback_buttons: chatbotSettings.value.fallback_buttons,
       session_timeout_minutes: chatbotSettings.value.session_timeout_minutes
     })
+    markSaved('messages')
     toast.success(t('chatbotSettings.messagesSaved'))
     refreshActivityLog(messagesLogKey)
   } catch (error) {
@@ -278,6 +306,7 @@ async function saveAgentSettings() {
       assign_to_same_agent: chatbotSettings.value.assign_to_same_agent,
       agent_current_conversation_only: chatbotSettings.value.agent_current_conversation_only
     })
+    markSaved('agents')
     toast.success(t('chatbotSettings.agentSettingsSaved'))
     refreshActivityLog(agentsLogKey)
   } catch (error) {
@@ -296,6 +325,7 @@ async function saveBusinessHoursSettings() {
       out_of_hours_message: chatbotSettings.value.out_of_hours_message,
       allow_automated_outside_hours: chatbotSettings.value.allow_automated_outside_hours
     })
+    markSaved('hours')
     toast.success(t('chatbotSettings.businessHoursSaved'))
     refreshActivityLog(hoursLogKey)
   } catch (error) {
@@ -321,6 +351,7 @@ async function saveAISettings() {
     await chatbotService.updateSettings(payload)
     toast.success(t('chatbotSettings.aiSettingsSaved'))
     aiSettings.value.ai_api_key = ''
+    markSaved('ai')
     refreshActivityLog(aiLogKey)
   } catch (error) {
     toast.error(t('chatbotSettings.aiSaveFailed'))
@@ -347,6 +378,7 @@ async function saveSLASettings() {
       client_auto_close_minutes: slaSettings.value.client_auto_close_minutes,
       client_auto_close_message: slaSettings.value.client_auto_close_message
     })
+    markSaved('sla')
     toast.success(t('chatbotSettings.slaSettingsSaved'))
     refreshActivityLog(slaLogKey)
   } catch (error) {
@@ -893,5 +925,6 @@ function removeEscalationUser(userId: string) {
         </Tabs>
       </div>
     </ScrollArea>
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>

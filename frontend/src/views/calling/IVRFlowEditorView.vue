@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, markRaw } from 'vue'
+import { ref, computed, onMounted, markRaw, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useVueFlow, MarkerType, type NodeMouseEvent, type Edge, type EdgeMouseEvent, type Connection } from '@vue-flow/core'
@@ -15,6 +15,8 @@ import MetadataPanel from '@/components/shared/MetadataPanel.vue'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
+import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import ErrorState from '@/components/shared/ErrorState.vue'
 import { PageHeader, PageTitleInput } from '@/components/shared'
 import IVRNodeProperties from '@/components/calling/IVRNodeProperties.vue'
@@ -342,6 +344,7 @@ async function saveFlow() {
       }
     }
 
+    savedSnapshot.value = snapshot()
     toast.success(t('calling.flowUpdated'))
     auditRefreshKey.value++
   } catch (e: any) {
@@ -351,6 +354,21 @@ async function saveFlow() {
     saving.value = false
   }
 }
+
+// Unsaved changes: the flow as last loaded or saved, compared with what is on
+// the canvas now, so leaving the page or closing the tab asks first.
+function snapshot(): string {
+  return JSON.stringify({
+    name: flowName.value,
+    active: isActive.value,
+    callStart: isCallStart.value,
+    outgoingEnd: isOutgoingEnd.value,
+    flow: toFlowData(),
+  })
+}
+const savedSnapshot = ref<string | null>(null)
+const hasChanges = computed(() => savedSnapshot.value !== null && snapshot() !== savedSnapshot.value)
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
 
 // Computed IVR node for properties panel
 const selectedIVRNode = computed<IVRNode | null>(() => {
@@ -385,6 +403,8 @@ async function loadFlow() {
     if (flow.menu && flow.menu.version === 2) {
       loadFlowData(flow.menu)
     }
+    await nextTick()
+    savedSnapshot.value = snapshot()
   } catch {
     loadError.value = true
   } finally {
@@ -515,6 +535,7 @@ onMounted(() => {
       variant="destructive"
       @confirm="confirmDeleteSelectedNode"
     />
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>
 

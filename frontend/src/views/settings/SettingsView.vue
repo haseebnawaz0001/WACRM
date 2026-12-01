@@ -10,6 +10,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PageHeader, AuditLogPanel, TimezoneSelect } from '@/components/shared'
+import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 import { toast } from 'vue-sonner'
 import { Settings, Bell, Loader2, Globe, Phone, Upload, Play, Pause, Music, Inbox } from 'lucide-vue-next'
@@ -77,6 +79,7 @@ async function saveInboxSettings() {
   isSubmitting.value = true
   try {
     await organizationService.updateSettings({ inbox: { ...inboxSettings.value } })
+    markSaved('inbox')
     toast.success(t('settings.inboxSaved'))
   } catch {
     toast.error(t('common.failedSave', { resource: t('resources.settings') }))
@@ -109,6 +112,33 @@ const playingRingback = ref(false)
 const generalLogKey = ref(0)
 const notificationLogKey = ref(0)
 const callingLogKey = ref(0)
+
+// Unsaved changes. Each tab saves on its own, so each keeps its own snapshot
+// of what was last loaded or saved; leaving with any tab edited asks first.
+const sections = {
+  general: () => {
+    const { has_meta_app_secret: _ignored, ...rest } = generalSettings.value
+    return JSON.stringify(rest)
+  },
+  notifications: () => JSON.stringify({ ...notificationSettings.value, timezone: personalTimezone.value }),
+  inbox: () => JSON.stringify(inboxSettings.value),
+  calling: () => JSON.stringify({
+    calling_enabled: callingSettings.value.calling_enabled,
+    max_call_duration: callingSettings.value.max_call_duration,
+    transfer_timeout_secs: callingSettings.value.transfer_timeout_secs
+  })
+}
+type Section = keyof typeof sections
+const savedSections = ref<Partial<Record<Section, string>>>({})
+function markSaved(...names: Section[]) {
+  for (const name of names) savedSections.value[name] = sections[name]()
+}
+const hasChanges = computed(() =>
+  (Object.keys(sections) as Section[]).some(
+    name => savedSections.value[name] !== undefined && savedSections.value[name] !== sections[name]()
+  )
+)
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
 
 function refreshActivityLog(key: typeof generalLogKey) {
   setTimeout(() => { key.value++ }, 500)
@@ -162,6 +192,7 @@ onMounted(async () => {
       }
       personalTimezone.value = user.settings.timezone || ''
     }
+    markSaved('general', 'notifications', 'inbox', 'calling')
   } catch (error) {
     console.error('Failed to load settings:', error)
   } finally {
@@ -196,6 +227,7 @@ async function saveGeneralSettings() {
     if (orgData) {
       generalSettings.value.has_meta_app_secret = orgData.settings?.has_meta_app_secret || false
     }
+    markSaved('general')
     refreshActivityLog(generalLogKey)
   } catch (error) {
     toast.error(t('common.failedSave', { resource: t('resources.settings') }))
@@ -214,6 +246,7 @@ async function saveNotificationSettings() {
       timezone: personalTimezone.value
     })
     await authStore.refreshUserData()
+    markSaved('notifications')
     toast.success(t('settings.notificationsSaved'))
     refreshActivityLog(notificationLogKey)
   } catch (error) {
@@ -231,6 +264,7 @@ async function saveCallingSettings() {
       max_call_duration: callingSettings.value.max_call_duration,
       transfer_timeout_secs: callingSettings.value.transfer_timeout_secs
     })
+    markSaved('calling')
     toast.success(t('settings.callingSaved'))
     refreshActivityLog(callingLogKey)
   } catch (error) {
@@ -684,5 +718,6 @@ function togglePlayAudio(type: 'hold_music' | 'ringback') {
         </Tabs>
       </div>
     </ScrollArea>
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>

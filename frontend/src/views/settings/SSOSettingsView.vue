@@ -12,6 +12,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PageHeader, ConfirmDialog, ErrorState } from '@/components/shared'
+import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { toast } from 'vue-sonner'
 import { ShieldCheck, Settings2, ExternalLink, Info, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
@@ -98,6 +100,14 @@ const editForm = ref({
   user_info_url: ''
 })
 
+// Unsaved changes: an open provider form that differs from how it was opened.
+// Leaving the page or closing the tab with one asks first.
+const openedEditForm = ref('')
+const hasChanges = computed(() =>
+  isEditDialogOpen.value && JSON.stringify(editForm.value) !== openedEditForm.value
+)
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
+
 const currentProviderConfig = computed(() => providerConfigs[editingProvider.value])
 
 // Generate redirect URL for OAuth provider configuration
@@ -146,6 +156,7 @@ function openEditDialog(providerKey: string) {
     token_url: existing?.token_url || '',
     user_info_url: existing?.user_info_url || ''
   }
+  openedEditForm.value = JSON.stringify(editForm.value)
 
   isEditDialogOpen.value = true
 }
@@ -506,5 +517,6 @@ onMounted(() => {
       :is-submitting="isDeleting"
       @confirm="confirmDeleteProvider"
     />
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>
