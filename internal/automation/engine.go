@@ -166,7 +166,7 @@ func (e *Engine) runRule(ctx context.Context, rule *models.AutomationRule, event
 	// index is what makes a redelivered stream entry a no-op rather than a
 	// second message to the customer.
 	run.Status = RunRunning
-	claimed, err := e.claim(ctx, run)
+	claimed, abandonedAt, err := e.claimRun(ctx, run)
 	if err != nil || !claimed {
 		return nil, err
 	}
@@ -187,7 +187,10 @@ func (e *Engine) runRule(ctx context.Context, rule *models.AutomationRule, event
 
 	// Once-per-contact and cooldown are claimed in one statement, so two
 	// deliveries for the same contact cannot both pass the check (COR-08).
-	if event.ContactID != nil {
+	// A run taken over from a process that died may already hold its
+	// contact's policy slot; claiming it again would skip the run as
+	// "already done" when nothing was done.
+	if event.ContactID != nil && !e.heldPolicy(ctx, rule, *event.ContactID, subjectKey(event), abandonedAt) {
 		reason, err := e.claimPolicy(ctx, rule, policy, *event.ContactID, subjectKey(event), started)
 		if err != nil {
 			e.uncount(ctx, rule, counted)
@@ -377,14 +380,21 @@ func (e *Engine) release(ctx context.Context, run *models.AutomationRun) error {
 // delivery working on it right now, and ErrRunInProgress leaves the event
 // pending rather than acknowledging work that may yet fail.
 func (e *Engine) claim(ctx context.Context, run *models.AutomationRun) (bool, error) {
+	claimed, _, err := e.claimRun(ctx, run)
+	return claimed, err
+}
+
+// claimRun is claim, also returning when an abandoned run it took over had
+// started.
+func (e *Engine) claimRun(ctx context.Context, run *models.AutomationRun) (bool, *time.Time, error) {
 	res := e.db().WithContext(ctx).
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(run)
 	if res.Error != nil {
-		return false, res.Error
+		return false, nil, res.Error
 	}
 	if res.RowsAffected > 0 || run.Status != RunRunning {
-		return res.RowsAffected > 0, nil
+		return res.RowsAffected > 0, nil, nil
 	}
 
 	var existing models.AutomationRun
@@ -392,16 +402,16 @@ func (e *Engine) claim(ctx context.Context, run *models.AutomationRun) (bool, er
 		Where("rule_id = ? AND event_id = ?", run.RuleID, run.EventID).
 		First(&existing).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, ErrRunInProgress
+			return false, nil, ErrRunInProgress
 		}
-		return false, err
+		return false, nil, err
 	}
 	if existing.Status != RunRunning && existing.Status != "" {
 		// Finished, skipped or parked: this event has been handled.
-		return false, nil
+		return false, nil, nil
 	}
 	if time.Since(existing.StartedAt) < StaleRunAfter {
-		return false, ErrRunInProgress
+		return false, nil, ErrRunInProgress
 	}
 
 	// Take the abandoned run over, guarded on what was read so two
@@ -410,14 +420,32 @@ func (e *Engine) claim(ctx context.Context, run *models.AutomationRun) (bool, er
 		Where("id = ? AND status = ? AND started_at = ?", existing.ID, existing.Status, existing.StartedAt).
 		Updates(map[string]any{"status": RunRunning, "started_at": run.StartedAt})
 	if takeover.Error != nil {
-		return false, takeover.Error
+		return false, nil, takeover.Error
 	}
 	if takeover.RowsAffected == 0 {
-		return false, ErrRunInProgress
+		return false, nil, ErrRunInProgress
 	}
 	e.log().Warn("Automation took over an abandoned run", "rule_id", run.RuleID, "run_id", existing.ID)
 	run.ID = existing.ID
-	return true, nil
+	abandonedAt := existing.StartedAt
+	return true, &abandonedAt, nil
+}
+
+// heldPolicy reports whether an abandoned run, now taken over, had already
+// claimed its contact's policy slot: claimPolicy stamps the slot with the
+// run's start.
+func (e *Engine) heldPolicy(ctx context.Context, rule *models.AutomationRule, contactID uuid.UUID, subject string, abandonedAt *time.Time) bool {
+	if abandonedAt == nil {
+		return false
+	}
+	var state models.AutomationContactState
+	if err := e.db().WithContext(ctx).
+		Where("rule_id = ? AND contact_id = ? AND subject_key = ?", rule.ID, contactID, subject).
+		First(&state).Error; err != nil {
+		return false
+	}
+	diff := state.LastRunAt.Sub(*abandonedAt)
+	return diff > -time.Millisecond && diff < time.Millisecond
 }
 
 // execute walks the rule's path for the event's contact. It returns what each

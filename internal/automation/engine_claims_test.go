@@ -76,6 +76,38 @@ func TestHandle_AnAbandonedRunIsTakenOver(t *testing.T) {
 	assert.Equal(t, int64(1), count, "the abandoned run is taken over, not duplicated")
 }
 
+// A once-per-contact run that died after claiming its contact's slot is still
+// carried out when taken over, rather than skipped as "already done".
+func TestHandle_ATakenOverRunKeepsItsPolicySlot(t *testing.T) {
+	db, svc, engine, org, contact, _ := setup(t)
+	rule := tagRule(t, svc, org.ID, automation.Input{
+		RunPolicy: &automation.RunPolicy{OncePerContact: true},
+	})
+	event := tagEvent(org.ID, contact.ID, "VIP")
+	startedAt := time.Now().UTC().Add(-automation.StaleRunAfter - time.Minute)
+
+	require.NoError(t, db.Create(&models.AutomationRun{
+		ID: uuid.New(), OrganizationID: org.ID, RuleID: rule.ID, EventID: event.ID,
+		EventType: event.Type, ContactID: &contact.ID, Status: automation.RunRunning,
+		StartedAt: startedAt, ActionResults: models.JSONB{},
+	}).Error)
+	require.NoError(t, db.Create(&models.AutomationContactState{
+		RuleID: rule.ID, ContactID: contact.ID, LastRunAt: startedAt, RunCount: 1,
+	}).Error)
+
+	runs, err := engine.Handle(ctx(), event)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, models.AutomationSucceeded, runs[0].Status)
+	assert.Contains(t, contactTags(t, db, contact.ID), "Followed up")
+
+	// A different event for the same contact is still held to once.
+	runs, err = engine.Handle(ctx(), tagEvent(org.ID, contact.ID, "Gold"))
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, models.SkipOncePerContact, runs[0].SkipReason)
+}
+
 // A run that is still going is not acknowledged as done: the event stays
 // pending until it finishes or is abandoned.
 func TestHandle_ARunStillInProgressLeavesTheEventPending(t *testing.T) {
