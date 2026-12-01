@@ -9,6 +9,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/websocket"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // ConversationNoteRequest represents the request body for creating/updating a note.
@@ -129,15 +130,27 @@ func (a *App) CreateConversationNote(r *fastglue.Request) error {
 		Content:        req.Content,
 	}
 
-	if err := a.DB.Create(&note).Error; err != nil {
+	// Load the creator relation for the response and the event's actor
+	var user models.User
+	a.DB.First(&user, "id = ?", userID)
+
+	// The timeline needs to know a note was written (plan 02). It is not a
+	// webhook: a note is internal commentary, and delivering it to an external
+	// subscriber would leak what agents say about customers. The event commits
+	// with the note, so neither exists without the other (DUP-04).
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&note).Error; err != nil {
+			return err
+		}
+		return crmevents.PublishTx(tx, crmevents.New(orgID, "note.created",
+			crmevents.UserActor(userID, user.FullName), map[string]any{
+				"note_id": note.ID.String(),
+			}).ForContact(contactID))
+	}); err != nil {
 		a.Log.Error("Failed to create conversation note", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
 			"Failed to create note", nil, "")
 	}
-
-	// Load the creator relation for the response
-	var user models.User
-	a.DB.First(&user, "id = ?", userID)
 	note.CreatedBy = &user
 
 	resp := noteToResponse(note)
@@ -149,14 +162,6 @@ func (a *App) CreateConversationNote(r *fastglue.Request) error {
 			Payload: resp,
 		})
 	}
-
-	// The timeline needs to know a note was written (plan 02). It is not a
-	// webhook: a note is internal commentary, and delivering it to an external
-	// subscriber would leak what agents say about customers.
-	a.PublishEvent(crmevents.New(orgID, "note.created",
-		crmevents.UserActor(userID, user.FullName), map[string]any{
-			"note_id": note.ID.String(),
-		}).ForContact(contactID))
 
 	return r.SendEnvelope(resp)
 }

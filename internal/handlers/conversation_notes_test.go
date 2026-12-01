@@ -146,6 +146,13 @@ func TestApp_CreateConversationNote_Success(t *testing.T) {
 	require.NoError(t, app.DB.Where("id = ?", resp.Data.ID).First(&got).Error)
 	assert.Equal(t, "follow up tomorrow", got.Content)
 	assert.Equal(t, org.ID, got.OrganizationID)
+
+	// The timeline event is written with the note, not after it (DUP-04).
+	var events int64
+	app.DB.Model(&models.CRMEventOutbox{}).
+		Where("organization_id = ? AND type = ? AND contact_id = ?", org.ID, "note.created", contact.ID).
+		Count(&events)
+	assert.Equal(t, int64(1), events)
 }
 
 func TestApp_CreateConversationNote_EmptyContentRejected(t *testing.T) {

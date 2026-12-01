@@ -14,6 +14,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/shridarpatil/whatomate/internal/websocket"
+	"gorm.io/gorm"
 )
 
 // initiateTransfer starts the transfer flow: puts caller on hold, notifies agents via WebSocket.
@@ -1178,18 +1179,39 @@ func (m *Manager) handleTransferNoAnswer(session *CallSession, transferID uuid.U
 	session.TransferStatus = models.CallTransferStatusNoAnswer
 	session.mu.Unlock()
 
+	// The transfer's outcome, the call's disconnect reason and the no-answer
+	// event commit together, so a crash cannot leave the transfer closed
+	// with nobody told (DUP-04). A transfer nobody accepted is a customer
+	// left holding (plan 10, §4.4).
 	now := time.Now()
-	m.db.Model(&models.CallTransfer{}).
-		Where("id = ?", transferID).
-		Updates(map[string]any{
-			"status":       models.CallTransferStatusNoAnswer,
-			"completed_at": now,
-		})
-
-	// Mark call as disconnected by system (transfer timeout)
-	m.db.Model(&models.CallLog{}).
-		Where("id = ?", session.CallLogID).
-		Update("disconnected_by", models.DisconnectedBySystem)
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.CallTransfer{}).
+			Where("id = ?", transferID).
+			Updates(map[string]any{
+				"status":       models.CallTransferStatusNoAnswer,
+				"completed_at": now,
+			}).Error; err != nil {
+			return err
+		}
+		// Mark call as disconnected by system (transfer timeout)
+		if err := tx.Model(&models.CallLog{}).
+			Where("id = ?", session.CallLogID).
+			Update("disconnected_by", models.DisconnectedBySystem).Error; err != nil {
+			return err
+		}
+		var transfer models.CallTransfer
+		res := tx.Where("id = ?", transferID).Limit(1).Find(&transfer)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil // no transfer row, nothing to report on
+		}
+		return m.publishTransferNoAnswer(tx, session.OrganizationID, session.CallLogID,
+			transfer.ContactID, transfer.TeamID)
+	}); err != nil {
+		m.log.Error("Failed to record transfer no-answer", "error", err, "transfer_id", transferID)
+	}
 
 	// Stop hold music and save RTP seq for post-transfer IVR player
 	session.mu.Lock()
@@ -1206,13 +1228,6 @@ func (m *Manager) handleTransferNoAnswer(session *CallSession, transferID uuid.U
 		"id":           transferID.String(),
 		"completed_at": now.Format(time.RFC3339),
 	})
-
-	// A transfer nobody accepted is a customer left holding (plan 10, §4.4).
-	var transfer models.CallTransfer
-	if err := m.db.Where("id = ?", transferID).First(&transfer).Error; err == nil {
-		m.publishTransferNoAnswer(session.OrganizationID, session.CallLogID,
-			transfer.ContactID, transfer.TeamID)
-	}
 
 	m.log.Info("Call transfer timed out", "transfer_id", transferID)
 

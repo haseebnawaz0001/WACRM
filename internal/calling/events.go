@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"gorm.io/gorm"
 )
 
 // Call outcomes as CRM events (plan 10, S3 and §4.4).
@@ -79,12 +80,9 @@ func callEventType(log models.CallLog) string {
 	}
 }
 
-// publishTransferNoAnswer records a call transfer nobody accepted.
-func (m *Manager) publishTransferNoAnswer(orgID, callLogID, contactID uuid.UUID, teamID *uuid.UUID) {
-	if m.db == nil {
-		return
-	}
-
+// publishTransferNoAnswer records a call transfer nobody accepted, in the
+// transaction that closes the transfer.
+func (m *Manager) publishTransferNoAnswer(tx *gorm.DB, orgID, callLogID, contactID uuid.UUID, teamID *uuid.UUID) error {
 	event := crmevents.New(orgID, "call.transfer_no_answer", crmevents.SystemActor(), map[string]any{
 		"call_log_id": callLogID.String(),
 		"at":          time.Now().UTC().Format(time.RFC3339),
@@ -96,7 +94,5 @@ func (m *Manager) publishTransferNoAnswer(orgID, callLogID, contactID uuid.UUID,
 		event.Data["team_id"] = teamID.String()
 	}
 
-	if err := crmevents.Publish(m.db, event); err != nil {
-		m.log.Error("Failed to publish transfer no-answer event", "error", err)
-	}
+	return crmevents.PublishTx(tx, event)
 }

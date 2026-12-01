@@ -286,15 +286,45 @@ func (a *App) notifyTaskBatch(ctx context.Context, now time.Time, query *gorm.DB
 		task := due[i]
 
 		// Claim first: if the notification fails we would rather miss one
-		// than send it on every tick forever.
-		result := a.DB.WithContext(ctx).Model(&models.Task{}).
-			Where("id = ? AND "+claimColumn+" IS NULL", task.ID).
-			Update(claimColumn, now)
-		if result.Error != nil {
-			a.Log.Error("Failed to claim task notification", "error", result.Error, "task_id", task.ID)
+		// than send it on every tick forever. The overdue event commits with
+		// the claim, so it is neither lost nor emitted twice (DUP-04).
+		claimed := false
+		err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&models.Task{}).
+				Where("id = ? AND "+claimColumn+" IS NULL", task.ID).
+				Update(claimColumn, now)
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			claimed = true
+			if notificationType != models.NotificationTaskOverdue {
+				return nil
+			}
+			// The trigger's task-type filter reads type_key (COR-06).
+			var typeKeys []string
+			if err := tx.Model(&models.TaskType{}).
+				Where("id = ?", task.TypeID).Limit(1).Pluck("key", &typeKeys).Error; err != nil {
+				return err
+			}
+			typeKey := ""
+			if len(typeKeys) > 0 {
+				typeKey = typeKeys[0]
+			}
+			return crmevents.PublishTx(tx, crmevents.New(task.OrganizationID, "task.overdue",
+				crmevents.SystemActor(), map[string]any{
+					"task_id":  task.ID.String(),
+					"title":    task.Title,
+					"due_at":   task.DueAt.UTC(),
+					"owner_id": task.OwnerID.String(),
+					"status":   task.Status,
+					"type_key": typeKey,
+				}).ForContact(task.ContactID).About(crmevents.SubjectTask, task.ID))
+		})
+		if err != nil {
+			a.Log.Error("Failed to claim task notification", "error", err, "task_id", task.ID)
 			continue
 		}
-		if result.RowsAffected == 0 {
+		if !claimed {
 			continue
 		}
 
@@ -308,26 +338,6 @@ func (a *App) notifyTaskBatch(ctx context.Context, now time.Time, query *gorm.DB
 			Entity:  notify.Entity{Type: "task", ID: &task.ID},
 		}); err != nil {
 			a.Log.Error("Failed to notify task owner", "error", err, "task_id", task.ID)
-		}
-
-		if notificationType == models.NotificationTaskOverdue {
-			// The trigger's task-type filter reads type_key (COR-06).
-			var typeKeys []string
-			a.DB.WithContext(ctx).Model(&models.TaskType{}).
-				Where("id = ?", task.TypeID).Limit(1).Pluck("key", &typeKeys)
-			typeKey := ""
-			if len(typeKeys) > 0 {
-				typeKey = typeKeys[0]
-			}
-			a.PublishEvent(crmevents.New(task.OrganizationID, "task.overdue",
-				crmevents.SystemActor(), map[string]any{
-					"task_id":  task.ID.String(),
-					"title":    task.Title,
-					"due_at":   task.DueAt.UTC(),
-					"owner_id": task.OwnerID.String(),
-					"status":   task.Status,
-					"type_key": typeKey,
-				}).ForContact(task.ContactID).About(crmevents.SubjectTask, task.ID))
 		}
 	}
 
@@ -353,28 +363,35 @@ func (a *App) wakeSnoozedConversations(ctx context.Context) error {
 
 	for i := range due {
 		conv := due[i]
-		result := a.DB.WithContext(ctx).Model(&models.Conversation{}).
-			Where("id = ? AND status = ?", conv.ID, models.ConversationSnoozed).
-			Updates(map[string]any{
-				"status":        models.ConversationOpen,
-				"snoozed_until": nil,
-			})
-		if result.Error != nil {
-			a.Log.Error("Failed to wake snoozed conversation", "error", result.Error, "conversation_id", conv.ID)
+		// The status change and its event commit together (DUP-04).
+		woken := false
+		err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&models.Conversation{}).
+				Where("id = ? AND status = ?", conv.ID, models.ConversationSnoozed).
+				Updates(map[string]any{
+					"status":        models.ConversationOpen,
+					"snoozed_until": nil,
+				})
+			if result.Error != nil || result.RowsAffected == 0 {
+				// RowsAffected 0: someone changed it first; nothing to announce.
+				return result.Error
+			}
+			woken = true
+			return crmevents.PublishTx(tx, crmevents.New(conv.OrganizationID, "conversation.status_changed",
+				crmevents.SystemActor(), map[string]any{
+					"conversation_id": conv.ID.String(),
+					"from":            string(models.ConversationSnoozed),
+					"to":              string(models.ConversationOpen),
+					"reason":          "snooze_expired",
+				}).ForContact(conv.ContactID).About(crmevents.SubjectConversation, conv.ID))
+		})
+		if err != nil {
+			a.Log.Error("Failed to wake snoozed conversation", "error", err, "conversation_id", conv.ID)
 			continue
 		}
-		if result.RowsAffected == 0 {
-			// Someone changed it first; nothing to announce.
+		if !woken {
 			continue
 		}
-
-		a.PublishEvent(crmevents.New(conv.OrganizationID, "conversation.status_changed",
-			crmevents.SystemActor(), map[string]any{
-				"conversation_id": conv.ID.String(),
-				"from":            string(models.ConversationSnoozed),
-				"to":              string(models.ConversationOpen),
-				"reason":          "snooze_expired",
-			}).ForContact(conv.ContactID).About(crmevents.SubjectConversation, conv.ID))
 
 		// Tell whoever snoozed it that it is back, or the wake-up is silent
 		// and they only find it by chance.
