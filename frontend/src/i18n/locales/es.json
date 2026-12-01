@@ -3639,7 +3639,7 @@
     "group": "Grupo",
     "groupHint": "Los campos del mismo grupo se muestran juntos.",
     "options": "Opciones",
-    "optionsHint": "Una opción por línea, como valor o valor|Etiqueta.",
+    "optionsHint": "Una opción por línea, como valor o valor{'|'}Etiqueta.",
     "required": "Obligatorio",
     "requiredHint": "Se exige cuando alguien edita un contacto a mano.",
     "showInList": "Mostrar como columna en la lista de contactos",

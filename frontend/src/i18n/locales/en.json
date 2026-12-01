@@ -3639,7 +3639,7 @@
     "group": "Group",
     "groupHint": "Fields with the same group are shown together.",
     "options": "Options",
-    "optionsHint": "One choice per line, as value or value|Label.",
+    "optionsHint": "One choice per line, as value or value{'|'}Label.",
     "required": "Required",
     "requiredHint": "Enforced when someone edits a contact by hand.",
     "showInList": "Show as a column in the contacts list",
