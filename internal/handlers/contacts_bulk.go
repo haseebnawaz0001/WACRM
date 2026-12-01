@@ -1,14 +1,17 @@
 package handlers
 
 import (
-	"strings"
+	"context"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/customfields"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // MaxBulkContacts is how many contacts one bulk action may touch.
@@ -83,12 +86,13 @@ func (a *App) BulkUpdateContacts(r *fastglue.Request) error {
 		if parseErr != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid assigned_user_id", nil, "")
 		}
-		// A contact cannot be owned by somebody outside the organization.
-		var count int64
-		a.DB.Model(&models.UserOrganization{}).
-			Where("user_id = ? AND organization_id = ?", parsed, orgID).Count(&count)
-		if count == 0 {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "That user is not in this organization", nil, "")
+		// A contact cannot be owned by somebody outside the organization
+		// (review SEC-16: the same check every assign path uses).
+		if err := membership.ValidateUser(context.Background(), a.DB, orgID, parsed); err != nil {
+			if membership.IsForeign(err) {
+				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "That user is not in this organization", nil, "")
+			}
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update contacts", nil, "")
 		}
 		owner = &parsed
 	}
@@ -115,140 +119,48 @@ func (a *App) BulkUpdateContacts(r *fastglue.Request) error {
 // Per contact rather than one bulk UPDATE because each change emits its own
 // events — a tag added to forty contacts is forty timeline entries and forty
 // automation triggers, which is what the people who set those rules up expect.
+// Each contact's edit is one transaction through the shared mutator (review
+// DUP-05): the row is locked, tags match case-insensitively, and the events
+// commit with the change.
 func (a *App) applyBulkChange(orgID, userID uuid.UUID, contact *models.Contact, req BulkContactUpdateRequest, owner *uuid.UUID) bool {
+	actor := crmevents.UserActor(userID, "")
+	op := contacts.Op{OrgID: orgID, ContactID: contact.ID, Actor: actor}
+	mutator := contacts.NewMutator(a.DB)
+
 	changed := false
-
-	if len(req.AddTags) > 0 || len(req.RemoveTags) > 0 {
-		if a.applyBulkTags(orgID, userID, contact, req.AddTags, req.RemoveTags) {
-			changed = true
+	err := a.DB.WithContext(context.Background()).Transaction(func(tx *gorm.DB) error {
+		if len(req.AddTags) > 0 || len(req.RemoveTags) > 0 {
+			add, remove := req.AddTags, req.RemoveTags
+			res, err := mutator.TagsTx(tx, op, func(current []string) []string {
+				return contacts.EditTagList(current, add, remove)
+			})
+			if err != nil {
+				return err
+			}
+			changed = changed || res.Changed()
 		}
-	}
-
-	if req.AssignedUserID != nil {
-		if a.applyBulkOwner(orgID, userID, contact, owner) {
-			changed = true
+		if req.AssignedUserID != nil {
+			res, err := mutator.SetOwnerTx(tx, op, owner)
+			if err != nil {
+				return err
+			}
+			changed = changed || res.Changed
 		}
-	}
-
-	if len(req.Fields) > 0 {
-		before := a.fieldValuesBefore(orgID, contact.ID)
-		changedKeys, err := customfields.New(a.DB).SetValues(
-			a.DB, orgID, contact.ID, models.FieldEntityContact, req.Fields, &userID)
-		if err != nil {
-			a.Log.Error("Failed to set fields in bulk update",
-				"error", err, "contact_id", contact.ID)
-		} else if len(changedKeys) > 0 {
-			changed = true
-			a.publishFieldChanges(orgID, crmevents.UserActor(userID, ""), contact.ID, before, changedKeys)
+		if len(req.Fields) > 0 {
+			changes, err := customfields.New(tx).Set(tx, orgID, contact.ID,
+				models.FieldEntityContact, req.Fields, &userID, customfields.SetOptions{Actor: actor})
+			if err != nil {
+				return err
+			}
+			changed = changed || len(changes) > 0
 		}
+		return nil
+	})
+	if err != nil {
+		a.Log.Error("Failed to apply bulk contact update", "error", err, "contact_id", contact.ID)
+		return false
 	}
-
 	return changed
-}
-
-// applyBulkTags adds and removes tags on one contact, emitting one event per
-// tag actually moved.
-func (a *App) applyBulkTags(orgID, userID uuid.UUID, contact *models.Contact, add, remove []string) bool {
-	current := make([]string, 0, len(contact.Tags))
-	for _, raw := range contact.Tags {
-		if tag, ok := raw.(string); ok {
-			current = append(current, tag)
-		}
-	}
-
-	has := func(tag string) bool {
-		for _, existing := range current {
-			if strings.EqualFold(existing, tag) {
-				return true
-			}
-		}
-		return false
-	}
-
-	added, removed := []string{}, []string{}
-	next := append([]string(nil), current...)
-
-	for _, tag := range add {
-		tag = strings.TrimSpace(tag)
-		if tag == "" || has(tag) {
-			continue
-		}
-		next = append(next, tag)
-		added = append(added, tag)
-		current = next
-	}
-
-	for _, tag := range remove {
-		tag = strings.TrimSpace(tag)
-		if tag == "" {
-			continue
-		}
-		kept := next[:0]
-		for _, existing := range next {
-			if strings.EqualFold(existing, tag) {
-				removed = append(removed, existing)
-				continue
-			}
-			kept = append(kept, existing)
-		}
-		next = kept
-	}
-
-	if len(added) == 0 && len(removed) == 0 {
-		return false
-	}
-
-	asAny := make(models.JSONBArray, 0, len(next))
-	for _, tag := range next {
-		asAny = append(asAny, tag)
-	}
-	if err := a.DB.Model(&models.Contact{}).Where("id = ?", contact.ID).
-		Update("tags", asAny).Error; err != nil {
-		a.Log.Error("Failed to update tags in bulk", "error", err, "contact_id", contact.ID)
-		return false
-	}
-
-	for _, tag := range added {
-		a.PublishEvent(crmevents.New(orgID, "contact.tag_added",
-			crmevents.UserActor(userID, ""), map[string]any{"tag": tag}).ForContact(contact.ID))
-	}
-	for _, tag := range removed {
-		a.PublishEvent(crmevents.New(orgID, "contact.tag_removed",
-			crmevents.UserActor(userID, ""), map[string]any{"tag": tag}).ForContact(contact.ID))
-	}
-	return true
-}
-
-// applyBulkOwner reassigns one contact, emitting contact.assigned when it moved.
-func (a *App) applyBulkOwner(orgID, userID uuid.UUID, contact *models.Contact, owner *uuid.UUID) bool {
-	if sameOwner(contact.AssignedUserID, owner) {
-		return false
-	}
-
-	if err := a.DB.Model(&models.Contact{}).Where("id = ?", contact.ID).
-		Update("assigned_user_id", owner).Error; err != nil {
-		a.Log.Error("Failed to reassign contact in bulk", "error", err, "contact_id", contact.ID)
-		return false
-	}
-
-	data := map[string]any{}
-	if owner != nil {
-		data["to"] = owner.String()
-	}
-	a.PublishEvent(crmevents.New(orgID, "contact.assigned",
-		crmevents.UserActor(userID, ""), data).ForContact(contact.ID))
-	return true
-}
-
-func sameOwner(a, b *uuid.UUID) bool {
-	switch {
-	case a == nil && b == nil:
-		return true
-	case a == nil || b == nil:
-		return false
-	default:
-		return *a == *b
-	}
 }
 
 // parseContactIDs converts the request's ids, refusing the whole request on a

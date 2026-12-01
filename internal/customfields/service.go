@@ -2,9 +2,11 @@ package customfields
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -121,6 +123,23 @@ func exportValue(def models.CustomFieldDefinition, row models.CustomFieldValue) 
 	return nil
 }
 
+// Change is one field whose stored value moved.
+type Change struct {
+	Key  string
+	From any
+	To   any
+}
+
+// SetOptions says who is making a change and whether it is announced.
+type SetOptions struct {
+	// Actor is recorded on the field_changed / lifecycle_stage_changed events.
+	Actor crmevents.Actor
+	// Quiet writes without events. Only for data migrations (promoting a
+	// metadata key to a field), where thousands of "changed" events would
+	// describe no change anybody made.
+	Quiet bool
+}
+
 // SetValues validates and stores a set of field values for one entity.
 //
 // Values are written in the caller's transaction so they commit with whatever
@@ -128,9 +147,33 @@ func exportValue(def models.CustomFieldDefinition, row models.CustomFieldValue) 
 // dropping a field the caller believed they set is the kind of failure nobody
 // notices until the data is missing.
 //
-// It returns the keys whose stored value actually changed, so the caller can
-// record precise field-level activity rather than a blanket "contact updated".
+// For a contact, every changed field is announced in the same transaction:
+// contact.field_changed with its old and new value, and
+// contact.lifecycle_stage_changed when it is the lifecycle stage (review
+// COR-29, DUP-04). Announcing here rather than in each caller is what stops a
+// chatbot, an import or a hand edit from changing a field silently. The actor
+// is the user when actorID is set, otherwise the system.
+//
+// It returns the keys whose stored value actually changed.
 func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType string, values map[string]any, actorID *uuid.UUID) ([]string, error) {
+	actor := crmevents.SystemActor()
+	if actorID != nil {
+		actor = crmevents.UserActor(*actorID, "")
+	}
+	changes, err := s.Set(tx, orgID, entityID, entityType, values, actorID, SetOptions{Actor: actor})
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, len(changes))
+	for i, c := range changes {
+		keys[i] = c.Key
+	}
+	return keys, nil
+}
+
+// Set is SetValues with an explicit actor, returning each change's old and
+// new value.
+func (s *Service) Set(tx *gorm.DB, orgID, entityID uuid.UUID, entityType string, values map[string]any, updatedBy *uuid.UUID, opts SetOptions) ([]Change, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
@@ -150,8 +193,16 @@ func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType s
 		current[row.FieldID] = row
 	}
 
-	changed := make([]string, 0, len(values))
-	for key, raw := range values {
+	// Sorted so events and results come out in a stable order.
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	changes := make([]Change, 0, len(values))
+	for _, key := range keys {
+		raw := values[key]
 		def, ok := defs[key]
 		if !ok {
 			return nil, reject(key, "no such field")
@@ -169,6 +220,10 @@ func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType s
 		if hadValue && sameValue(def, prev, coerced) {
 			continue
 		}
+		var from any
+		if hadValue {
+			from = exportValue(def, prev)
+		}
 
 		if coerced.IsEmpty() {
 			if !hadValue {
@@ -179,7 +234,7 @@ func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType s
 			if err := tx.Where("id = ?", prev.ID).Delete(&models.CustomFieldValue{}).Error; err != nil {
 				return nil, err
 			}
-			changed = append(changed, key)
+			changes = append(changes, Change{Key: key, From: from})
 			continue
 		}
 
@@ -189,7 +244,7 @@ func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType s
 			EntityType:     entityTypeOrContact(entityType),
 			EntityID:       entityID,
 			FieldID:        def.ID,
-			UpdatedByID:    actorID,
+			UpdatedByID:    updatedBy,
 			UpdatedAt:      time.Now().UTC(),
 		}
 		coerced.Apply(&row)
@@ -206,10 +261,42 @@ func (s *Service) SetValues(tx *gorm.DB, orgID, entityID uuid.UUID, entityType s
 		}).Create(&row).Error; err != nil {
 			return nil, err
 		}
-		changed = append(changed, key)
+		changes = append(changes, Change{Key: key, From: from, To: exportValue(def, row)})
 	}
 
-	return changed, nil
+	if !opts.Quiet && entityTypeOrContact(entityType) == models.FieldEntityContact {
+		if err := publishChanges(tx, orgID, entityID, opts.Actor, changes); err != nil {
+			return nil, err
+		}
+	}
+	return changes, nil
+}
+
+// publishChanges records the field events in the caller's transaction, so the
+// value and its announcement commit together. An Origin on the transaction's
+// context (an automation run) is stamped on by PublishTx.
+func publishChanges(tx *gorm.DB, orgID, contactID uuid.UUID, actor crmevents.Actor, changes []Change) error {
+	if actor.Type == "" {
+		actor = crmevents.SystemActor()
+	}
+	for _, c := range changes {
+		events := []crmevents.Event{crmevents.New(orgID, "contact.field_changed", actor, map[string]any{
+			"field": c.Key, "from": c.From, "to": c.To,
+		})}
+		// "Became a customer" gets its own event because it is the change
+		// reporting counts and automation reacts to.
+		if c.Key == models.FieldKeyLifecycleStage {
+			events = append(events, crmevents.New(orgID, "contact.lifecycle_stage_changed", actor, map[string]any{
+				"stage": c.To, "from": c.From, "to": c.To,
+			}))
+		}
+		for _, event := range events {
+			if err := crmevents.PublishTx(tx, event.ForContact(contactID)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // sameValue reports whether a stored row already holds the coerced value.

@@ -6,11 +6,12 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/customfields"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 func init() {
@@ -50,30 +51,15 @@ func (addTags) Execute(ctx context.Context, d Deps, rc RunContext, cfg Config) (
 		return map[string]any{"added": added}, nil
 	}
 
-	err = d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// An unknown tag is created rather than refused: the alternative is a
-		// rule that fails at 3am because nobody had used that word yet.
-		if err := ensureTags(tx, rc.OrgID, added); err != nil {
-			return err
-		}
-
-		if err := tx.Model(&models.Contact{}).Where("id = ?", contact.ID).
-			Update("tags", tagArray(append(append([]string{}, current...), added...))).Error; err != nil {
-			return err
-		}
-
-		for _, tag := range added {
-			event := crmevents.New(rc.OrgID, "contact.tag_added", rc.Actor, map[string]any{"tag": tag}).
-				ForContact(contact.ID)
-			event.Origin = rc.Origin
-			if err := crmevents.PublishTx(tx, event); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	// Through the shared mutator (review DUP-05): a row lock, case-insensitive
+	// matching, missing tags created, events in the same transaction.
+	res, err := contacts.NewMutator(d.DB).AddTags(ctx, contactOp(rc), cfg.Strings("tags"))
 	if err != nil {
 		return nil, Retryable{err}
+	}
+	added = res.Added
+	if added == nil {
+		added = []string{}
 	}
 	return map[string]any{"added": added}, nil
 }
@@ -101,38 +87,31 @@ func (removeTags) Execute(ctx context.Context, d Deps, rc RunContext, cfg Config
 	}
 
 	current := tagStrings(contact.Tags)
-	kept := make([]string, 0, len(current))
 	removed := make([]string, 0, len(current))
 	for _, tag := range current {
 		if drop[strings.ToLower(tag)] {
 			removed = append(removed, tag)
-			continue
 		}
-		kept = append(kept, tag)
 	}
 	if len(removed) == 0 || rc.DryRun {
 		return map[string]any{"removed": removed}, nil
 	}
 
-	err = d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.Contact{}).Where("id = ?", contact.ID).
-			Update("tags", tagArray(kept)).Error; err != nil {
-			return err
-		}
-		for _, tag := range removed {
-			event := crmevents.New(rc.OrgID, "contact.tag_removed", rc.Actor, map[string]any{"tag": tag}).
-				ForContact(contact.ID)
-			event.Origin = rc.Origin
-			if err := crmevents.PublishTx(tx, event); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	res, err := contacts.NewMutator(d.DB).RemoveTags(ctx, contactOp(rc), cfg.Strings("tags"))
 	if err != nil {
 		return nil, Retryable{err}
 	}
+	removed = res.Removed
+	if removed == nil {
+		removed = []string{}
+	}
 	return map[string]any{"removed": removed}, nil
+}
+
+// contactOp is the mutator call for this run. The rule's Origin travels on
+// ctx (Execute wraps it with crmevents.WithOrigin), so PublishTx stamps it.
+func contactOp(rc RunContext) contacts.Op {
+	return contacts.Op{OrgID: rc.OrgID, ContactID: rc.ContactID, Actor: rc.Actor}
 }
 
 // tagStrings reads a contact's tag column, which is stored as a loose JSON
@@ -143,15 +122,6 @@ func tagStrings(raw models.JSONBArray) []string {
 		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
 			out = append(out, s)
 		}
-	}
-	return out
-}
-
-// tagArray converts back for storage.
-func tagArray(tags []string) models.JSONBArray {
-	out := make(models.JSONBArray, 0, len(tags))
-	for _, tag := range tags {
-		out = append(out, tag)
 	}
 	return out
 }
@@ -174,15 +144,6 @@ func missingTags(current []string, wanted []string) []string {
 		out = append(out, tag)
 	}
 	return out
-}
-
-// ensureTags creates any tag the organization has not seen before.
-func ensureTags(tx *gorm.DB, orgID uuid.UUID, names []string) error {
-	rows := make([]models.Tag, 0, len(names))
-	for _, name := range names {
-		rows = append(rows, models.Tag{OrganizationID: orgID, Name: name, Color: "gray"})
-	}
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
 
 // --- Fields ---
@@ -213,39 +174,19 @@ func (setField) Execute(ctx context.Context, d Deps, rc RunContext, cfg Config) 
 		return map[string]any{"field": key, "value": value}, nil
 	}
 
-	// The old value travels with the change, as it does for an edit made by
-	// hand, so "changed from lead" is expressible downstream.
-	before, _ := customfields.New(d.DB).Values(ctx, rc.OrgID, rc.ContactID, models.FieldEntityContact)
-
+	// customfields.Set announces each change (field_changed, and
+	// lifecycle_stage_changed for the stage) in this transaction, with the
+	// old value, so this action and a hand edit emit the same events. The
+	// rule's Origin rides on the context for loop protection.
 	var changed []string
-	err := d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var setErr error
-		changed, setErr = customfields.New(d.DB).SetValues(tx, rc.OrgID, rc.ContactID,
-			models.FieldEntityContact, map[string]any{key: value}, rc.Actor.ID)
-		if setErr != nil {
-			return setErr
+	err := d.DB.WithContext(crmevents.WithOrigin(ctx, rc.Origin)).Transaction(func(tx *gorm.DB) error {
+		changes, setErr := customfields.New(d.DB).Set(tx, rc.OrgID, rc.ContactID,
+			models.FieldEntityContact, map[string]any{key: value}, rc.Actor.ID,
+			customfields.SetOptions{Actor: rc.Actor})
+		for _, c := range changes {
+			changed = append(changed, c.Key)
 		}
-		for _, field := range changed {
-			events := []crmevents.Event{crmevents.New(rc.OrgID, "contact.field_changed", rc.Actor, map[string]any{
-				"field": field, "from": before[field], "to": value,
-			})}
-			// A stage set by a rule is a stage change like any other. Without
-			// its own event, "became a customer" rules never saw it and the
-			// lifecycle funnel missed every contact an automation promoted.
-			if field == models.FieldKeyLifecycleStage {
-				events = append(events, crmevents.New(rc.OrgID, "contact.lifecycle_stage_changed", rc.Actor, map[string]any{
-					"stage": value, "from": before[field], "to": value,
-				}))
-			}
-			for _, event := range events {
-				event = event.ForContact(rc.ContactID)
-				event.Origin = rc.Origin
-				if err := crmevents.PublishTx(tx, event); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return setErr
 	})
 	if err != nil {
 		// A value the field rejects is the rule author's mistake, and no
@@ -295,15 +236,12 @@ func (setContactOwner) Execute(ctx context.Context, d Deps, rc RunContext, cfg C
 
 	if owner != nil {
 		// Assigning to somebody who has left is the same as assigning to
-		// nobody, except harder to notice.
-		var active int64
-		if err := d.DB.WithContext(ctx).Model(&models.User{}).
-			Where("id = ? AND organization_id = ? AND is_active = true", *owner, rc.OrgID).
-			Count(&active).Error; err != nil {
+		// nobody, except harder to notice. Membership, not home org (SEC-16).
+		if err := membership.ValidateUser(ctx, d.DB, rc.OrgID, *owner); err != nil {
+			if membership.IsForeign(err) {
+				return nil, Permanent{fmt.Errorf("crmactions: that owner is not an active user")}
+			}
 			return nil, Retryable{err}
-		}
-		if active == 0 {
-			return nil, Permanent{fmt.Errorf("crmactions: that owner is not an active user")}
 		}
 	}
 
@@ -311,20 +249,10 @@ func (setContactOwner) Execute(ctx context.Context, d Deps, rc RunContext, cfg C
 		return map[string]any{"owner_id": owner}, nil
 	}
 
-	err := d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.Contact{}).Where("id = ? AND organization_id = ?", rc.ContactID, rc.OrgID).
-			Update("assigned_user_id", owner).Error; err != nil {
-			return err
+	if _, err := contacts.NewMutator(d.DB).SetOwner(ctx, contactOp(rc), owner); err != nil {
+		if membership.IsForeign(err) {
+			return nil, Permanent{err}
 		}
-		data := map[string]any{}
-		if owner != nil {
-			data["to"] = owner.String()
-		}
-		event := crmevents.New(rc.OrgID, "contact.assigned", rc.Actor, data).ForContact(rc.ContactID)
-		event.Origin = rc.Origin
-		return crmevents.PublishTx(tx, event)
-	})
-	if err != nil {
 		return nil, Retryable{err}
 	}
 	return map[string]any{"owner_id": owner}, nil

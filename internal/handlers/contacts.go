@@ -10,17 +10,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/audit"
 	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/conversation"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/customfields"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/utils"
@@ -28,6 +29,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ContactResponse represents a contact with additional fields for the frontend
@@ -1247,16 +1249,17 @@ func (a *App) AssignContact(r *fastglue.Request) error {
 		return nil
 	}
 
-	// If assigning to a user, verify they exist in the same org
-	if req.UserID != nil {
-		var user models.User
-		if err := a.DB.Where("id = ? AND organization_id = ?", req.UserID, orgID).First(&user).Error; err != nil {
+	// Through the shared mutator (review COR-29, SEC-16): the owner must be a
+	// member of the organization, the change emits contact.assigned and the
+	// audit row is written in the same transaction (SEC-34).
+	_, err = contacts.NewMutator(a.DB).SetOwner(context.Background(), contacts.Op{
+		OrgID: orgID, ContactID: contact.ID, Actor: crmevents.UserActor(userID, ""),
+		InTx: a.auditContactTx(orgID, userID, models.AuditActionAssigned),
+	}, req.UserID)
+	if err != nil {
+		if membership.IsForeign(err) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "User not found", nil, "")
 		}
-	}
-
-	// Update contact assignment
-	if err := a.DB.Model(contact).Update("assigned_user_id", req.UserID).Error; err != nil {
 		a.Log.Error("Failed to assign contact", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to assign contact", nil, "")
 	}
@@ -1400,80 +1403,26 @@ func (a *App) UpdateContactTags(r *fastglue.Request) error {
 		return nil
 	}
 
-	// What is changing, before it changes. Tagging one contact used to emit
-	// nothing while tagging a hundred in bulk emitted an event each, so the
-	// same change was on the timeline, the webhook and the automation trigger
-	// only when it was done the less common way (plan 10, 4.1).
-	added, removed := tagDifference(contact.Tags, req.Tags)
-
-	// Convert tags to JSONBArray
-	tagsArray := make(models.JSONBArray, len(req.Tags))
-	for i, tag := range req.Tags {
-		tagsArray[i] = tag
-	}
-
-	// Update contact tags
-	if err := a.DB.Model(contact).Update("tags", tagsArray).Error; err != nil {
+	// Through the shared mutator (review DUP-05, COR-30): case-insensitive,
+	// under a row lock so a concurrent automation's tag is not lost, with the
+	// tag events and the audit row in the same transaction.
+	res, err := contacts.NewMutator(a.DB).SetTags(context.Background(), contacts.Op{
+		OrgID: orgID, ContactID: contact.ID, Actor: crmevents.UserActor(userID, ""),
+		InTx: a.auditContactTx(orgID, userID, models.AuditActionUpdated),
+	}, req.Tags)
+	if err != nil {
 		a.Log.Error("Failed to update contact tags", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update contact tags", nil, "")
 	}
-
-	for _, tag := range added {
-		a.PublishEvent(crmevents.New(orgID, "contact.tag_added",
-			crmevents.UserActor(userID, ""), map[string]any{"tag": tag}).ForContact(contactID))
-	}
-	for _, tag := range removed {
-		a.PublishEvent(crmevents.New(orgID, "contact.tag_removed",
-			crmevents.UserActor(userID, ""), map[string]any{"tag": tag}).ForContact(contactID))
-	}
-
-	// Reload contact to get updated tags
-	if err := a.DB.First(contact, contactID).Error; err != nil {
-		a.Log.Error("Failed to reload contact", "error", err)
-	}
-
-	// Build response with tag details
-	tags := []string{}
-	if contact.Tags != nil {
-		for _, t := range contact.Tags {
-			if s, ok := t.(string); ok {
-				tags = append(tags, s)
-			}
-		}
+	tags := res.Tags
+	if tags == nil {
+		tags = []string{}
 	}
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Contact tags updated",
 		"tags":    tags,
 	})
-}
-
-// tagDifference reports which tags a change adds and which it removes.
-//
-// The stored list is []any because it comes back from JSONB; the requested one
-// is []string. Comparing them as sets means reordering the same tags is not
-// reported as a change, which it is not.
-func tagDifference(before models.JSONBArray, after []string) (added, removed []string) {
-	had := make(map[string]bool, len(before))
-	for _, raw := range before {
-		if tag, ok := raw.(string); ok {
-			had[tag] = true
-		}
-	}
-	wants := make(map[string]bool, len(after))
-	for _, tag := range after {
-		wants[tag] = true
-		if !had[tag] {
-			added = append(added, tag)
-		}
-	}
-	for tag := range had {
-		if !wants[tag] {
-			removed = append(removed, tag)
-		}
-	}
-	sort.Strings(removed)
-	return added, removed
 }
 
 // CreateContactRequest represents the request body for creating a contact
@@ -1650,9 +1599,9 @@ func (a *App) UpdateContact(r *fastglue.Request) error {
 	if !ok {
 		return nil
 	}
-	oldContact := *contact
 
-	// Build updates map
+	// Build updates map. Tags and owner are not columns here: they go through
+	// the shared mutator below, which locks the row and announces them.
 	updates := map[string]any{}
 
 	if req.ProfileName != nil {
@@ -1661,53 +1610,67 @@ func (a *App) UpdateContact(r *fastglue.Request) error {
 	if req.WhatsAppAccount != nil {
 		updates["whats_app_account"] = *req.WhatsAppAccount
 	}
-	if req.Tags != nil {
-		tagsArray := make(models.JSONBArray, len(req.Tags))
-		for i, tag := range req.Tags {
-			tagsArray[i] = tag
-		}
-		updates["tags"] = tagsArray
-	}
 	if req.Metadata != nil {
 		updates["metadata"] = models.JSONB(*req.Metadata)
 	}
+	setOwner := false
+	var owner *uuid.UUID
 	if req.ClearAssignedAgent != nil && *req.ClearAssignedAgent {
-		updates["assigned_user_id"] = nil
+		setOwner = true
 	} else if req.AssignedUserID != nil {
-		var user models.User
-		if err := a.DB.Where("id = ? AND organization_id = ?", req.AssignedUserID, orgID).First(&user).Error; err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Assigned user not found", nil, "")
-		}
-		updates["assigned_user_id"] = req.AssignedUserID
+		setOwner, owner = true, req.AssignedUserID
 	}
 
-	if len(updates) == 0 && len(req.Fields) == 0 {
+	if len(updates) == 0 && len(req.Fields) == 0 && req.Tags == nil && !setOwner {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "No fields to update", nil, "")
 	}
 
-	var fieldsBefore map[string]any
-	if len(req.Fields) > 0 {
-		fieldsBefore = a.fieldValuesBefore(orgID, contact.ID)
-	}
-
-	// Column updates and custom field values are written together, so a
-	// rejected field value cannot leave half an edit applied.
+	// One transaction for the whole edit (review DUP-04, SEC-34): columns,
+	// tags, owner and custom fields, every event they announce, the audit row
+	// and contact.updated commit together or not at all.
+	actor := crmevents.UserActor(userID, "")
+	op := contacts.Op{OrgID: orgID, ContactID: contact.ID, Actor: actor}
+	mutator := contacts.NewMutator(a.DB)
 	var changedFields []string
-	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+	if err := a.DB.WithContext(context.Background()).Transaction(func(tx *gorm.DB) error {
+		var before models.Contact
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", contact.ID).First(&before).Error; err != nil {
+			return err
+		}
 		if len(updates) > 0 {
-			if err := tx.Model(contact).Updates(updates).Error; err != nil {
+			if err := tx.Model(&models.Contact{}).Where("id = ?", contact.ID).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+		if req.Tags != nil {
+			wanted := req.Tags
+			if _, err := mutator.TagsTx(tx, op, func([]string) []string { return contacts.DedupeTags(wanted) }); err != nil {
+				return err
+			}
+		}
+		if setOwner {
+			if _, err := mutator.SetOwnerTx(tx, op, owner); err != nil {
 				return err
 			}
 		}
 		if len(req.Fields) > 0 {
-			changed, err := customfields.New(tx).SetValues(tx, orgID, contact.ID,
-				models.FieldEntityContact, req.Fields, &userID)
+			changes, err := customfields.New(tx).Set(tx, orgID, contact.ID,
+				models.FieldEntityContact, req.Fields, &userID, customfields.SetOptions{Actor: actor})
 			if err != nil {
 				return err
 			}
-			changedFields = changed
+			for _, c := range changes {
+				changedFields = append(changedFields, c.Key)
+			}
 		}
-		return nil
+		if err := tx.Where("id = ?", contact.ID).First(contact).Error; err != nil {
+			return err
+		}
+		if err := a.auditContactTx(orgID, userID, models.AuditActionUpdated)(tx, &before, contact); err != nil {
+			return err
+		}
+		return a.publishContactUpdatedTx(tx, orgID, userID, contact, changedFields)
 	}); err != nil {
 		// A rejected value is the caller's mistake and names the field, so it
 		// is worth returning rather than flattening into a 500.
@@ -1715,24 +1678,12 @@ func (a *App) UpdateContact(r *fastglue.Request) error {
 		if errors.As(err, &invalid) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, invalid.Error(), nil, "")
 		}
+		if membership.IsForeign(err) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Assigned user not found", nil, "")
+		}
 		a.Log.Error("Failed to update contact", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update contact", nil, "")
 	}
-
-	// Reload contact
-	a.DB.First(contact, contactID)
-
-	a.logAudit(orgID, userID,
-		models.ResourceContacts, contact.ID, models.AuditActionUpdated, &oldContact, contact)
-
-	// One activity entry per field that actually changed, so the timeline says
-	// what was edited rather than just "contact updated".
-	a.publishFieldChanges(orgID, crmevents.UserActor(userID, ""), contact.ID, fieldsBefore, changedFields)
-
-	// One contact.updated for subscribers, carrying the record and its typed
-	// fields (plan 01). Integrations want "here is the contact now", not a
-	// delivery per field — during an import that would be thousands.
-	a.publishContactUpdated(orgID, userID, contact, changedFields)
 
 	return r.SendEnvelope(a.buildContactResponse(contact, orgID))
 }
@@ -1839,23 +1790,21 @@ func (a *App) buildContactResponse(contact *models.Contact, orgID uuid.UUID) Con
 	}
 }
 
-// publishContactUpdated emits the subscriber-facing "this contact changed"
-// event (plan 01).
+// publishContactUpdatedTx records the subscriber-facing "this contact changed"
+// event (plan 01) in the edit's transaction (review DUP-04).
 //
 // The payload carries the typed custom fields as well as the built-in columns,
 // because an integration that has to call back for every field it cares about
 // is not being told anything useful by the webhook.
-func (a *App) publishContactUpdated(orgID, userID uuid.UUID, contact *models.Contact, changed []string) {
-	fields, err := customfields.New(a.DB).Values(
-		context.Background(), orgID, contact.ID, models.FieldEntityContact)
+func (a *App) publishContactUpdatedTx(tx *gorm.DB, orgID, userID uuid.UUID, contact *models.Contact, changed []string) error {
+	fields, err := customfields.New(tx).Values(tx.Statement.Context, orgID, contact.ID, models.FieldEntityContact)
 	if err != nil {
-		a.Log.Error("load contact fields for contact.updated", "error", err, "contact", contact.ID)
-		fields = map[string]any{}
+		return err
 	}
 
 	name, phone := a.MaskContactFields(orgID, contact.ProfileName, contact.PhoneNumber)
 
-	a.PublishEvent(crmevents.New(orgID, string(models.WebhookEventContactUpdated),
+	return crmevents.PublishTx(tx, crmevents.New(orgID, string(models.WebhookEventContactUpdated),
 		crmevents.UserActor(userID, ""), map[string]any{
 			"contact_id":     contact.ID.String(),
 			"contact_name":   name,
@@ -1868,48 +1817,12 @@ func (a *App) publishContactUpdated(orgID, userID uuid.UUID, contact *models.Con
 		}).ForContact(contact.ID))
 }
 
-// fieldValuesBefore reads a contact's custom field values ahead of an edit, so
-// the change can be announced with what it was as well as what it became.
-// A failed read yields no "from" values rather than failing the edit.
-func (a *App) fieldValuesBefore(orgID, contactID uuid.UUID) map[string]any {
-	values, err := customfields.New(a.DB).Values(context.Background(), orgID, contactID, models.FieldEntityContact)
-	if err != nil {
-		a.Log.Error("Failed to read field values before an edit", "error", err, "contact_id", contactID)
-		return nil
-	}
-	return values
-}
-
-// publishFieldChanges announces each changed custom field with its old and new
-// value (plan 01, §4.3), and the lifecycle stage with its own event as well.
-//
-// The events used to carry only the field's key. An automation trigger
-// narrowed to "lifecycle changed to customer" therefore had nothing to compare
-// and the funnel report, which reads the new value from the activity log,
-// never counted a stage somebody set by hand.
-//
-// "Became a customer" gets its own event because it is the change reporting
-// counts and automation reacts to; digging it out of a generic field_changed
-// payload meant every consumer re-implemented the same filter.
-func (a *App) publishFieldChanges(orgID uuid.UUID, actor crmevents.Actor, contactID uuid.UUID, before map[string]any, changed []string) {
-	if len(changed) == 0 {
-		return
-	}
-	after, err := customfields.New(a.DB).Values(context.Background(), orgID, contactID, models.FieldEntityContact)
-	if err != nil {
-		a.Log.Error("Failed to read field values for change events", "error", err, "contact_id", contactID)
-	}
-
-	for _, key := range changed {
-		a.PublishEvent(crmevents.New(orgID, "contact.field_changed", actor, map[string]any{
-			"field": key, "from": before[key], "to": after[key],
-		}).ForContact(contactID))
-
-		if key == models.FieldKeyLifecycleStage {
-			a.PublishEvent(crmevents.New(orgID, "contact.lifecycle_stage_changed", actor, map[string]any{
-				"stage": after[key], "from": before[key], "to": after[key],
-			}).ForContact(contactID))
-		}
+// auditContactTx returns a mutator hook that writes the contact's audit row
+// in the change's own transaction (review SEC-34).
+func (a *App) auditContactTx(orgID, userID uuid.UUID, action models.AuditAction) func(tx *gorm.DB, before, after *models.Contact) error {
+	return func(tx *gorm.DB, before, after *models.Contact) error {
+		return audit.Write(tx, orgID, userID, audit.GetUserName(a.DB, userID),
+			models.ResourceContacts, after.ID, action, before, after)
 	}
 }
 

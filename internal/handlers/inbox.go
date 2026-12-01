@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/conversation"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/notify"
 	"github.com/valyala/fasthttp"
@@ -391,10 +392,6 @@ func (a *App) AssignConversation(r *fastglue.Request) error {
 		if parseErr != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid assignee id", nil, "")
 		}
-		var user models.User
-		if err := a.DB.Where("id = ? AND organization_id = ?", parsed, orgID).First(&user).Error; err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Assignee is not a member of this organization", nil, "")
-		}
 		assignee = &parsed
 	}
 
@@ -412,6 +409,9 @@ func (a *App) AssignConversation(r *fastglue.Request) error {
 	if err != nil {
 		if err == conversation.ErrNotFound {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "No active conversation", nil, "")
+		}
+		if membership.IsForeign(err) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 		}
 		a.Log.Error("Failed to assign conversation", "error", err, "contact_id", contactID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to assign conversation", nil, "")
