@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useCallingStore } from '@/stores/calling'
@@ -11,7 +11,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Plus, Pencil, Trash2, Phone, RefreshCw, Workflow } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -21,10 +20,19 @@ import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 import DeleteConfirmDialog from '@/components/shared/DeleteConfirmDialog.vue'
 import IconButton from '@/components/shared/IconButton.vue'
 import ErrorState from '@/components/shared/ErrorState.vue'
+import { DataTable, type Column } from '@/components/shared'
 
 const { t } = useI18n()
 const router = useRouter()
 const store = useCallingStore()
+
+const columns = computed<Column<IVRFlow>[]>(() => [
+  { key: 'name', label: t('calling.name') },
+  { key: 'whatsapp_account', label: t('calling.account') },
+  { key: 'status', label: t('calling.status') },
+  { key: 'options', label: t('calling.options') },
+  { key: 'actions', label: t('calling.actions'), align: 'right' },
+])
 
 const accounts = ref<{ name: string }[]>([])
 const showCreateDialog = ref(false)
@@ -228,97 +236,80 @@ onMounted(async () => {
     <!-- Flows Table -->
     <Card v-if="!fetchError">
       <CardContent class="pt-6">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{{ t('calling.name') }}</TableHead>
-              <TableHead>{{ t('calling.account') }}</TableHead>
-              <TableHead>{{ t('calling.status') }}</TableHead>
-              <TableHead>{{ t('calling.options') }}</TableHead>
-              <TableHead class="text-right">{{ t('calling.actions') }}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow v-for="flow in store.ivrFlows" :key="flow.id">
-              <TableCell>
-                <div class="cursor-pointer" @click="openEdit(flow)">
-                  <p class="font-medium hover:opacity-80">{{ flow.name }}</p>
-                  <p v-if="flow.description" class="text-sm text-muted-foreground">{{ flow.description }}</p>
-                </div>
-              </TableCell>
-              <TableCell>{{ flow.whatsapp_account }}</TableCell>
-              <TableCell>
-                <div class="flex gap-1.5">
-                  <!-- Off, not broken. `destructive` painted every disabled
-                       flow in error red, which is the colour this table uses
-                       for a call that went wrong. -->
-                  <Badge
-                    :variant="flow.is_active ? 'default' : 'secondary'"
-                    class="cursor-pointer"
-                    role="button"
-                    tabindex="0"
-                    :aria-label="flow.is_active ? t('calling.toggleActiveAriaDisable', { name: flow.name }) : t('calling.toggleActiveAriaEnable', { name: flow.name })"
-                    @click="confirmToggleActive(flow)"
-                    @keydown.enter="confirmToggleActive(flow)"
-                  >
-                    {{ flow.is_active ? t('calling.enabled') : t('calling.disabled') }}
-                  </Badge>
-                  <Badge
-                    v-if="flow.is_active"
-                    :variant="flow.is_call_start ? 'default' : 'outline'"
-                    class="cursor-pointer"
-                    role="button"
-                    tabindex="0"
-                    :aria-label="flow.is_call_start ? t('calling.toggleCallStartAriaDisable', { name: flow.name }) : t('calling.toggleCallStartAriaEnable', { name: flow.name })"
-                    @click="confirmToggleCallStart(flow)"
-                    @keydown.enter="confirmToggleCallStart(flow)"
-                  >
-                    {{ flow.is_call_start ? t('calling.callStart') : t('calling.secondary') }}
-                  </Badge>
-                  <Badge
-                    v-if="flow.is_active && flow.is_outgoing_end"
-                    variant="outline"
-                  >
-                    {{ t('calling.outgoingEnd') }}
-                  </Badge>
-                </div>
-              </TableCell>
-              <TableCell>
-                {{ t('calling.nodeCount', flow.menu?.nodes?.length || 0) }}
-              </TableCell>
-              <TableCell class="text-right">
-                <div class="flex justify-end gap-2">
-                  <IconButton
-                    :icon="Pencil"
-                    :label="t('calling.editFlowAriaLabel', { name: flow.name })"
-                    @click="openEdit(flow)"
-                  />
-                  <IconButton
-                    :icon="Trash2"
-                    :label="t('calling.deleteFlowAriaLabel', { name: flow.name })"
-                    class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    @click="confirmDelete(flow)"
-                  />
-                </div>
-              </TableCell>
-            </TableRow>
-            <TableRow v-if="!store.ivrFlowsLoading && store.ivrFlows.length === 0">
-              <TableCell :colspan="5" class="text-center py-8">
-                <div class="flex flex-col items-center gap-2 text-muted-foreground">
-                  <Phone class="h-8 w-8" />
-                  <p>{{ t('calling.noIVRFlows') }}</p>
-                  <Button variant="outline" size="sm" @click="openCreate">
-                    {{ t('calling.createFirstFlow') }}
-                  </Button>
-                </div>
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </Table>
-
-        <div v-if="store.ivrFlowsLoading" class="flex justify-center py-8">
-          <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-primary" />
-        </div>
+        <DataTable
+          :items="store.ivrFlows"
+          :columns="columns"
+          :is-loading="store.ivrFlowsLoading"
+          :empty-icon="Phone"
+          :empty-title="t('calling.noIVRFlows')"
+        >
+          <template #cell-name="{ item: flow }">
+            <div class="cursor-pointer" @click="openEdit(flow)">
+              <p class="font-medium hover:opacity-80">{{ flow.name }}</p>
+              <p v-if="flow.description" class="text-sm text-muted-foreground">{{ flow.description }}</p>
+            </div>
+          </template>
+          <template #cell-whatsapp_account="{ item: flow }">{{ flow.whatsapp_account }}</template>
+          <template #cell-status="{ item: flow }">
+            <div class="flex gap-1.5">
+              <!-- Off, not broken. `destructive` painted every disabled
+                   flow in error red, which is the colour this table uses
+                   for a call that went wrong. -->
+              <Badge
+                :variant="flow.is_active ? 'default' : 'secondary'"
+                class="cursor-pointer"
+                role="button"
+                tabindex="0"
+                :aria-label="flow.is_active ? t('calling.toggleActiveAriaDisable', { name: flow.name }) : t('calling.toggleActiveAriaEnable', { name: flow.name })"
+                @click="confirmToggleActive(flow)"
+                @keydown.enter="confirmToggleActive(flow)"
+              >
+                {{ flow.is_active ? t('calling.enabled') : t('calling.disabled') }}
+              </Badge>
+              <Badge
+                v-if="flow.is_active"
+                :variant="flow.is_call_start ? 'default' : 'outline'"
+                class="cursor-pointer"
+                role="button"
+                tabindex="0"
+                :aria-label="flow.is_call_start ? t('calling.toggleCallStartAriaDisable', { name: flow.name }) : t('calling.toggleCallStartAriaEnable', { name: flow.name })"
+                @click="confirmToggleCallStart(flow)"
+                @keydown.enter="confirmToggleCallStart(flow)"
+              >
+                {{ flow.is_call_start ? t('calling.callStart') : t('calling.secondary') }}
+              </Badge>
+              <Badge
+                v-if="flow.is_active && flow.is_outgoing_end"
+                variant="outline"
+              >
+                {{ t('calling.outgoingEnd') }}
+              </Badge>
+            </div>
+          </template>
+          <template #cell-options="{ item: flow }">
+            {{ t('calling.nodeCount', flow.menu?.nodes?.length || 0) }}
+          </template>
+          <template #cell-actions="{ item: flow }">
+            <div class="flex justify-end gap-2">
+              <IconButton
+                :icon="Pencil"
+                :label="t('calling.editFlowAriaLabel', { name: flow.name })"
+                @click="openEdit(flow)"
+              />
+              <IconButton
+                :icon="Trash2"
+                :label="t('calling.deleteFlowAriaLabel', { name: flow.name })"
+                class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                @click="confirmDelete(flow)"
+              />
+            </div>
+          </template>
+          <template #empty-action>
+            <Button variant="outline" size="sm" @click="openCreate">
+              {{ t('calling.createFirstFlow') }}
+            </Button>
+          </template>
+        </DataTable>
       </CardContent>
     </Card>
 

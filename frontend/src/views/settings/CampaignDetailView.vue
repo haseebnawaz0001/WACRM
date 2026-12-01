@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { EmptyState } from '@/components/ui/empty-state'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -13,7 +14,7 @@ import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
 import AuditLogPanel from '@/components/shared/AuditLogPanel.vue'
 import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
-import { ConfirmDialog } from '@/components/shared'
+import { ConfirmDialog, DataTable } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
 import CampaignAudience from '@/components/campaigns/CampaignAudience.vue'
 import CampaignParamMapping from '@/components/campaigns/CampaignParamMapping.vue'
@@ -50,14 +51,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   Megaphone,
   Trash2,
@@ -1263,60 +1256,58 @@ onUnmounted(() => {
         <div v-if="isLoadingRecipients" class="text-center py-8 text-sm text-muted-foreground">
           {{ $t('common.loading', 'Loading...') }}
         </div>
-        <div v-else-if="recipients.length === 0" class="text-center py-8">
-          <Users class="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-          <p class="text-sm text-muted-foreground">{{ $t('campaigns.noRecipients', 'No recipients yet') }}</p>
-          <Button v-if="isDraft" variant="outline" size="sm" class="mt-3" @click="openAddRecipientsDialog">
-            <UserPlus class="h-4 w-4 mr-1" />
-            {{ $t('campaigns.addRecipients', 'Add Recipients') }}
-          </Button>
-        </div>
+        <EmptyState v-else-if="recipients.length === 0" :icon="Users" :title="$t('campaigns.noRecipients', 'No recipients yet')">
+          <template #action>
+            <Button v-if="isDraft" variant="outline" size="sm" @click="openAddRecipientsDialog">
+              <UserPlus class="h-4 w-4 mr-1" />
+              {{ $t('campaigns.addRecipients', 'Add Recipients') }}
+            </Button>
+          </template>
+        </EmptyState>
         <div v-else class="overflow-auto max-h-96">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{{ $t('campaigns.phoneNumber', 'Phone Number') }}</TableHead>
-                <TableHead>{{ $t('campaigns.recipientName', 'Name') }}</TableHead>
-                <TableHead>{{ $t('campaigns.status', 'Status') }}</TableHead>
-                <TableHead>{{ $t('campaigns.sentAt', 'Sent At') }}</TableHead>
-                <TableHead v-if="isDraft" class="w-10" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow v-for="recipient in recipients" :key="recipient.id">
-                <TableCell class="font-mono text-xs">{{ recipient.phone_number }}</TableCell>
-                <TableCell class="text-sm">{{ recipient.recipient_name || '-' }}</TableCell>
-                <TableCell>
-                  <div class="flex flex-col gap-0.5">
-                    <Badge variant="outline" :class="[getRecipientStatusClass(recipient.status), 'text-xs w-fit']">
-                      {{ recipient.status }}
-                    </Badge>
-                    <span
-                      v-if="recipient.status === 'failed' && recipient.error_message"
-                      class="text-[10px] text-destructive max-w-[180px] truncate block"
-                      :title="recipient.error_message"
-                    >
-                      {{ recipient.error_message }}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell class="text-xs text-muted-foreground">
-                  {{ recipient.sent_at ? formatDateTime(recipient.sent_at) : '-' }}
-                </TableCell>
-                <TableCell v-if="isDraft">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    :disabled="deletingRecipientId === recipient.id"
-                    @click="deleteRecipient(recipient.id)"
-                  >
-                    <Trash2 class="h-3.5 w-3.5" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
+          <DataTable
+            :items="recipients"
+            :columns="[
+              { key: 'phoneNumber', label: $t('campaigns.phoneNumber', 'Phone Number') },
+              { key: 'recipientName', label: $t('campaigns.recipientName', 'Name') },
+              { key: 'status', label: $t('campaigns.status', 'Status') },
+              { key: 'sentAt', label: $t('campaigns.sentAt', 'Sent At') },
+              ...(isDraft ? [{ key: 'remove', label: '', width: 'w-10' }] : [])
+            ]"
+          >
+            <template #cell-phoneNumber="{ item: recipient }"><div class="font-mono text-xs">{{ recipient.phone_number }}</div></template>
+            <template #cell-recipientName="{ item: recipient }"><div class="text-sm">{{ recipient.recipient_name || '-' }}</div></template>
+            <template #cell-status="{ item: recipient }">
+              <div class="flex flex-col gap-0.5">
+                <Badge variant="outline" :class="[getRecipientStatusClass(recipient.status), 'text-xs w-fit']">
+                  {{ recipient.status }}
+                </Badge>
+                <span
+                  v-if="recipient.status === 'failed' && recipient.error_message"
+                  class="text-[10px] text-destructive max-w-[180px] truncate block"
+                  :title="recipient.error_message"
+                >
+                  {{ recipient.error_message }}
+                </span>
+              </div>
+            </template>
+            <template #cell-sentAt="{ item: recipient }">
+              <div class="text-xs text-muted-foreground">
+                {{ recipient.sent_at ? formatDateTime(recipient.sent_at) : '-' }}
+              </div>
+            </template>
+            <template #cell-remove="{ item: recipient }">
+              <Button
+                variant="ghost"
+                size="icon"
+                class="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                :disabled="deletingRecipientId === recipient.id"
+                @click="deleteRecipient(recipient.id)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </Button>
+            </template>
+          </DataTable>
         </div>
         <div v-if="recipientsTotal > 0" class="flex flex-wrap items-center justify-between gap-2 pt-3">
           <div class="flex items-center gap-1">
