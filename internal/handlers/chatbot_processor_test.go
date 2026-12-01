@@ -617,7 +617,7 @@ func TestSaveIncomingMessage_WithMedia(t *testing.T) {
 	// Non-text messages show type in preview
 	var dbContact models.Contact
 	require.NoError(t, app.DB.First(&dbContact, contact.ID).Error)
-	assert.Equal(t, "[image]", dbContact.LastMessagePreview)
+	assert.Equal(t, "Look at this", dbContact.LastMessagePreview, "a photo with a caption previews as its caption, whoever sent it")
 }
 
 func TestSaveIncomingMessage_WithReplyContext(t *testing.T) {

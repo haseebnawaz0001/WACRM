@@ -13,7 +13,7 @@ import (
 
 func contactWithLastMessage(ago time.Duration) *models.Contact {
 	at := time.Now().UTC().Add(-ago)
-	return &models.Contact{PhoneNumber: "15551230000", LastMessageAt: &at}
+	return &models.Contact{PhoneNumber: "15551230000", LastInboundAt: &at}
 }
 
 func approved(category, body string) *models.Template {
@@ -91,7 +91,7 @@ func TestCheckTemplate_NamesMissingParameters(t *testing.T) {
 	contact := contactWithLastMessage(time.Hour)
 	template := approved("UTILITY", "Hi {{customer_name}}, your order {{order_id}} is ready")
 
-	err := messaging.CheckTemplate(template, contact, map[string]string{"customer_name": "Amara"})
+	err := messaging.CheckTemplate(template, contact, &messaging.TemplateValues{Body: map[string]string{"customer_name": "Amara"}})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, messaging.ErrMissingParams)
 
@@ -131,6 +131,71 @@ func TestBodyParamNames(t *testing.T) {
 // WhatsApp identifies people who message a business account.
 func TestCheckTemplate_AcceptsABSUIDOnlyContact(t *testing.T) {
 	at := time.Now().UTC()
-	contact := &models.Contact{BSUID: "bsuid-1", LastMessageAt: &at}
+	contact := &models.Contact{BSUID: "bsuid-1", LastInboundAt: &at}
 	require.NoError(t, messaging.CheckTemplate(approved("UTILITY", "hello"), contact, nil))
+}
+
+// The window is opened by the customer writing, so a recent outbound message
+// must not open it (COR-02). last_message_at moves on every send; only
+// last_inbound_at counts.
+func TestWithinServiceWindow_AnOutboundSendDoesNotOpenIt(t *testing.T) {
+	now := time.Now().UTC()
+	justSent := now.Add(-time.Minute)
+	longAgo := now.Add(-72 * time.Hour)
+
+	contact := &models.Contact{PhoneNumber: "15551230000", LastMessageAt: &justSent, LastInboundAt: &longAgo}
+	assert.False(t, messaging.WithinServiceWindow(contact, now),
+		"a campaign or bot send a minute ago is not the customer writing")
+	assert.ErrorIs(t, messaging.CheckFreeText(contact, now), messaging.ErrOutsideServiceWindow)
+
+	neverWrote := &models.Contact{PhoneNumber: "15551230000", LastMessageAt: &justSent}
+	assert.False(t, messaging.WithinServiceWindow(neverWrote, now))
+}
+
+// A positional value fills the variable in that position, as the transport
+// does, so a named template sent with {"1": ...} is not reported missing.
+func TestMissingParams_AcceptsPositionalValuesForNamedVariables(t *testing.T) {
+	template := approved("UTILITY", "Hi {{name}}")
+	assert.Empty(t, messaging.MissingParams(template, map[string]string{"1": "Amara"}))
+}
+
+// One check covers the header and the buttons too (COR-37): the per-caller
+// loops disagreed about them.
+func TestCheckTemplate_ChecksHeaderAndURLButtonValues(t *testing.T) {
+	contact := contactWithLastMessage(time.Hour)
+	template := approved("UTILITY", "Your order {{1}}")
+	template.HeaderType = "TEXT"
+	template.HeaderContent = "Hello {{name}}"
+	template.Buttons = models.JSONBArray{
+		map[string]any{"type": "QUICK_REPLY", "text": "Stop"},
+		map[string]any{"type": "URL", "text": "Track", "url": "https://example.com/track/{{1}}"},
+	}
+
+	err := messaging.CheckTemplate(template, contact, &messaging.TemplateValues{Body: map[string]string{"1": "A1"}})
+	var missing *messaging.MissingParamsError
+	require.True(t, errors.As(err, &missing))
+	assert.Equal(t, []string{"header parameter name", "button 1 parameter"}, missing.Names)
+
+	require.NoError(t, messaging.CheckTemplate(template, contact, &messaging.TemplateValues{
+		Body:    map[string]string{"1": "A1"},
+		Header:  map[string]string{"name": "Amara"},
+		Buttons: map[string]string{"1": "A1"},
+	}))
+}
+
+// An OTP template's code travels as body parameter "1"; the button is filled
+// from it before the check, so the check and the transport agree.
+func TestFillOTPButton(t *testing.T) {
+	template := approved("AUTHENTICATION", "{{1}} is your code")
+	template.Buttons = models.JSONBArray{map[string]any{"type": "OTP", "otp_type": "COPY_CODE"}}
+
+	buttons := messaging.FillOTPButton(template, map[string]string{"1": "123456"}, nil)
+	assert.Equal(t, map[string]string{"0": "123456"}, buttons)
+	require.NoError(t, messaging.CheckTemplate(template, contactWithLastMessage(time.Hour),
+		&messaging.TemplateValues{Body: map[string]string{"1": "123456"}, Buttons: buttons}))
+}
+
+func TestUserMessage_OutsideWindowIsPlainLanguage(t *testing.T) {
+	assert.Equal(t, "This customer last wrote more than 24 hours ago. Send an approved template instead.",
+		messaging.UserMessage(messaging.ErrOutsideServiceWindow))
 }

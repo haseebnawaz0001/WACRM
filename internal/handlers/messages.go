@@ -3,19 +3,19 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"path"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/messaging"
+	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/models"
-	"github.com/shridarpatil/whatomate/internal/templateutil"
 	"github.com/shridarpatil/whatomate/internal/utils"
 	"github.com/shridarpatil/whatomate/internal/websocket"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
@@ -27,83 +27,39 @@ import (
 // Unified Message Sending
 // ============================================================================
 
-// OutgoingMessageRequest contains all parameters for sending any type of message
-type OutgoingMessageRequest struct {
-	// Required
-	Account *models.WhatsAppAccount
-	Contact *models.Contact
+// OutgoingMessageRequest is one outbound message. It is the messaging
+// service's request: the handlers add nothing to it, so there is one
+// definition of what a send carries.
+type OutgoingMessageRequest = messaging.Request
 
-	// Message type determines which fields are used
-	Type models.MessageType // text, image, video, audio, document, interactive, template
-
-	// Text messages
-	Content string
-
-	// Media messages (image, video, audio, document)
-	MediaID       string // WhatsApp media ID (if already uploaded)
-	MediaData     []byte // Raw media data (if upload needed)
-	MediaURL      string // Local media URL (for storage)
-	MediaMimeType string
-	MediaFilename string
-	Caption       string
-
-	// Interactive messages
-	InteractiveType string            // "button", "list", "cta_url", "voice_call"
-	BodyText        string            // Body text for interactive messages
-	Buttons         []whatsapp.Button // For button/list messages
-	ButtonText      string            // For CTA URL button
-	URL             string            // For CTA URL button
-
-	// voice_call interactive (WhatsApp Business Calling)
-	DisplayText      string // Button face label
-	TTLMinutes       int    // How long the button stays clickable; 0 ⇒ Meta default
-	VoiceCallPayload string // Opaque round-trip string; server-set, e.g. "agent:<uuid>" for sticky routing
-
-	// Template messages
-	Template            *models.Template
-	BodyParams          map[string]string // Parameter name -> value (supports both named and positional)
-	HeaderParams        map[string]string // Header-only param values; falls back to BodyParams if empty (used for TEXT headers with a {{var}})
-	HeaderMediaID       string            // WhatsApp media ID for template header (IMAGE/VIDEO/DOCUMENT)
-	HeaderMediaFilename string            // Filename — required by Meta for DOCUMENT headers
-	ButtonURLParams     map[string]string // Button index (as string) -> dynamic URL param value
-
-	// WhatsApp Flow messages
-	FlowID          string // Meta Flow ID
-	FlowHeader      string // Optional header text for flow
-	FlowCTA         string // CTA button text (max 20 chars)
-	FlowToken       string // Unique token for flow response tracking
-	FlowFirstScreen string // First screen name to navigate to
-
-	// Reply context
-	ReplyToMessage *models.Message
-}
-
-// MessageSendOptions configures optional behaviors for message sending
+// MessageSendOptions configures who is sending and what the App does around
+// the send. The send itself — policy, persistence, transport and the
+// message.sent event — is the messaging service's and is the same for every
+// preset.
 type MessageSendOptions struct {
-	// BroadcastWebSocket enables WebSocket broadcast to org (default: true)
+	// BroadcastWebSocket pushes the new message and its status to the
+	// clients that can see the contact.
 	BroadcastWebSocket bool
 
-	// DispatchWebhook enables webhook dispatch for message.sent event (default: true)
-	DispatchWebhook bool
-
-	// TrackSLA enables SLA tracking for chatbot messages (default: false)
+	// TrackSLA records the send as a chatbot message for the inactivity
+	// reminders.
 	TrackSLA bool
 
-	// SentByUserID sets the user who sent the message (for agent messages)
+	// SentByUserID sets the user who sent the message (agent and API sends).
 	SentByUserID *uuid.UUID
 
-	// SenderType records who produced the message. Every preset sets it;
-	// a zero value falls back to system so a message can never be silently
+	// SenderType records who produced the message. Every preset sets it; a
+	// zero value falls back to system so a message can never be silently
 	// counted as an agent reply it was not.
 	SenderType models.SenderType
 
-	// Async if true, sends in background goroutine and returns immediately
-	// Message is persisted before send, status updated after
+	// Async sends in the background and returns as soon as the message is
+	// recorded. The row is updated when Meta answers.
 	Async bool
 
 	// MarkIncomingRead marks the contact's incoming messages as read after a
-	// successful send. Used for chatbot replies so a bot-handled exchange
-	// doesn't leave an "unread" badge in the agent's contact list.
+	// successful send, so a bot-handled exchange doesn't leave an unread
+	// badge (issue #280).
 	MarkIncomingRead bool
 }
 
@@ -112,7 +68,6 @@ func DefaultSendOptions() MessageSendOptions {
 	return MessageSendOptions{
 		SenderType:         models.SenderAgent,
 		BroadcastWebSocket: true,
-		DispatchWebhook:    true,
 		TrackSLA:           false,
 		Async:              true,
 	}
@@ -123,19 +78,17 @@ func ChatbotSendOptions() MessageSendOptions {
 	return MessageSendOptions{
 		SenderType:         models.SenderBot,
 		BroadcastWebSocket: true,
-		DispatchWebhook:    false,
 		TrackSLA:           true,
 		Async:              false,
 		MarkIncomingRead:   true,
 	}
 }
 
-// APISendOptions returns options suitable for API/template sends
+// APISendOptions returns options suitable for API-key sends
 func APISendOptions() MessageSendOptions {
 	return MessageSendOptions{
 		SenderType:         models.SenderAPI,
 		BroadcastWebSocket: false,
-		DispatchWebhook:    true,
 		TrackSLA:           false,
 		Async:              true,
 	}
@@ -146,133 +99,121 @@ func SLASendOptions() MessageSendOptions {
 	return MessageSendOptions{
 		SenderType:         models.SenderSystem,
 		BroadcastWebSocket: true,
-		DispatchWebhook:    false,
 		TrackSLA:           false,
 		Async:              false, // Sync to ensure message is sent before continuing
 	}
 }
 
-// SendOutgoingMessage is the unified method for sending all types of WhatsApp messages.
-// It handles: text, media (image/video/audio/document), interactive (buttons/list/cta_url), and template messages.
+// Messaging returns the shared send service (DUP-01). Every outbound path
+// goes through it, so the rules, the stored row and the events are the same
+// whoever sends.
+func (a *App) Messaging() *messaging.Service {
+	svc := messaging.New(a.DB, a.WhatsApp)
+	svc.ConversationSettings = a.inboxSettings
+	return svc
+}
+
+// SendOutgoingMessage sends any kind of WhatsApp message through the
+// messaging service and does the App's own work around it: the real-time
+// update for the clients that can see the contact, SLA tracking and read
+// marking.
+//
+// A refused send (outside the 24-hour window, unapproved template, missing
+// values, opted out) returns the refusal and records nothing. A send Meta
+// rejects is recorded as failed and returns the message with no error, so a
+// chatbot flow carries on as it always has; callers that must know use
+// deliverOutgoing.
 func (a *App) SendOutgoingMessage(ctx context.Context, req OutgoingMessageRequest, opts MessageSendOptions) (*models.Message, error) {
-	// 1. Create message record
-	msg := a.createOutgoingMessage(req, opts)
+	msg, err := a.deliverOutgoing(ctx, req, opts)
+	if err != nil && errors.Is(err, messaging.ErrSendFailed) {
+		return msg, nil
+	}
+	return msg, err
+}
 
-	// Save to database
-	if err := a.DB.Create(msg).Error; err != nil {
-		a.Log.Error("Failed to create message", "error", err)
-		return nil, fmt.Errorf("failed to create message: %w", err)
+// deliverOutgoing is SendOutgoingMessage that also reports a synchronous
+// send Meta rejected, wrapped in messaging.ErrSendFailed.
+func (a *App) deliverOutgoing(ctx context.Context, req OutgoingMessageRequest, opts MessageSendOptions) (*models.Message, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	svc := a.Messaging()
+	sendOpts := messaging.Options{
+		SenderType:   senderTypeOrSystem(opts.SenderType),
+		SentByUserID: opts.SentByUserID,
 	}
 
-	// 2. Define the send function based on message type
-	sendFn := func(sendCtx context.Context) (string, error) {
-		waAccount := a.toWhatsAppAccount(req.Account)
-		rcpt := whatsapp.Recipient{Phone: req.Contact.PhoneNumber, BSUID: req.Contact.BSUID}
-
-		// Get reply-to message ID if this is a reply
-		var replyToMsgID string
-		if req.ReplyToMessage != nil && req.ReplyToMessage.WhatsAppMessageID != "" {
-			replyToMsgID = req.ReplyToMessage.WhatsAppMessageID
-		}
-
-		switch req.Type {
-		case models.MessageTypeText:
-			return a.WhatsApp.SendTextMessage(sendCtx, waAccount, rcpt, req.Content, replyToMsgID)
-
-		case models.MessageTypeImage, models.MessageTypeVideo, models.MessageTypeAudio, models.MessageTypeDocument:
-			// Upload media if MediaData is provided and MediaID is not set
-			mediaID := req.MediaID
-			if mediaID == "" && len(req.MediaData) > 0 {
-				var err error
-				mediaID, err = a.WhatsApp.UploadMedia(sendCtx, waAccount, req.MediaData, req.MediaMimeType, req.MediaFilename)
-				if err != nil {
-					return "", fmt.Errorf("failed to upload media: %w", err)
-				}
-			}
-			// Send the appropriate media type
-			switch req.Type {
-			case models.MessageTypeImage:
-				return a.WhatsApp.SendImageMessage(sendCtx, waAccount, rcpt, mediaID, req.Caption)
-			case models.MessageTypeVideo:
-				return a.WhatsApp.SendVideoMessage(sendCtx, waAccount, rcpt, mediaID, req.Caption)
-			case models.MessageTypeAudio:
-				return a.WhatsApp.SendAudioMessage(sendCtx, waAccount, rcpt, mediaID)
-			default: // document
-				return a.WhatsApp.SendDocumentMessage(sendCtx, waAccount, rcpt, mediaID, req.MediaFilename, req.Caption)
-			}
-
-		case models.MessageTypeInteractive:
-			switch req.InteractiveType {
-			case "cta_url":
-				return a.WhatsApp.SendCTAURLButton(sendCtx, waAccount, rcpt, req.BodyText, req.ButtonText, req.URL)
-			case "voice_call":
-				return a.WhatsApp.SendVoiceCallButton(sendCtx, waAccount, rcpt, req.BodyText, req.DisplayText, req.TTLMinutes, req.VoiceCallPayload)
-			default: // "button" or "list"
-				return a.WhatsApp.SendInteractiveButtons(sendCtx, waAccount, rcpt, req.BodyText, req.Buttons)
-			}
-
-		case models.MessageTypeTemplate:
-			if req.Template == nil {
-				return "", fmt.Errorf("template is required for template messages")
-			}
-			components, err := whatsapp.BuildTemplateComponents(
-				req.BodyParams,
-				req.Template.HeaderType, req.Template.HeaderContent,
-				req.HeaderParams,
-				req.HeaderMediaID, req.HeaderMediaFilename,
-			)
-			if err != nil {
-				return "", fmt.Errorf("failed to build template components: %w", err)
-			}
-			// Add auto-generated button components (Flow needs flow_token)
-			flowComponents := whatsapp.AutoButtonComponents(req.Template.Buttons)
-			components = append(components, flowComponents...)
-			// Add URL/COPY_CODE button components with dynamic params
-			buttonComponents := whatsapp.ButtonURLParamsToComponents(req.ButtonURLParams, req.Template.Buttons)
-			components = append(components, buttonComponents...)
-			return a.WhatsApp.SendTemplateMessage(sendCtx, waAccount, rcpt, req.Template.Name, req.Template.Language, components)
-
-		case models.MessageTypeFlow:
-			if req.FlowID == "" {
-				return "", fmt.Errorf("flow ID is required for flow messages")
-			}
-			return a.WhatsApp.SendFlowMessage(sendCtx, waAccount, rcpt, req.FlowID, req.FlowHeader, req.BodyText, req.FlowCTA, req.FlowToken, req.FlowFirstScreen)
-
-		default:
-			return "", fmt.Errorf("unsupported message type: %s", req.Type)
-		}
+	msg, err := svc.Prepare(ctx, &req, sendOpts)
+	if err != nil {
+		return nil, err
 	}
 
-	// 3. Execute send (async or sync)
-	if opts.Async {
-		a.wg.Add(1)
-		go func() {
-			defer a.wg.Done()
-			asyncCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			wamid, sendErr := sendFn(asyncCtx)
-			a.finalizeMessageSend(msg, req, opts, wamid, sendErr)
-		}()
-	} else {
-		wamid, err := sendFn(ctx)
-		a.finalizeMessageSend(msg, req, opts, wamid, err)
-	}
-
-	// 4. Immediate actions (before send completes for async)
+	// The thread shows the message straight away, as pending.
 	if opts.BroadcastWebSocket {
 		a.broadcastNewMessage(req.Account.OrganizationID, msg, req.Contact)
 	}
-
 	if opts.TrackSLA {
 		a.UpdateContactChatbotMessage(req.Contact.ID)
 	}
 
-	// Update contact's last message
-	preview := a.getMessagePreview(req)
-	a.updateContactLastMessage(req.Contact, preview)
+	if opts.Async {
+		// The goroutine settles its own copy: the caller is about to read
+		// msg to build the HTTP response.
+		settled := *msg
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			// Keep the caller's values (an automation's Origin) but not its
+			// cancellation: the request ends before Meta answers.
+			sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			a.transmitAndSettle(sendCtx, svc, &settled, &req, opts)
+		}()
+		return msg, nil
+	}
 
+	if sendErr := a.transmitAndSettle(ctx, svc, msg, &req, opts); sendErr != nil {
+		return msg, fmt.Errorf("%w: %v", messaging.ErrSendFailed, sendErr)
+	}
 	return msg, nil
+}
+
+// transmitAndSettle calls Meta, records the outcome and tells the clients.
+// It returns Meta's error, if any.
+func (a *App) transmitAndSettle(ctx context.Context, svc *messaging.Service, msg *models.Message, req *OutgoingMessageRequest, opts MessageSendOptions) error {
+	wamid, sendErr := svc.Transmit(ctx, req)
+	if err := svc.Settle(ctx, msg, req, wamid, sendErr); err != nil {
+		a.Log.Error("Failed to record message outcome", "error", err, "message_id", msg.ID)
+	}
+
+	if sendErr != nil {
+		a.Log.Error("Failed to send message", "error", sendErr, "message_id", msg.ID, "type", msg.MessageType)
+		if opts.BroadcastWebSocket {
+			a.broadcastStatusUpdate(req.Account.OrganizationID, req.Contact, map[string]any{
+				"message_id":    msg.ID,
+				"contact_id":    req.Contact.ID,
+				"status":        models.MessageStatusFailed,
+				"error_message": sendErr.Error(),
+			})
+		}
+		return sendErr
+	}
+
+	a.Log.Info("Message sent", "message_id", msg.ID, "wa_message_id", wamid, "type", msg.MessageType)
+	if opts.BroadcastWebSocket {
+		a.broadcastStatusUpdate(req.Account.OrganizationID, req.Contact, map[string]any{
+			"message_id": msg.ID,
+			"contact_id": req.Contact.ID,
+			"status":     models.MessageStatusSent,
+			"wamid":      wamid,
+		})
+	}
+	// Mark the contact's incoming messages as read once a chatbot reply has
+	// gone out (issue #280).
+	if opts.MarkIncomingRead {
+		a.markMessagesAsRead(req.Account.OrganizationID, req.Contact.ID, req.Contact)
+	}
+	return nil
 }
 
 // ============================================================================
@@ -284,7 +225,6 @@ func (a *App) toWhatsAppAccount(account *models.WhatsAppAccount) *whatsapp.Accou
 	return account.ToWAAccount()
 }
 
-// createOutgoingMessage creates a Message model from the request
 // senderTypeOrSystem defaults an unset sender to system. Defaulting to agent
 // would let an unattributed send inflate response-time metrics, so the safe
 // fallback is the one that counts towards nothing.
@@ -295,226 +235,26 @@ func senderTypeOrSystem(s models.SenderType) models.SenderType {
 	return s
 }
 
-func (a *App) createOutgoingMessage(req OutgoingMessageRequest, opts MessageSendOptions) *models.Message {
-	msg := &models.Message{
-		BaseModel:       models.BaseModel{ID: uuid.New()},
-		OrganizationID:  req.Account.OrganizationID,
-		WhatsAppAccount: req.Account.Name,
-		ContactID:       req.Contact.ID,
-		Direction:       models.DirectionOutgoing,
-		MessageType:     req.Type,
-		Status:          models.MessageStatusPending,
-		SentByUserID:    opts.SentByUserID,
-		SenderType:      senderTypeOrSystem(opts.SenderType),
-	}
-
-	// Set content based on message type
-	switch req.Type {
-	case models.MessageTypeText:
-		msg.Content = req.Content
-
-	case models.MessageTypeImage, models.MessageTypeVideo, models.MessageTypeAudio, models.MessageTypeDocument:
-		msg.Content = req.Caption
-		msg.MediaURL = req.MediaURL
-		msg.MediaMimeType = req.MediaMimeType
-		msg.MediaFilename = req.MediaFilename
-
-	case models.MessageTypeInteractive:
-		msg.Content = req.BodyText
-		msg.InteractiveData = a.buildInteractiveData(req)
-
-	case models.MessageTypeFlow:
-		msg.Content = req.BodyText
-		msg.InteractiveData = models.JSONB{
-			"type":        "flow",
-			"body":        req.BodyText,
-			"button_text": req.FlowCTA,
-			"flow_id":     req.FlowID,
-		}
-
-	case models.MessageTypeTemplate:
-		if req.Template != nil {
-			// Store actual rendered content instead of just template name
-			content := templateutil.ReplaceWithStringParams(req.Template.BodyContent, req.BodyParams)
-			if content == "" {
-				content = fmt.Sprintf("[Template: %s]", req.Template.DisplayName)
-			}
-			msg.Content = content
-			msg.TemplateName = req.Template.Name
-			msg.Metadata = models.JSONB{
-				"template_name": req.Template.Name,
-				"template_id":   req.Template.ID.String(),
-			}
-			// Store header media so it renders in the chat bubble
-			if req.MediaURL != "" {
-				msg.MediaURL = req.MediaURL
-				msg.MediaMimeType = req.MediaMimeType
-				// Persist the DOCUMENT header filename too, otherwise the chat
-				// bubble falls back to the literal "Document" label even though
-				// the recipient received the file with its real name (the name
-				// is only put on the outgoing Meta payload, never stored).
-				msg.MediaFilename = req.HeaderMediaFilename
-			}
-			// Store template buttons so they render in the chat bubble
-			if len(req.Template.Buttons) > 0 {
-				msg.InteractiveData = a.buildInteractiveData(req)
-			}
-		}
-	}
-
-	// Handle reply context
-	if req.ReplyToMessage != nil {
-		msg.IsReply = true
-		replyID := req.ReplyToMessage.ID
-		msg.ReplyToMessageID = &replyID
-	}
-
-	return msg
-}
-
-// buildInteractiveData creates the InteractiveData JSONB for interactive and template messages
-func (a *App) buildInteractiveData(req OutgoingMessageRequest) models.JSONB {
-	// Template buttons: stored as JSONBArray on Template.Buttons
-	// Resolve dynamic URL params (e.g., {{1}}) before storing
-	if req.Template != nil && len(req.Template.Buttons) > 0 {
-		buttons := make([]any, len(req.Template.Buttons))
-		for i, btn := range req.Template.Buttons {
-			btnMap, ok := btn.(map[string]any)
-			if !ok {
-				buttons[i] = btn
-				continue
-			}
-			resolved := make(map[string]any, len(btnMap))
-			maps.Copy(resolved, btnMap)
-			if resolved["type"] == "URL" {
-				if urlStr, ok := resolved["url"].(string); ok {
-					idx := fmt.Sprintf("%d", i)
-					if val, exists := req.ButtonURLParams[idx]; exists {
-						resolved["url"] = templateutil.ParameterPattern.ReplaceAllString(urlStr, val)
-					}
-				}
-			}
-			buttons[i] = resolved
-		}
-		return models.JSONB{
-			"type":    "button",
-			"buttons": buttons,
-		}
-	}
-
-	switch req.InteractiveType {
-	case "cta_url":
-		return models.JSONB{
-			"type":        "cta_url",
-			"body":        req.BodyText,
-			"button_text": req.ButtonText,
-			"url":         req.URL,
-		}
-	case "voice_call":
-		// Don't store the payload — it carries server-only context (the
-		// originating agent id) and the chat history doesn't need it.
-		out := models.JSONB{
-			"type":         "voice_call",
-			"body":         req.BodyText,
-			"display_text": req.DisplayText,
-		}
-		if req.TTLMinutes > 0 {
-			out["ttl_minutes"] = req.TTLMinutes
-		}
-		return out
-	case "list":
-		rows := make([]any, len(req.Buttons))
-		for i, btn := range req.Buttons {
-			rows[i] = map[string]string{"id": btn.ID, "title": btn.Title}
-		}
-		return models.JSONB{
-			"type": "list",
-			"body": req.BodyText,
-			"rows": rows,
-		}
-	default: // "button"
-		buttons := make([]any, len(req.Buttons))
-		for i, btn := range req.Buttons {
-			buttons[i] = map[string]string{"id": btn.ID, "title": btn.Title}
-		}
-		return models.JSONB{
-			"type":    "button",
-			"body":    req.BodyText,
-			"buttons": buttons,
-		}
-	}
-}
-
-// finalizeMessageSend updates message status and triggers post-send actions
-func (a *App) finalizeMessageSend(msg *models.Message, req OutgoingMessageRequest, opts MessageSendOptions, wamid string, err error) {
-	// Use Where instead of Model(msg) to avoid mutating the shared msg struct,
-	// which may be read concurrently by the caller when sending is async.
-	if err != nil {
-		errMsg := err.Error()
-
-		a.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Updates(map[string]any{
-			"status":        models.MessageStatusFailed,
-			"error_message": errMsg,
-		})
-		a.Log.Error("Failed to send message", "error", err, "message_id", msg.ID, "type", msg.MessageType)
-
-		// Broadcast failure status via WebSocket so frontend updates immediately
-		if opts.BroadcastWebSocket && a.WSHub != nil {
-			a.WSHub.BroadcastToOrg(req.Account.OrganizationID, websocket.WSMessage{
-				Type: websocket.TypeStatusUpdate,
-				Payload: map[string]any{
-					"message_id":    msg.ID,
-					"contact_id":    req.Contact.ID,
-					"status":        models.MessageStatusFailed,
-					"error_message": errMsg,
-				},
-			})
-		}
+// broadcastStatusUpdate tells the clients that can see the contact about a
+// message's delivery status.
+//
+// These real-time updates stay direct rather than going through the outbox
+// relay: the relay's fan-out is ids-only (it is org-wide), and the inbox
+// patches the bubble from this payload. Sending them to the contact's
+// audience, not the whole organization, keeps the message body and error
+// with the people who can open the conversation (SEC-28).
+func (a *App) broadcastStatusUpdate(orgID uuid.UUID, contact *models.Contact, payload map[string]any) {
+	if a.WSHub == nil || contact == nil {
 		return
 	}
-
-	a.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Updates(map[string]any{
-		"status":               models.MessageStatusSent,
-		"whats_app_message_id": wamid,
+	audience := a.FilterUsersWhoCanSeeContact(orgID, contact, a.WSHub.OnlineUserIDs(orgID))
+	if len(audience) == 0 {
+		return
+	}
+	a.WSHub.BroadcastToUsers(orgID, audience, websocket.WSMessage{
+		Type:    websocket.TypeStatusUpdate,
+		Payload: payload,
 	})
-	a.Log.Info("Message sent", "message_id", msg.ID, "wa_message_id", wamid, "type", msg.MessageType)
-
-	// Record the outbound message against the conversation (plan 03). This
-	// runs only after a successful send: a message that never left must not
-	// count as the agent having responded.
-	if conv, convErr := a.Conversations().RecordOutbound(context.Background(),
-		req.Account.OrganizationID, req.Contact.ID, msg.SenderType, msg.SentByUserID,
-		time.Now().UTC()); convErr != nil {
-		a.Log.Error("Failed to record outbound conversation", "error", convErr, "message_id", msg.ID)
-	} else if conv != nil {
-		a.DB.Model(&models.Message{}).Where("id = ?", msg.ID).
-			Update("conversation_id", conv.ID.String())
-	}
-
-	// Dispatch webhook for successful send
-	if opts.DispatchWebhook {
-		a.dispatchMessageSentWebhook(req.Account, req.Contact, msg)
-	}
-
-	// Broadcast status update via WebSocket
-	if opts.BroadcastWebSocket && a.WSHub != nil {
-		a.WSHub.BroadcastToOrg(req.Account.OrganizationID, websocket.WSMessage{
-			Type: websocket.TypeStatusUpdate,
-			Payload: map[string]any{
-				"message_id": msg.ID,
-				"contact_id": req.Contact.ID,
-				"status":     models.MessageStatusSent,
-				"wamid":      wamid,
-			},
-		})
-	}
-
-	// Mark the contact's incoming messages as read once a chatbot reply has
-	// gone out. Keeps the agent's contact-list unread count clean for
-	// conversations the bot is auto-handling. See issue #280.
-	if opts.MarkIncomingRead {
-		a.markMessagesAsRead(req.Account.OrganizationID, req.Contact.ID, req.Contact)
-	}
 }
 
 // broadcastNewMessage broadcasts a new message via WebSocket
@@ -589,6 +329,10 @@ func (a *App) broadcastNewMessage(orgID uuid.UUID, msg *models.Message, contact 
 	// contact's name and the message body; sending it to every connected
 	// client meant every agent received every customer conversation in the
 	// organization, including the ones they cannot open.
+	//
+	// It stays a direct broadcast rather than an outbox event: the relay's
+	// fan-out carries ids only, and the inbox appends the bubble from this
+	// payload without a refetch.
 	msgOut := websocket.WSMessage{
 		Type:    websocket.TypeNewMessage,
 		Payload: payload,
@@ -599,94 +343,37 @@ func (a *App) broadcastNewMessage(orgID uuid.UUID, msg *models.Message, contact 
 	}
 }
 
-// broadcastReactionUpdate broadcasts a reaction update via WebSocket
+// broadcastReactionUpdate tells the clients that can see the contact about a
+// message's reactions.
 func (a *App) broadcastReactionUpdate(orgID uuid.UUID, messageID, contactID uuid.UUID, reactions any) {
 	if a.WSHub == nil {
 		return
 	}
-	a.WSHub.BroadcastToOrg(orgID, websocket.WSMessage{
+	msg := websocket.WSMessage{
 		Type: "reaction_update",
 		Payload: map[string]any{
 			"message_id": messageID.String(),
 			"contact_id": contactID.String(),
 			"reactions":  reactions,
 		},
-	})
+	}
+	var contact models.Contact
+	if err := a.DB.Where("id = ? AND organization_id = ?", contactID, orgID).First(&contact).Error; err != nil {
+		return
+	}
+	audience := a.FilterUsersWhoCanSeeContact(orgID, &contact, a.WSHub.OnlineUserIDs(orgID))
+	if len(audience) > 0 {
+		a.WSHub.BroadcastToUsers(orgID, audience, msg)
+	}
 }
 
-// dispatchMessageSentWebhook dispatches webhook for message.sent event
-func (a *App) dispatchMessageSentWebhook(account *models.WhatsAppAccount, contact *models.Contact, msg *models.Message) {
-	var sentByUserID string
-	if msg.SentByUserID != nil {
-		sentByUserID = msg.SentByUserID.String()
+// sendRefusal answers an HTTP send that the messaging policy refused with a
+// 400 the person can act on, and anything else with a 500.
+func sendRefusal(r *fastglue.Request, err error, fallback string) error {
+	if messaging.IsRefusal(err) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, messaging.UserMessage(err), nil, "")
 	}
-
-	// The sender is the acting user when we know one; sends with no user
-	// behind them (chatbot, SLA, out-of-hours) are system. Distinguishing
-	// bot/automation/campaign senders properly is plan 10's S4 sender_type.
-	actor := crmevents.SystemActor()
-	if msg.SentByUserID != nil {
-		actor = crmevents.UserActor(*msg.SentByUserID, "")
-	}
-	a.PublishEvent(crmevents.New(account.OrganizationID, string(models.WebhookEventMessageSent),
-		actor, eventData(MessageEventData{
-			MessageID:       msg.ID.String(),
-			ContactID:       contact.ID.String(),
-			ContactPhone:    contact.PhoneNumber,
-			ContactName:     contact.ProfileName,
-			MessageType:     msg.MessageType,
-			Content:         msg.Content,
-			MediaURL:        messageMediaURL(msg),
-			MediaMimeType:   msg.MediaMimeType,
-			MediaFilename:   msg.MediaFilename,
-			WhatsAppAccount: account.Name,
-			Direction:       models.DirectionOutgoing,
-			SentByUserID:    sentByUserID,
-		})).ForContact(contact.ID).About(crmevents.SubjectMessage, msg.ID))
-}
-
-// updateContactLastMessage updates contact's last_message_at and preview
-func (a *App) updateContactLastMessage(contact *models.Contact, preview string) {
-	a.DB.Model(contact).Updates(map[string]any{
-		"last_message_at":      time.Now(),
-		"last_message_preview": preview,
-	})
-}
-
-// getMessagePreview returns a preview string for the message
-func (a *App) getMessagePreview(req OutgoingMessageRequest) string {
-	switch req.Type {
-	case models.MessageTypeText:
-		return truncateString(req.Content, 100)
-	case models.MessageTypeImage:
-		if req.Caption != "" {
-			return truncateString(req.Caption, 100)
-		}
-		return "[Image]"
-	case models.MessageTypeVideo:
-		if req.Caption != "" {
-			return truncateString(req.Caption, 100)
-		}
-		return "[Video]"
-	case models.MessageTypeAudio:
-		return "[Audio]"
-	case models.MessageTypeDocument:
-		if req.MediaFilename != "" {
-			return "[Document: " + req.MediaFilename + "]"
-		}
-		return "[Document]"
-	case models.MessageTypeInteractive:
-		return truncateString(req.BodyText, 100)
-	case models.MessageTypeFlow:
-		return truncateString(req.BodyText, 100)
-	case models.MessageTypeTemplate:
-		if req.Template != nil {
-			return fmt.Sprintf("[Template: %s]", req.Template.DisplayName)
-		}
-		return "[Template]"
-	default:
-		return "[Message]"
-	}
+	return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, fallback, nil, "")
 }
 
 // ============================================================================
@@ -828,43 +515,49 @@ func (a *App) SendTemplateMessage(r *fastglue.Request) error {
 		}
 	}
 
-	// Check template is approved
-	if template.Status != "APPROVED" {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, fmt.Sprintf("Template is not approved (status: %s)", template.Status), nil, "")
+	isAPIKey := false
+	if method, ok := r.RequestCtx.UserValue(middleware.ContextKeyAuthMethod).(string); ok && method == middleware.AuthMethodAPIKey {
+		isAPIKey = true
 	}
 
 	// Get contact or use phone number directly
 	var contact *models.Contact
-
 	if req.ContactID != "" {
 		cID, err := uuid.Parse(req.ContactID)
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact_id", nil, "")
 		}
-		c, err := findByIDAndOrg[models.Contact](a.DB, r, cID, orgID, "Contact")
-		if err != nil {
-			return nil
-		}
-		contact = c
-	} else {
-		// Find or create contact from phone number
-		phoneNumber := req.PhoneNumber
+		// The same visibility rule as the chat endpoints: an agent without
+		// contacts:read reaches only the contacts assigned to them.
 		var c models.Contact
-		err := a.DB.Where("phone_number = ? AND organization_id = ?", phoneNumber, orgID).First(&c).Error
-		if err != nil {
-			// Contact not found, create new one
-			c = models.Contact{
-				BaseModel:      models.BaseModel{ID: uuid.New()},
-				OrganizationID: orgID,
-				PhoneNumber:    phoneNumber,
-			}
-			if err := a.DB.Create(&c).Error; err != nil {
-				a.Log.Error("Failed to create contact", "error", err, "phone", phoneNumber)
-				return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create contact", nil, "")
-			}
-			a.Log.Info("Contact created from API", "contact_id", c.ID, "phone", phoneNumber)
+		query := a.scopeAssignedContact(a.DB.Where("id = ? AND organization_id = ?", cID, orgID), userID, orgID)
+		if err := query.First(&c).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 		}
 		contact = &c
+	} else {
+		// Through the lifecycle service (COR-18): the org's country code
+		// matches "0321…" to a stored "92321…", a deleted contact is not
+		// resurrected, and a new one gets its source, stage and
+		// contact.created event like any other.
+		actor := crmActorForUser(userID)
+		source := contacts.SourceManual
+		if isAPIKey {
+			source = contacts.SourceAPI
+		}
+		c, _, err := a.Contacts().Resolve(context.Background(), orgID,
+			contacts.Identity{Phone: req.PhoneNumber}, contacts.ResolveOpts{
+				CreateIfMissing:    true,
+				AllowRestore:       false,
+				Source:             source,
+				Actor:              actor,
+				DefaultCountryCode: a.orgDefaultCountryCode(orgID),
+			})
+		if err != nil || c == nil {
+			a.Log.Error("Failed to resolve contact", "error", err, "phone", req.PhoneNumber)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create contact", nil, "")
+		}
+		contact = c
 	}
 
 	// Determine which WhatsApp account to use (explicit > template > contact > default)
@@ -881,42 +574,22 @@ func (a *App) SendTemplateMessage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
-	// Extract parameter names and resolve values
-	paramNames := templateutil.ExtParamNames(template.BodyContent)
-	bodyParams := templateutil.ResolveParamsFromMap(paramNames, req.TemplateParams)
-
-	// Validate that all required parameters are provided
-	if len(paramNames) > 0 {
-		var missingParams []string
-		for i, name := range paramNames {
-			if i >= len(bodyParams) || bodyParams[i] == "" {
-				missingParams = append(missingParams, name)
-			}
-		}
-		if len(missingParams) > 0 {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-				fmt.Sprintf("Missing template parameters: %s. Expected parameters: %v", strings.Join(missingParams, ", "), paramNames),
-				nil, "")
-		}
+	msgReq := OutgoingMessageRequest{
+		Account:         account,
+		Contact:         contact,
+		Type:            models.MessageTypeTemplate,
+		Template:        &template,
+		BodyParams:      req.TemplateParams,
+		HeaderParams:    req.HeaderParams,
+		ButtonURLParams: req.ButtonParams,
 	}
 
-	// Validate the header variable (TEXT headers only). Meta allows at most one
-	// variable in a TEXT header — surface a clean 400 if it's missing.
-	if template.HeaderType == "TEXT" {
-		headerNames := templateutil.ExtParamNames(template.HeaderContent)
-		if len(headerNames) > 1 {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-				fmt.Sprintf("Template header text contains %d variables; Meta allows at most 1", len(headerNames)),
-				nil, "")
-		}
-		if len(headerNames) == 1 {
-			name := headerNames[0]
-			if req.HeaderParams[name] == "" && req.TemplateParams[name] == "" {
-				return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-					fmt.Sprintf("Missing header parameter %q. Pass it in header_params or template_params.", name),
-					nil, "")
-			}
-		}
+	// Approval, consent and every value the template needs, decided once by
+	// the messaging service (COR-24, COR-37) — and before any header media is
+	// fetched or uploaded for a send that would be refused anyway.
+	svc := a.Messaging()
+	if err := svc.Check(context.Background(), &msgReq); err != nil {
+		return sendRefusal(r, err, "Failed to send template message")
 	}
 
 	// Resolve header media for templates with IMAGE/VIDEO/DOCUMENT headers.
@@ -966,38 +639,6 @@ func (a *App) SendTemplateMessage(r *fastglue.Request) error {
 		}
 	}
 
-	// Approval, marketing consent and a reachable address, from the one place
-	// that decides them (plan 00, F10). This handler used to check only the
-	// opt-out, so a template Meta had unapproved reached Meta and came back as
-	// an API error the agent could not act on.
-	//
-	// Parameters are checked further down, after the OTP auto-fill below has
-	// had its chance to supply them.
-	if err := messaging.CheckTemplate(&template, contact, nil); err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
-	}
-
-	// For authentication templates with OTP COPY_CODE buttons, Meta expects
-	// a button component with sub_type "url" and the OTP code as a text parameter.
-	// Auto-populate from template_params["1"] so callers don't need button_params.
-	buttonParams := req.ButtonParams
-	if strings.EqualFold(template.Category, "AUTHENTICATION") && len(buttonParams) == 0 {
-		if code, ok := req.TemplateParams["1"]; ok && code != "" {
-			for i, raw := range template.Buttons {
-				if btn, ok := raw.(map[string]any); ok {
-					btnType, _ := btn["type"].(string)
-					if strings.EqualFold(btnType, "OTP") {
-						if buttonParams == nil {
-							buttonParams = make(map[string]string)
-						}
-						buttonParams[fmt.Sprintf("%d", i)] = code
-						break
-					}
-				}
-			}
-		}
-	}
-
 	// Resolve filename for DOCUMENT headers — required by Meta (#351).
 	// Caller-supplied wins, then the multipart filename.
 	headerMediaFilename := req.HeaderMediaFilename
@@ -1013,29 +654,23 @@ func (a *App) SendTemplateMessage(r *fastglue.Request) error {
 		}
 	}
 
-	// Send using unified message sender
-	msgReq := OutgoingMessageRequest{
-		Account:             account,
-		Contact:             contact,
-		Type:                models.MessageTypeTemplate,
-		Template:            &template,
-		BodyParams:          req.TemplateParams,
-		HeaderParams:        req.HeaderParams,
-		HeaderMediaID:       headerMediaID,
-		HeaderMediaFilename: headerMediaFilename,
-		MediaURL:            headerLocalPath,
-		MediaMimeType:       headerMimeType,
-		ButtonURLParams:     buttonParams,
-	}
+	msgReq.HeaderMediaID = headerMediaID
+	msgReq.HeaderMediaFilename = headerMediaFilename
+	msgReq.MediaURL = headerLocalPath
+	msgReq.MediaMimeType = headerMimeType
 
+	// An API key's send is recorded as an API send, so reports and
+	// automations can tell it from a person's (COR-24).
 	opts := DefaultSendOptions()
+	if isAPIKey {
+		opts = APISendOptions()
+	}
 	opts.SentByUserID = &userID
 
-	ctx := context.Background()
-	message, err := a.SendOutgoingMessage(ctx, msgReq, opts)
+	message, err := a.SendOutgoingMessage(context.Background(), msgReq, opts)
 	if err != nil {
 		a.Log.Error("Failed to send template message", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to send template message", nil, "")
+		return sendRefusal(r, err, "Failed to send template message")
 	}
 
 	// Build full message response (same shape as SendMessage)

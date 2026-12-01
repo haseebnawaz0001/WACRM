@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
-	"github.com/shridarpatil/whatomate/pkg/whatsapp"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -106,6 +106,11 @@ func (a *App) HangupOutgoingCall(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]string{"status": "ok"})
 }
 
+// callPermissionRequestText is the body of a call-permission request. It is
+// set here rather than left to the client's default so the thread records
+// what the customer saw.
+const callPermissionRequestText = "We'd like to call you to assist with your query."
+
 // SendCallPermissionRequest handles POST /api/calls/permission-request
 func (a *App) SendCallPermissionRequest(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceOutgoingCalls, models.ActionWrite)
@@ -143,23 +148,32 @@ func (a *App) SendCallPermissionRequest(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 	}
 
-	// Look up account
+	// Look up account (decrypted: the token is needed to send)
 	var account models.WhatsAppAccount
 	if err := a.DB.Where("organization_id = ? AND name = ?", orgID, req.WhatsAppAccount).
 		First(&account).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "WhatsApp account not found", nil, "")
 	}
+	a.decryptAccountSecrets(&account)
 
-	waAccount := account.ToWAAccount()
-
-	// Send permission request via WhatsApp Messages API
-	ctx := r.RequestCtx
-	rcpt := whatsapp.Recipient{Phone: contact.PhoneNumber, BSUID: contact.BSUID}
-	messageID, err := a.WhatsApp.SendCallPermissionRequest(ctx, waAccount, rcpt, "")
+	// Through the messaging service like every other send (SEC-14, DUP-01):
+	// the request is an interactive message, so the 24-hour window applies,
+	// it is recorded in the thread, and it emits message.sent.
+	opts := DefaultSendOptions()
+	opts.Async = false
+	opts.SentByUserID = &userID
+	message, err := a.deliverOutgoing(context.Background(), OutgoingMessageRequest{
+		Account:         &account,
+		Contact:         &contact,
+		Type:            models.MessageTypeInteractive,
+		InteractiveType: "call_permission_request",
+		BodyText:        callPermissionRequestText,
+	}, opts)
 	if err != nil {
 		a.Log.Error("Failed to send call permission request", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to send permission request", nil, "")
+		return sendRefusal(r, err, "Failed to send permission request")
 	}
+	messageID := message.WhatsAppMessageID
 
 	// Create CallPermission record
 	permission := models.CallPermission{

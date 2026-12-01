@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/shridarpatil/whatomate/internal/config"
 	"github.com/shridarpatil/whatomate/internal/contacts"
-	"github.com/shridarpatil/whatomate/internal/conversation"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -159,10 +159,12 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 	}
 	w.decryptAccountSecrets(&account)
 
-	// Get or create contact for this recipient
+	// Get or create contact for this recipient.
 	// A campaign send must never resurrect a deleted contact, and the
 	// recipient name from the CSV must never overwrite the name WhatsApp
-	// reported for that person.
+	// reported for that person. The lifecycle service expands a local number
+	// with the organization's country code (COR-32), so "0321…" in a CSV
+	// finds the imported "92321…" instead of creating a second contact.
 	contact, _, err := contacts.New(w.DB).Resolve(ctx, job.OrganizationID,
 		contacts.Identity{Phone: job.PhoneNumber}, contacts.ResolveOpts{
 			CreateIfMissing: true,
@@ -178,10 +180,8 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 	}
 
 	// A template deleted after the campaign's jobs were queued comes back from
-	// Preload as nil, and sendTemplateMessage dereferences it immediately. The
-	// scheduler checks this when it starts a campaign, but a delete that lands
-	// mid-run reaches the worker instead, where a panic would take down every
-	// other job on the same worker (plan 10, X6).
+	// Preload as nil. The scheduler checks this when it starts a campaign, but
+	// a delete that lands mid-run reaches the worker instead (plan 10, X6).
 	if campaign.Template == nil {
 		w.Log.Error("Campaign template is missing, failing recipient",
 			"campaign_id", job.CampaignID, "recipient", job.PhoneNumber)
@@ -193,111 +193,144 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 		return nil
 	}
 
-	// The same rules every other send path applies (plan 00, F10): approval,
-	// marketing consent, and a reachable address. Each of these used to be
-	// written out per caller, and they had drifted — the worker checked
-	// approval only at campaign start, so a template Meta unapproved in the
-	// meantime produced a rejected send instead of a stated reason.
-	//
-	// Parameters are not checked here: they are filled per recipient below.
-	if err := messaging.CheckTemplate(campaign.Template, contact, nil); err != nil {
-		w.Log.Info("Skipping recipient", "contact_id", contact.ID,
-			"phone", job.PhoneNumber, "reason", err)
-		// Permanent: none of these become true by retrying.
-		return w.failClaimed(job, err.Error())
-	}
-
-	// Build recipient for sending
+	// The values come from the job, the button values from the recipient row
+	// (jobs queued before button values existed carry none).
 	recipient := &models.BulkMessageRecipient{
 		PhoneNumber:    job.PhoneNumber,
 		RecipientName:  job.RecipientName,
 		TemplateParams: job.TemplateParams,
 		HeaderParams:   job.HeaderParams,
+		ButtonParams:   current.ButtonParams,
+	}
+	req := campaignRequest(&account, campaign.Template, contact, recipient,
+		campaign.HeaderMediaID, campaign.HeaderMediaFilename)
+	req.MediaURL = campaign.HeaderMediaLocalPath
+	req.MediaMimeType = campaign.HeaderMediaMimeType
+	req.TemplateParams = job.TemplateParams
+	req.Metadata = models.JSONB{
+		"campaign_id":    job.CampaignID.String(),
+		"recipient_name": job.RecipientName,
 	}
 
-	// Build the message record. sender_type marks this as a campaign send so
-	// it never counts towards first-response or agent analytics.
-	message := models.Message{
-		BaseModel:       models.BaseModel{ID: uuid.New()},
-		OrganizationID:  job.OrganizationID,
-		WhatsAppAccount: campaign.WhatsAppAccount,
-		ContactID:       contact.ID,
-		Direction:       models.DirectionOutgoing,
-		SenderType:      models.SenderCampaign,
-		MessageType:     models.MessageTypeTemplate,
-		TemplateParams:  job.TemplateParams,
-		Status:          models.MessageStatusPending,
-		Metadata: models.JSONB{
-			"campaign_id":    job.CampaignID.String(),
-			"recipient_name": job.RecipientName,
-		},
-	}
-	message.TemplateName = campaign.Template.Name
-	message.Content = templateutil.ReplaceWithJSONBParams(
-		campaign.Template.BodyContent, campaign.Template.BodyContent, job.TemplateParams)
-	// Store campaign header media so it renders in the chat bubble
-	if campaign.HeaderMediaLocalPath != "" {
-		message.MediaURL = campaign.HeaderMediaLocalPath
-		message.MediaMimeType = campaign.HeaderMediaMimeType
-		message.MediaFilename = campaign.HeaderMediaFilename
+	// The shared messaging service (DUP-01, COR-23): the same approval,
+	// consent and template-value check as every other path, run with this
+	// recipient's real values (COR-37); the same row; and on success the same
+	// message.sent event, conversation link and inbox preview.
+	svc := w.messaging()
+	message, err := svc.Prepare(ctx, req, messaging.Options{SenderType: models.SenderCampaign})
+	if err != nil {
+		// A refusal is permanent: none of these become true by retrying. A
+		// row that could not be saved is not sent either — a message that
+		// reaches WhatsApp but not the CRM is worse than one the operator
+		// can see failed and retry (COR-23).
+		reason := err.Error()
+		if messaging.IsRefusal(err) {
+			w.Log.Info("Skipping recipient", "contact_id", contact.ID, "phone", job.PhoneNumber, "reason", err)
+		} else {
+			w.Log.Error("Failed to save campaign message", "error", err, "recipient", job.PhoneNumber)
+			reason = "Failed to save the message: " + reason
+		}
+		if ferr := w.failClaimed(job, reason); ferr != nil {
+			return ferr
+		}
+		w.checkCampaignCompletion(ctx, job.CampaignID, job.OrganizationID)
+		return nil
 	}
 
-	// Persist before calling Meta, the same order SendOutgoingMessage uses.
-	// Creating the row afterwards left a window where a delivery status
-	// webhook could arrive for a message that did not exist yet and be
-	// dropped.
-	if err := w.DB.Create(&message).Error; err != nil {
-		w.Log.Error("Failed to save message", "error", err, "recipient", job.PhoneNumber)
-	} else if err := w.DB.Model(&models.BulkMessageRecipient{}).Where("id = ?", job.RecipientID).
-		Update("message_id", message.ID).Error; err != nil {
-		// Only the crash-recovery path reads this link; the send goes ahead.
+	// The crash-recovery path reads the message link to settle the row; the
+	// contact link lets results be read back per contact (COR-32).
+	if err := w.DB.Model(&models.BulkMessageRecipient{}).Where("id = ?", job.RecipientID).
+		Updates(map[string]any{"message_id": message.ID, "contact_id": contact.ID}).Error; err != nil {
 		w.Log.Error("Failed to link recipient to message", "error", err, "recipient_id", job.RecipientID)
 	}
 
-	// Send template message
-	waMessageID, err := w.sendTemplateMessage(ctx, &account, campaign.Template, recipient, campaign.HeaderMediaID, campaign.HeaderMediaFilename)
-
-	if err != nil {
-		w.Log.Error("Failed to send message", "error", err, "recipient", job.PhoneNumber)
-		message.Status = models.MessageStatusFailed
-		message.ErrorMessage = err.Error()
-		if ferr := w.failClaimed(job, err.Error()); ferr != nil {
+	waMessageID, sendErr := svc.Transmit(ctx, req)
+	if sendErr != nil {
+		w.Log.Error("Failed to send message", "error", sendErr, "recipient", job.PhoneNumber)
+		if ferr := w.failClaimed(job, sendErr.Error()); ferr != nil {
 			return ferr
 		}
 	} else {
 		w.Log.Info("Message sent", "recipient", job.PhoneNumber, "message_id", waMessageID)
-		message.Status = models.MessageStatusSent
-		message.WhatsAppMessageID = waMessageID
 		// Record Meta's ID before anything else. Once it is stored, a job
 		// that finds this recipient can see it was sent and never resends.
 		if serr := w.markClaimedSent(job, waMessageID); serr != nil {
 			// Leave the stream entry pending. The reclaimed job finds
 			// "sending" with no ID and fails it as interrupted rather than
-			// resending.
+			// resending; settleMessageRow brings the row in line.
 			return serr
 		}
 	}
 
-	if err := w.DB.Model(&models.Message{}).Where("id = ?", message.ID).
-		Updates(map[string]any{
-			"status":               message.Status,
-			"whats_app_message_id": message.WhatsAppMessageID,
-			"error_message":        message.ErrorMessage,
-		}).Error; err != nil {
-		w.Log.Error("Failed to update message status", "error", err, "message_id", message.ID)
-	}
-
-	// Side effects the worker used to skip entirely by writing the row
-	// directly: the contact's last-message state, the conversation record and
-	// the outgoing event.
-	if message.Status == models.MessageStatusSent {
-		w.recordCampaignSend(ctx, contact, &message)
+	if err := svc.Settle(ctx, message, req, waMessageID, sendErr); err != nil {
+		w.Log.Error("Failed to record campaign send", "error", err, "message_id", message.ID)
 	}
 
 	// Check if campaign is complete (all recipients processed)
 	w.checkCampaignCompletion(ctx, job.CampaignID, job.OrganizationID)
 
 	return nil
+}
+
+// messaging returns the shared send service for the worker's database and
+// WhatsApp client.
+func (w *Worker) messaging() *messaging.Service {
+	return messaging.New(w.DB, w.WhatsApp)
+}
+
+// campaignRequest builds the send request for one recipient.
+//
+// Body values are keyed by the template's own names, resolving positional
+// keys; the TEXT header's value comes from the recipient's header values,
+// falling back to its template values for rows saved before header values
+// existed; and the dynamic URL button values ride along, which the worker
+// used to drop, so a template with a tracking link failed from a campaign
+// and worked from the API (COR-23).
+func campaignRequest(account *models.WhatsAppAccount, template *models.Template, contact *models.Contact,
+	recipient *models.BulkMessageRecipient, headerMediaID, headerMediaFilename string) *messaging.Request {
+
+	resolved := templateutil.ResolveParams(template.BodyContent, recipient.TemplateParams)
+	paramNames := templateutil.ExtParamNames(template.BodyContent)
+	bodyParams := make(map[string]string, len(resolved))
+	for i, val := range resolved {
+		if i < len(paramNames) {
+			bodyParams[paramNames[i]] = val
+		} else {
+			bodyParams[strconv.Itoa(i+1)] = val
+		}
+	}
+
+	var headerParams map[string]string
+	if template.HeaderType == "TEXT" {
+		if hNames := templateutil.ExtParamNames(template.HeaderContent); len(hNames) == 1 {
+			name := hNames[0]
+			if raw, ok := recipient.HeaderParams[name]; ok {
+				headerParams = map[string]string{name: fmt.Sprintf("%v", raw)}
+			} else if raw, ok := recipient.TemplateParams[name]; ok {
+				headerParams = map[string]string{name: fmt.Sprintf("%v", raw)}
+			}
+		}
+	}
+
+	var buttonParams map[string]string
+	if len(recipient.ButtonParams) > 0 {
+		buttonParams = make(map[string]string, len(recipient.ButtonParams))
+		for key, raw := range recipient.ButtonParams {
+			buttonParams[key] = fmt.Sprintf("%v", raw)
+		}
+	}
+
+	return &messaging.Request{
+		Account:             account,
+		Contact:             contact,
+		Type:                models.MessageTypeTemplate,
+		Template:            template,
+		BodyParams:          bodyParams,
+		HeaderParams:        headerParams,
+		HeaderMediaID:       headerMediaID,
+		HeaderMediaFilename: headerMediaFilename,
+		ButtonURLParams:     buttonParams,
+	}
 }
 
 // updateRecipientStatus updates the recipient's status in the database
@@ -539,56 +572,6 @@ func (w *Worker) checkCampaignCompletion(ctx context.Context, campaignID, organi
 	}
 }
 
-// sendTemplateMessage sends a template message via WhatsApp Cloud API
-func (w *Worker) sendTemplateMessage(ctx context.Context, account *models.WhatsAppAccount, template *models.Template, recipient *models.BulkMessageRecipient, campaignHeaderMediaID, campaignHeaderMediaFilename string) (string, error) {
-	waAccount := account.ToWAAccount()
-
-	// Resolve body parameters into a map for BuildTemplateComponents
-	resolvedParams := templateutil.ResolveParams(template.BodyContent, recipient.TemplateParams)
-	bodyParams := make(map[string]string, len(resolvedParams))
-	paramNames := templateutil.ExtParamNames(template.BodyContent)
-	for i, val := range resolvedParams {
-		if i < len(paramNames) {
-			bodyParams[paramNames[i]] = val
-		} else {
-			bodyParams[fmt.Sprintf("%d", i+1)] = val
-		}
-	}
-
-	// Resolve the header text parameter (if any) into its own map. Prefer
-	// recipient.HeaderParams (new path, populated by AddRecipients) and fall
-	// back to a TemplateParams lookup for legacy recipient rows persisted
-	// before HeaderParams existed.
-	var headerParams map[string]string
-	if template.HeaderType == "TEXT" {
-		if hNames := templateutil.ExtParamNames(template.HeaderContent); len(hNames) == 1 {
-			name := hNames[0]
-			if raw, ok := recipient.HeaderParams[name]; ok {
-				headerParams = map[string]string{name: fmt.Sprintf("%v", raw)}
-			} else if raw, ok := recipient.TemplateParams[name]; ok {
-				headerParams = map[string]string{name: fmt.Sprintf("%v", raw)}
-			}
-		}
-	}
-
-	// Use the shared component builder (same as chat template sending).
-	components, err := whatsapp.BuildTemplateComponents(
-		bodyParams,
-		template.HeaderType, template.HeaderContent,
-		headerParams,
-		campaignHeaderMediaID, campaignHeaderMediaFilename,
-	)
-	if err != nil {
-		return "", fmt.Errorf("failed to build template components: %w", err)
-	}
-	// Add auto-generated button components (Flow needs flow_token)
-	flowComponents := whatsapp.AutoButtonComponents(template.Buttons)
-	components = append(components, flowComponents...)
-
-	rcpt := whatsapp.Recipient{Phone: recipient.PhoneNumber}
-	return w.WhatsApp.SendTemplateMessage(ctx, waAccount, rcpt, template.Name, template.Language, components)
-}
-
 // decryptAccountSecrets decrypts the encrypted secrets on a WhatsApp account.
 func (w *Worker) decryptAccountSecrets(account *models.WhatsAppAccount) {
 	var key string
@@ -606,65 +589,12 @@ func (w *Worker) Close() error {
 	return nil
 }
 
-// recordCampaignSend applies the side effects a campaign send used to skip.
-//
-// The worker wrote Message rows directly, so a campaign never updated the
-// contact's last-message state (the inbox showed nothing) and never produced a
-// message.outgoing event (no webhook, no realtime update). It has no *App and
-// cannot reach the WebSocket hub, but it does not need to: writing an outbox
-// row is enough, and the relay fans the event out to every replica.
-func (w *Worker) recordCampaignSend(ctx context.Context, contact *models.Contact, message *models.Message) {
-	now := time.Now()
-	if err := w.DB.Model(&models.Contact{}).Where("id = ?", contact.ID).
-		Updates(map[string]any{
-			"last_message_at":      now,
-			"last_message_preview": campaignPreview(message),
-		}).Error; err != nil {
-		w.Log.Error("Failed to update contact after campaign send", "error", err, "contact_id", contact.ID)
-	}
-
-	// Record the send against the contact's conversation, the same hook
-	// SendOutgoingMessage runs (plan 10, S4/X3). RecordOutbound deliberately
-	// does not open a conversation for a campaign sender — a blast to ten
-	// thousand contacts is not ten thousand conversations — but where one is
-	// already open the message belongs to it and has to be counted and linked,
-	// or the thread shows a message the conversation does not know about.
-	if conv, err := conversation.New(w.DB).RecordOutbound(ctx, message.OrganizationID,
-		contact.ID, message.SenderType, nil, now); err != nil {
-		w.Log.Error("Failed to record campaign send against conversation",
-			"error", err, "message_id", message.ID)
-	} else if conv != nil {
-		if err := w.DB.Model(&models.Message{}).Where("id = ?", message.ID).
-			Update("conversation_id", conv.ID.String()).Error; err != nil {
-			w.Log.Error("Failed to link campaign message to conversation",
-				"error", err, "message_id", message.ID)
-		}
-	}
-
-	event := crmevents.New(message.OrganizationID, string(models.WebhookEventMessageOutgoing),
-		crmevents.SystemActor(), map[string]any{
-			"message_id":       message.ID.String(),
-			"contact_id":       contact.ID.String(),
-			"contact_phone":    contact.PhoneNumber,
-			"contact_name":     contact.ProfileName,
-			"message_type":     string(message.MessageType),
-			"content":          message.Content,
-			"whatsapp_account": message.WhatsAppAccount,
-			"direction":        string(models.DirectionOutgoing),
-		}).ForContact(contact.ID).About(crmevents.SubjectMessage, message.ID)
-
-	if err := crmevents.Publish(w.DB, event); err != nil {
-		w.Log.Error("Failed to publish campaign send event", "error", err, "message_id", message.ID)
-	}
-}
-
-// campaignPreview builds the inbox preview line for a campaign message.
-func campaignPreview(message *models.Message) string {
-	if message.Content != "" {
-		return message.Content
-	}
-	if message.TemplateName != "" {
-		return "Template: " + message.TemplateName
-	}
-	return "Template message"
+// sendTemplateMessage sends one recipient's template through the messaging
+// service's transport, addressing the recipient by phone. It is the transport
+// step on its own, without recording; HandleRecipientJob records through the
+// service as well.
+func (w *Worker) sendTemplateMessage(ctx context.Context, account *models.WhatsAppAccount, template *models.Template, recipient *models.BulkMessageRecipient, campaignHeaderMediaID, campaignHeaderMediaFilename string) (string, error) {
+	contact := &models.Contact{PhoneNumber: recipient.PhoneNumber}
+	req := campaignRequest(account, template, contact, recipient, campaignHeaderMediaID, campaignHeaderMediaFilename)
+	return w.messaging().Transmit(ctx, req)
 }

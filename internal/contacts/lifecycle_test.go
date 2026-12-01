@@ -265,3 +265,47 @@ func TestRestore_RefusesMergedContact(t *testing.T) {
 	err := svc.Restore(context.Background(), org.ID, merged.ID, crmevents.SystemActor())
 	assert.Error(t, err, "restoring a merged contact would split its history back apart")
 }
+
+// The BSUID step of the chain queried a column that does not exist ("bsuid";
+// GORM names the field bs_uid), so a person known only by BSUID was never
+// found by it.
+func TestResolve_FindsAContactByBSUID(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	svc := contacts.New(db)
+	org := testutil.CreateTestOrganization(t, db)
+	existing := testutil.CreateTestContact(t, db, org.ID)
+	require.NoError(t, db.Model(existing).Update("BSUID", "US.bsuid-"+uuid.NewString()[:8]).Error)
+	require.NoError(t, db.First(existing, existing.ID).Error)
+
+	got, outcome, err := svc.Resolve(context.Background(), org.ID,
+		contacts.Identity{Phone: "15550009999", BSUID: existing.BSUID}, inboundOpts())
+	require.NoError(t, err)
+	assert.Equal(t, contacts.OutcomeFound, outcome)
+	assert.Equal(t, existing.ID, got.ID)
+}
+
+// COR-32: the organization's default country code applies without the caller
+// passing it, so "0300…" finds the contact stored as "92300…", and a new
+// contact is stored in the international form.
+func TestResolve_UsesTheOrgCountryCode(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	svc := contacts.New(db)
+	org := testutil.CreateTestOrganization(t, db)
+	require.NoError(t, db.Model(org).Update("settings", models.JSONB{"default_country_code": "92"}).Error)
+
+	created, outcome, err := svc.Resolve(context.Background(), org.ID,
+		contacts.Identity{Phone: "03001112222"}, campaignOpts("A"))
+	require.NoError(t, err)
+	assert.Equal(t, contacts.OutcomeCreated, outcome)
+	assert.Equal(t, "923001112222", created.PhoneNumber)
+
+	again, outcome, err := svc.Resolve(context.Background(), org.ID,
+		contacts.Identity{Phone: "923001112222"}, campaignOpts("A"))
+	require.NoError(t, err)
+	assert.Equal(t, contacts.OutcomeFound, outcome)
+	assert.Equal(t, created.ID, again.ID)
+
+	looked, err := svc.Lookup(context.Background(), org.ID, contacts.Identity{Phone: "0300 111 2222"})
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, looked.ID)
+}

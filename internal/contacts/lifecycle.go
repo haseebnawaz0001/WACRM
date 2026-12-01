@@ -257,7 +257,7 @@ func (s *Service) lookup(db *gorm.DB, orgID uuid.UUID, id Identity, countryCode 
 	}
 
 	if id.BSUID != "" {
-		if c, err := s.first(db, orgID, "bsuid = ?", id.BSUID); err == nil {
+		if c, err := s.first(db, orgID, "bs_uid = ?", id.BSUID); err == nil {
 			return c, nil
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err

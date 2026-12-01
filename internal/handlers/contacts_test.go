@@ -2,7 +2,6 @@ package handlers_test
 
 import (
 	"encoding/json"
-	"net/http"
 	"testing"
 	"time"
 
@@ -924,7 +923,7 @@ func TestApp_SendMessage(t *testing.T) {
 		adminRole := testutil.CreateAdminRole(t, app.DB, org.ID)
 		user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&adminRole.ID))
 		account := createTestAccount(t, app, org.ID)
-		contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+		contact := windowContact(t, app.DB, org.ID, account.Name)
 
 		req := testutil.NewJSONRequest(t, map[string]any{
 			"type": "text",
@@ -1079,7 +1078,7 @@ func TestApp_SendMessage(t *testing.T) {
 		adminRole := testutil.CreateAdminRole(t, app.DB, org.ID)
 		user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&adminRole.ID))
 		account := createTestAccount(t, app, org.ID)
-		contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+		contact := windowContact(t, app.DB, org.ID, account.Name)
 
 		// Create an original message to reply to
 		origMsg := &models.Message{
@@ -1126,11 +1125,13 @@ func TestApp_SendReaction(t *testing.T) {
 
 	t.Run("success - add reaction", func(t *testing.T) {
 		t.Parallel()
-		app := newTestApp(t, withHTTPClient(&http.Client{}))
+		mockServer := newMockWhatsAppServer()
+		defer mockServer.close()
+		app := newMsgTestApp(t, mockServer)
 		org := testutil.CreateTestOrganization(t, app.DB)
 		adminRole := testutil.CreateAdminRole(t, app.DB, org.ID)
 		user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&adminRole.ID))
-		account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+		account := createTestAccount(t, app, org.ID)
 		contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
 
 		msg := &models.Message{
@@ -1175,11 +1176,13 @@ func TestApp_SendReaction(t *testing.T) {
 
 	t.Run("success - remove reaction", func(t *testing.T) {
 		t.Parallel()
-		app := newTestApp(t, withHTTPClient(&http.Client{}))
+		mockServer := newMockWhatsAppServer()
+		defer mockServer.close()
+		app := newMsgTestApp(t, mockServer)
 		org := testutil.CreateTestOrganization(t, app.DB)
 		adminRole := testutil.CreateAdminRole(t, app.DB, org.ID)
 		user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&adminRole.ID))
-		account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+		account := createTestAccount(t, app, org.ID)
 		contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
 
 		// Create message with an existing reaction
