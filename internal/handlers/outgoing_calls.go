@@ -48,9 +48,11 @@ func (a *App) InitiateOutgoingCall(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact_id", nil, "")
 	}
 
+	// Same visibility rule as the permission request: an agent can only
+	// call contacts they can see.
 	var contact models.Contact
-	if err := a.DB.Where("id = ? AND organization_id = ?", contactID, orgID).
-		First(&contact).Error; err != nil {
+	contactQuery := a.scopeAssignedContact(a.DB.Where("id = ? AND organization_id = ?", contactID, orgID), userID, orgID)
+	if err := contactQuery.First(&contact).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 	}
 
@@ -74,7 +76,7 @@ func (a *App) InitiateOutgoingCall(r *fastglue.Request) error {
 
 // HangupOutgoingCall handles POST /api/calls/outgoing/{id}/hangup
 func (a *App) HangupOutgoingCall(r *fastglue.Request) error {
-	_, userID, err := a.requireAuth(r, models.ResourceOutgoingCalls, models.ActionWrite)
+	orgID, userID, err := a.requireAuth(r, models.ResourceOutgoingCalls, models.ActionWrite)
 	if err != nil {
 		return nil
 	}
@@ -88,13 +90,17 @@ func (a *App) HangupOutgoingCall(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "Calling is not enabled", nil, "")
 	}
 
-	if err := a.CallManager.HangupOutgoingCall(callLogID, userID); err != nil {
+	if !a.callLogInOrg(callLogID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
+	}
+
+	if err := a.CallManager.HangupOutgoingCall(orgID, callLogID, userID); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
 	// Mark the call as disconnected by agent
 	a.DB.Model(&models.CallLog{}).
-		Where("id = ?", callLogID).
+		Where("id = ? AND organization_id = ?", callLogID, orgID).
 		Update("disconnected_by", models.DisconnectedByAgent)
 
 	return r.SendEnvelope(map[string]string{"status": "ok"})
@@ -128,9 +134,12 @@ func (a *App) SendCallPermissionRequest(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact_id", nil, "")
 	}
 
-	// Verify contact exists
+	// Verify the contact exists and this user may see it: agents without
+	// contacts:read only reach their assigned contacts, the same rule as the
+	// chat and contact endpoints (SEC-14).
 	var contact models.Contact
-	if err := a.DB.Where("id = ? AND organization_id = ?", contactID, orgID).First(&contact).Error; err != nil {
+	contactQuery := a.scopeAssignedContact(a.DB.Where("id = ? AND organization_id = ?", contactID, orgID), userID, orgID)
+	if err := contactQuery.First(&contact).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Contact not found", nil, "")
 	}
 
@@ -170,6 +179,17 @@ func (a *App) SendCallPermissionRequest(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]string{
 		"permission_id": permission.ID.String(),
 	})
+}
+
+// callLogInOrg reports whether a call log exists in the organization. Call
+// controls take the call log ID from the URL, so it is checked against the
+// caller's org before the CallManager acts on the live session (SEC-14).
+func (a *App) callLogInOrg(callLogID, orgID uuid.UUID) bool {
+	var count int64
+	a.DB.Model(&models.CallLog{}).
+		Where("id = ? AND organization_id = ?", callLogID, orgID).
+		Count(&count)
+	return count > 0
 }
 
 // GetICEServers handles GET /api/calls/ice-servers

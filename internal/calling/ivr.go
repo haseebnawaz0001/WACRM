@@ -136,8 +136,9 @@ func (m *Manager) executeNodeLoop(session *CallSession, waAccount *whatsapp.Acco
 		// Check session is still active
 		session.mu.Lock()
 		status := session.Status
+		closed := session.closed
 		session.mu.Unlock()
-		if status != models.CallStatusAnswered {
+		if closed || status != models.CallStatusAnswered {
 			break
 		}
 
@@ -298,11 +299,17 @@ func (m *Manager) executeMenu(session *CallSession, node *IVRNode, ctx *IVRConte
 				close(playDone)
 			}()
 
+			dtmf, done := session.dtmfChans()
 			select {
 			case <-playDone:
 				// Audio finished playing, wait for digit input
 				digit, gotDigit = m.waitForDTMF(session, timeout, 1)
-			case d, chOk := <-session.DTMFBuffer:
+			case <-done:
+				// Call torn down mid-prompt
+				player.Stop()
+				<-playDone
+				return "max_retries"
+			case d, chOk := <-dtmf:
 				// Caller interrupted audio with a digit
 				player.Stop()
 				<-playDone
@@ -378,10 +385,13 @@ func (m *Manager) executeGather(session *CallSession, node *IVRNode, ctx *IVRCon
 func (m *Manager) collectDTMFDigits(session *CallSession, maxDigits int, terminator string, timeout time.Duration) string {
 	var digits []byte
 	deadline := time.After(timeout)
+	dtmf, done := session.dtmfChans()
 
 	for len(digits) < maxDigits {
 		select {
-		case d, ok := <-session.DTMFBuffer:
+		case <-done:
+			return string(digits)
+		case d, ok := <-dtmf:
 			if !ok {
 				return string(digits)
 			}
@@ -634,10 +644,14 @@ func (m *Manager) playInterruptible(session *CallSession, player *AudioPlayer, a
 		close(playDone)
 	}()
 
+	dtmf, done := session.dtmfChans()
 	select {
 	case <-playDone:
 		// Played fully
-	case _, ok := <-session.DTMFBuffer:
+	case <-done:
+		player.Stop()
+		<-playDone
+	case _, ok := <-dtmf:
 		player.Stop()
 		<-playDone
 		player.ResetAfterInterrupt()
@@ -649,9 +663,13 @@ func (m *Manager) playInterruptible(session *CallSession, player *AudioPlayer, a
 
 // drainDTMF discards any buffered DTMF digits.
 func (m *Manager) drainDTMF(session *CallSession) {
+	dtmf, _ := session.dtmfChans()
+	if dtmf == nil {
+		return
+	}
 	for {
 		select {
-		case <-session.DTMFBuffer:
+		case <-dtmf:
 		default:
 			return
 		}
@@ -660,9 +678,12 @@ func (m *Manager) drainDTMF(session *CallSession) {
 
 // waitForDTMF waits for a DTMF digit with timeout and retries.
 func (m *Manager) waitForDTMF(session *CallSession, timeout time.Duration, maxRetries int) (byte, bool) {
+	dtmf, done := session.dtmfChans()
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		select {
-		case digit, ok := <-session.DTMFBuffer:
+		case <-done:
+			return 0, false
+		case digit, ok := <-dtmf:
 			if !ok {
 				return 0, false
 			}
