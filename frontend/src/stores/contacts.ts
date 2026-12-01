@@ -116,25 +116,50 @@ export const useContactsStore = defineStore('contacts', () => {
     })
   })
 
+  // Request sequencing for the list (review FE-03). Every list load bumps
+  // `listSeq` and aborts the one before; a response is written only if it is
+  // still the newest, so a slow "jo" can't overwrite the results for "john",
+  // and loadMoreContacts can't append page 2 of an old search to new results.
+  let listSeq = 0
+  let listController: AbortController | null = null
+
+  /**
+   * Loads page 1 of the inbox list. With no `search` given it uses the
+   * store's current search, so a reconnect or merge refresh keeps the filter
+   * the agent is looking at (review FE-04).
+   */
   async function fetchContacts(params?: { search?: string; page?: number; limit?: number; tags?: string }) {
+    const seq = ++listSeq
+    listController?.abort()
+    const controller = new AbortController()
+    listController = controller
     isLoading.value = true
     try {
       const tagsParam = selectedTags.value.length > 0 ? selectedTags.value.join(',') : undefined
+      const search = params && 'search' in params
+        ? params.search
+        : normalizeContactSearch(searchQuery.value) || undefined
       const response = await contactsService.list({
         page: 1,
         limit: contactsLimit.value,
         tags: tagsParam,
-        ...params
-      })
+        ...params,
+        search
+      }, { signal: controller.signal })
+      if (seq !== listSeq) return
       // API returns { status: "success", data: { contacts: [...], total: number } }
       const data = response.data.data || response.data
       contacts.value = data.contacts || []
       contactsTotal.value = data.total ?? contacts.value.length
       contactsPage.value = 1
     } catch (error) {
+      if (seq !== listSeq || controller.signal.aborted) return
       console.error('Failed to fetch contacts:', error)
     } finally {
-      isLoading.value = false
+      if (seq === listSeq) {
+        isLoading.value = false
+        listController = null
+      }
     }
   }
 
@@ -147,14 +172,29 @@ export const useContactsStore = defineStore('contacts', () => {
   // and replaces the array. An agent who had scrolled the inbox was thrown back
   // to the top each time a message arrived anywhere in the org, and a busy
   // account refetched the entire list per message.
-  async function refreshContactRow(id: string) {
+  //
+  // Only a new message moves the row to the top (review FE-05): editing a
+  // contact's fields or a conversation's status is not new activity, and
+  // reordering the inbox under the agent for it made rows jump around.
+  async function refreshContactRow(id: string, options: { moveToTop?: boolean } = {}) {
     if (!UUID_RE.test(id)) return
+    const seq = listSeq
     try {
       const response = await contactsService.get(id)
       const data = response.data.data || response.data
       if (!data?.id) return
 
+      if (currentContact.value?.id === data.id) {
+        currentContact.value = { ...currentContact.value, ...data }
+      }
+
       const index = contacts.value.findIndex(c => c.id === data.id)
+      if (index >= 0 && !options.moveToTop) {
+        contacts.value.splice(index, 1, data)
+        return
+      }
+      // A list reload started meanwhile: let it place the row.
+      if (seq !== listSeq) return
       if (index >= 0) {
         contacts.value.splice(index, 1)
       } else {
@@ -178,6 +218,7 @@ export const useContactsStore = defineStore('contacts', () => {
     if (isLoadingMoreContacts.value || !hasMoreContacts.value) return
 
     isLoadingMoreContacts.value = true
+    const seq = listSeq
     try {
       const nextPage = contactsPage.value + 1
       const tagsParam = selectedTags.value.length > 0 ? selectedTags.value.join(',') : undefined
@@ -188,6 +229,9 @@ export const useContactsStore = defineStore('contacts', () => {
         tags: tagsParam,
         search
       })
+      // The list was reloaded (new search, new tags) while this page was in
+      // flight: it belongs to the old list, so drop it.
+      if (seq !== listSeq) return
       const data = response.data.data || response.data
       const newContacts = data.contacts || []
 
@@ -206,37 +250,68 @@ export const useContactsStore = defineStore('contacts', () => {
     }
   }
 
+  // Selection sequencing (review FE-01): switching chats quickly must never
+  // leave chat A's contact or messages under chat B's header.
+  let contactSeq = 0
+  let messagesSeq = 0
+  let messagesController: AbortController | null = null
+  /** The contact whose messages are (or are being) loaded into `messages`. */
+  let messagesContactId: string | null = null
+
+  /**
+   * Loads one contact and makes it current. Returns null, without touching
+   * `currentContact`, if a newer fetchContact started meanwhile.
+   */
   async function fetchContact(id: string) {
+    const seq = ++contactSeq
     try {
       const response = await contactsService.get(id)
       // API returns { status: "success", data: { ... } }
       const data = response.data.data || response.data
+      if (seq !== contactSeq) return null
       currentContact.value = data
       return data
     } catch (error) {
+      if (seq !== contactSeq) return null
       console.error('Failed to fetch contact:', error)
       return null
     }
+  }
+
+  /** True while `contactId` is the contact whose messages are on screen. */
+  function isMessagesFor(contactId: string) {
+    return messagesContactId === contactId
   }
 
   async function fetchMessages(
     contactId: string,
     params?: { page?: number; limit?: number; account?: string; around?: string }
   ) {
+    const seq = ++messagesSeq
+    messagesController?.abort()
+    const controller = new AbortController()
+    messagesController = controller
+    messagesContactId = contactId
     isLoadingMessages.value = true
     // Drop the previous contact's messages immediately so the list doesn't show
     // stale content under the new contact's header while the fetch is in flight.
     messages.value = []
+    hasMoreMessages.value = false
     try {
-      const response = await messagesService.list(contactId, params)
+      const response = await messagesService.list(contactId, params, { signal: controller.signal })
+      if (seq !== messagesSeq) return
       // API returns { status: "success", data: { messages: [...], has_more: boolean } }
       const data = response.data.data || response.data
       messages.value = data.messages || []
       hasMoreMessages.value = data.has_more === true
     } catch (error) {
+      if (seq !== messagesSeq || controller.signal.aborted) return
       console.error('Failed to fetch messages:', error)
     } finally {
-      isLoadingMessages.value = false
+      if (seq === messagesSeq) {
+        isLoadingMessages.value = false
+        messagesController = null
+      }
     }
   }
 
@@ -245,11 +320,18 @@ export const useContactsStore = defineStore('contacts', () => {
       return
     }
 
+    // Older pages are only ever for the conversation on screen.
+    if (!isMessagesFor(contactId)) return
+
     isLoadingOlderMessages.value = true
+    const seq = messagesSeq
     try {
       // Get the oldest message ID for cursor-based pagination
       const oldestMessageId = messages.value[0].id
       const response = await messagesService.list(contactId, { before_id: oldestMessageId, account })
+      // Another chat was opened (or this one reloaded) while this was in
+      // flight; prepending now would mix two conversations.
+      if (seq !== messagesSeq || !isMessagesFor(contactId)) return
       const data = response.data.data || response.data
       const olderMessages = data.messages || []
 
@@ -381,6 +463,12 @@ export const useContactsStore = defineStore('contacts', () => {
   }
 
   function clearMessages() {
+    // Any load still in flight belongs to a chat that is no longer open.
+    messagesSeq++
+    messagesController?.abort()
+    messagesController = null
+    messagesContactId = null
+    isLoadingMessages.value = false
     messages.value = []
     hasMoreMessages.value = false
     accountFilter.value = null
@@ -437,6 +525,7 @@ export const useContactsStore = defineStore('contacts', () => {
     loadMoreContacts,
     // Other
     fetchContact,
+    isMessagesFor,
     fetchMessages,
     fetchOlderMessages,
     sendMessage,

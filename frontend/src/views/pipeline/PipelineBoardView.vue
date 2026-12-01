@@ -26,11 +26,11 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle
 } from '@/components/ui/dialog'
-import { PageHeader, SearchInput, ErrorState } from '@/components/shared'
+import { PageHeader, SearchInput, ErrorState, ContactPicker } from '@/components/shared'
 import DealCard from './DealCard.vue'
 import DealDetailSheet from './DealDetailSheet.vue'
 import {
-  pipelinesService, dealsService, contactsService,
+  pipelinesService, dealsService,
   type Pipeline, type BoardColumn, type Deal
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -222,23 +222,6 @@ const announcement = ref('')
 const newDeal = ref<{ title: string; value: number | string; contact_id: string; stage_id: string }>(
   { title: '', value: 0, contact_id: '', stage_id: '' }
 )
-const contactQuery = ref('')
-const contactResults = ref<Array<{ id: string; profile_name: string; phone_number: string }>>([])
-
-const searchContacts = useDebounceFn(async () => {
-  if (contactQuery.value.length < 2) {
-    contactResults.value = []
-    return
-  }
-  try {
-    const { data: envelope } = await contactsService.list({ search: contactQuery.value, limit: 10 })
-    const data = (envelope as any)?.data ?? envelope
-    contactResults.value = data.contacts || data || []
-  } catch {
-    contactResults.value = []
-  }
-}, 300)
-watch(contactQuery, searchContacts)
 
 async function createDeal() {
   if (!newDeal.value.title || !newDeal.value.contact_id) return
@@ -250,7 +233,6 @@ async function createDeal() {
     })
     showCreate.value = false
     newDeal.value = { title: '', value: 0, contact_id: '', stage_id: '' }
-    contactQuery.value = ''
     toast.success(t('pipeline.created', { object: objectSingular.value }))
     fetchBoard()
   } catch (error: any) {
@@ -478,18 +460,7 @@ onUnmounted(() => {
 
           <div class="space-y-1.5">
             <Label>{{ t('pipeline.contact') }}</Label>
-            <Input v-model="contactQuery" :placeholder="t('pipeline.contactPlaceholder')" />
-            <ul v-if="contactResults.length" class="max-h-40 overflow-y-auto rounded-md border">
-              <li
-                v-for="c in contactResults"
-                :key="c.id"
-                class="cursor-pointer px-3 py-1.5 text-sm hover:bg-accent"
-                :class="newDeal.contact_id === c.id ? 'bg-accent' : ''"
-                @click="newDeal.contact_id = c.id; contactQuery = c.profile_name || c.phone_number"
-              >
-                {{ c.profile_name || c.phone_number }}
-              </li>
-            </ul>
+            <ContactPicker :model-value="newDeal.contact_id" @update:model-value="id => (newDeal.contact_id = id ?? '')" :placeholder="t('pipeline.contactPlaceholder')" />
           </div>
 
           <div class="space-y-1.5">
