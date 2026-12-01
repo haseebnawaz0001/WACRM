@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -37,6 +37,10 @@ const providerIcons: Record<string, string> = {
 }
 
 // Dark-first: default is dark mode, light: prefix for light mode
+// /login?org=<slug> picks the organization whose SSO sign-in to use. It is
+// needed when more than one organization sets up the same provider.
+const ssoOrg = computed(() => (route.query.org as string) || '')
+
 const providerColors: Record<string, string> = {
   google: 'hover:bg-red-950 border-red-800 light:hover:bg-red-50 light:border-red-200',
   microsoft: 'hover:bg-blue-950 border-blue-800 light:hover:bg-blue-50 light:border-blue-200',
@@ -56,7 +60,7 @@ onMounted(async () => {
 
   // Fetch enabled SSO providers
   try {
-    const response = await api.get('/auth/sso/providers')
+    const response = await api.get('/auth/sso/providers', { params: ssoOrg.value ? { org: ssoOrg.value } : undefined })
     ssoProviders.value = response.data.data || []
   } catch {
     ssoProviders.value = []
@@ -87,7 +91,8 @@ const handleLogin = async () => {
 
 const initiateSSO = (provider: string) => {
   const basePath = ((window as any).__BASE_PATH__ ?? '').replace(/\/$/, '')
-  window.location.href = `${basePath}/api/auth/sso/${provider}/init`
+  const org = ssoOrg.value ? `?org=${encodeURIComponent(ssoOrg.value)}` : ''
+  window.location.href = `${basePath}/api/auth/sso/${provider}/init${org}`
 }
 </script>
 
