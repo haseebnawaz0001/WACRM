@@ -540,9 +540,16 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 					return err
 				}
 			}
-			return tx.Model(&models.UserOrganization{}).
+			if err := tx.Model(&models.UserOrganization{}).
 				Where("user_id = ? AND organization_id = ?", id, orgID).
-				Update("role_id", req.RoleID).Error
+				Update("role_id", req.RoleID).Error; err != nil {
+				return err
+			}
+			after := user
+			after.RoleID = req.RoleID
+			after.Role = newRole
+			return a.logAuditTx(tx, orgID, currentUserID,
+				"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&after))
 		})
 		if err != nil {
 			return a.sendLastAdminOr(r, err, "Failed to update member role", "Failed to update member role")
@@ -552,9 +559,6 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		// Return updated response
 		user.RoleID = req.RoleID
 		user.Role = newRole
-
-		a.logAudit(orgID, currentUserID,
-			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user))
 
 		resp := userToResponse(user)
 		resp.IsMember = true
@@ -618,6 +622,13 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		user.IsSuperAdmin = *saField
 	}
 
+	var auditExtras []map[string]any
+	if passwordChanging {
+		auditExtras = append(auditExtras, map[string]any{
+			"field": "password", "old_value": "********", "new_value": "********",
+		})
+	}
+
 	losesAdmin := deactivated || (roleChanged && isAdminRole(a.DB, orgID, currentRoleID) && !isAdminRole(a.DB, orgID, req.RoleID))
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
 		if losesAdmin {
@@ -630,11 +641,19 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 		}
 		if roleChanged {
 			// Keep the membership row, which is what permissions read, in step.
-			return tx.Model(&models.UserOrganization{}).
+			if err := tx.Model(&models.UserOrganization{}).
 				Where("user_id = ? AND organization_id = ?", user.ID, orgID).
-				Update("role_id", user.RoleID).Error
+				Update("role_id", user.RoleID).Error; err != nil {
+				return err
+			}
 		}
-		return nil
+		// Load the role so the audit row names it, then record the change in
+		// the same transaction (SEC-34).
+		if err := tx.Preload("Role").First(&user, user.ID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, currentUserID,
+			"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user), auditExtras...)
 	})
 	if err != nil {
 		return a.sendLastAdminOr(r, err, "Failed to update user", "Failed to update user")
@@ -659,12 +678,6 @@ func (a *App) UpdateUser(r *fastglue.Request) error {
 	if deactivated || (passwordChanging && !isSelf) {
 		a.revokeUserSessions(user.ID)
 	}
-
-	// Load role for response
-	a.DB.Preload("Role").First(&user, user.ID)
-
-	a.logAudit(orgID, currentUserID,
-		"user", user.ID, models.AuditActionUpdated, oldSnap, userAuditSnapshot(&user))
 
 	return r.SendEnvelope(userToResponse(user))
 }
@@ -720,16 +733,17 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 			if err := guardLastAdmin(tx, orgID, id); err != nil {
 				return err
 			}
-			return tx.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{}).Error
+			if err := tx.Where("user_id = ? AND organization_id = ?", id, orgID).Delete(&models.UserOrganization{}).Error; err != nil {
+				return err
+			}
+			return a.logAuditTx(tx, orgID, currentUserID,
+				"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 		})
 		if err != nil {
 			return a.sendLastAdminOr(r, err, "Failed to remove member", "Failed to remove member")
 		}
 		a.InvalidateUserPermissionsCache(id)
 		cleanup := a.releaseUserWork(orgID, id, currentUserID)
-
-		a.logAudit(orgID, currentUserID,
-			"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 
 		return r.SendEnvelope(map[string]any{
 			"message": "Member removed from organization",
@@ -780,7 +794,14 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 			return res.Error
 		}
 		rowsAffected = res.RowsAffected
-		return tx.Where("user_id = ?", id).Delete(&models.UserOrganization{}).Error
+		if err := tx.Where("user_id = ?", id).Delete(&models.UserOrganization{}).Error; err != nil {
+			return err
+		}
+		if rowsAffected == 0 {
+			return nil
+		}
+		return a.logAuditTx(tx, orgID, currentUserID,
+			"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 	})
 	if err != nil {
 		if errors.Is(err, errLastAdmin) {
@@ -795,9 +816,6 @@ func (a *App) DeleteUser(r *fastglue.Request) error {
 
 	a.InvalidateUserPermissionsCache(id)
 	a.revokeUserSessions(id)
-
-	a.logAudit(orgID, currentUserID,
-		"user", id, models.AuditActionDeleted, userAuditSnapshot(&user), nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "User deleted successfully",

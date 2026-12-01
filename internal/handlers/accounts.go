@@ -161,7 +161,10 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 		if err := unsetDefaultAccounts(tx, orgID, req.IsDefaultIncoming, req.IsDefaultOutgoing); err != nil {
 			return err
 		}
-		return tx.Create(&account).Error
+		if err := tx.Create(&account).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "account", account.ID, models.AuditActionCreated, nil, &account)
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -172,8 +175,6 @@ func (a *App) CreateAccount(r *fastglue.Request) error {
 	}
 
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(&account, "id = ?", account.ID)
-	a.logAudit(orgID, userID,
-		"account", account.ID, models.AuditActionCreated, nil, &account)
 
 	return r.SendEnvelope(a.toAccountResponse(account))
 }
@@ -282,6 +283,18 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	// them with the account row or the history detaches from it: campaigns stop
 	// resolving their account and the worker's lookup-by-name fails, all
 	// without an error (plan 10, X5/S8).
+	var sensitiveChanges []map[string]any
+	if tokenChanged {
+		sensitiveChanges = append(sensitiveChanges, map[string]any{
+			"field": "access_token", "old_value": "********", "new_value": "********",
+		})
+	}
+	if secretChanged {
+		sensitiveChanges = append(sensitiveChanges, map[string]any{
+			"field": "app_secret", "old_value": "********", "new_value": "********",
+		})
+	}
+
 	if err := a.DB.Transaction(func(tx *gorm.DB) error {
 		if err := unsetDefaultAccounts(tx, orgID, unsetIncoming, unsetOutgoing); err != nil {
 			return err
@@ -289,7 +302,11 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 		if err := tx.Save(account).Error; err != nil {
 			return err
 		}
-		return entityrefs.RenameAccount(tx, orgID, oldAccount.Name, account.Name)
+		if err := entityrefs.RenameAccount(tx, orgID, oldAccount.Name, account.Name); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"account", account.ID, models.AuditActionUpdated, &oldAccount, account, sensitiveChanges...)
 	}); err != nil {
 		if isUniqueViolation(err) {
 			return r.SendErrorEnvelope(fasthttp.StatusConflict, errPhoneIDTakenOrName, nil, "")
@@ -311,20 +328,6 @@ func (a *App) UpdateAccount(r *fastglue.Request) error {
 	}
 
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
-
-	var sensitiveChanges []map[string]any
-	if tokenChanged {
-		sensitiveChanges = append(sensitiveChanges, map[string]any{
-			"field": "access_token", "old_value": "********", "new_value": "********",
-		})
-	}
-	if secretChanged {
-		sensitiveChanges = append(sensitiveChanges, map[string]any{
-			"field": "app_secret", "old_value": "********", "new_value": "********",
-		})
-	}
-	a.logAudit(orgID, userID,
-		"account", account.ID, models.AuditActionUpdated, &oldAccount, account, sensitiveChanges...)
 
 	return r.SendEnvelope(a.toAccountResponse(*account))
 }
@@ -696,11 +699,20 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 	if oldAccount != nil {
 		priorName = oldAccount.Name
 	}
+	auditAction := models.AuditActionCreated
+	var auditOld any = nil
+	if existingAccount {
+		auditAction = models.AuditActionUpdated
+		auditOld = oldAccount
+	}
 	if err := a.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(account).Error; err != nil {
 			return err
 		}
-		return entityrefs.RenameAccount(tx, orgID, priorName, account.Name)
+		if err := entityrefs.RenameAccount(tx, orgID, priorName, account.Name); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "account", account.ID, auditAction, auditOld, account)
 	}); err != nil {
 		a.Log.Error("Failed to save account", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save account", nil, "")
@@ -719,16 +731,7 @@ func (a *App) ExchangeToken(r *fastglue.Request) error {
 		"phone_id", account.PhoneID,
 		"status", account.Status)
 
-	// Audit Logging
 	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
-	auditAction := models.AuditActionCreated
-	var auditOld any = nil
-	if existingAccount {
-		auditAction = models.AuditActionUpdated
-		auditOld = oldAccount
-	}
-	a.logAudit(orgID, userID,
-		"account", account.ID, auditAction, auditOld, account)
 
 	// Construction of response map (reusing accountToResponse)
 	out := map[string]any{

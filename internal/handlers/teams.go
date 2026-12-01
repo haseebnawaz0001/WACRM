@@ -318,7 +318,11 @@ func (a *App) DeleteTeam(r *fastglue.Request) error {
 			return result.Error
 		}
 		rowsAffected = result.RowsAffected
-		return nil
+		if rowsAffected == 0 {
+			return nil
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"team", teamID, models.AuditActionDeleted, &teamForAudit, nil)
 	})
 	if txErr != nil {
 		a.Log.Error("Failed to delete team", "error", txErr)
@@ -332,9 +336,6 @@ func (a *App) DeleteTeam(r *fastglue.Request) error {
 	if a.Assigner != nil {
 		a.Assigner.InvalidateTeamCache(teamID)
 	}
-
-	a.logAudit(orgID, userID,
-		"team", teamID, models.AuditActionDeleted, &teamForAudit, nil)
 
 	return r.SendEnvelope(map[string]string{"message": "Team deleted"})
 }

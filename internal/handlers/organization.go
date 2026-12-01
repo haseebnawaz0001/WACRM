@@ -598,15 +598,19 @@ func (a *App) CreateOrganization(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create organization", nil, "")
 	}
 
+	if err := a.logAuditTx(tx, org.ID, userID, "organization", org.ID, models.AuditActionCreated, nil,
+		map[string]any{"name": org.Name, "slug": org.Slug}); err != nil {
+		tx.Rollback()
+		a.Log.Error("Failed to audit organization creation", "error", err, "org_id", org.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create organization", nil, "")
+	}
+
 	if err := tx.Commit().Error; err != nil {
 		a.Log.Error("Failed to commit transaction", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create organization", nil, "")
 	}
 
 	a.Log.Info("Created organization", "org_id", org.ID, "org_name", org.Name, "created_by", userID)
-
-	a.logAudit(org.ID, userID, "organization", org.ID, models.AuditActionCreated, nil,
-		map[string]any{"name": org.Name, "slug": org.Slug})
 
 	return r.SendEnvelope(OrganizationResponse{
 		ID:        org.ID,
@@ -803,8 +807,12 @@ func (a *App) RemoveOrganizationMember(r *fastglue.Request) error {
 		if err := guardLastAdmin(tx, orgID, targetUserID); err != nil {
 			return err
 		}
-		return tx.Where("user_id = ? AND organization_id = ?", targetUserID, orgID).
-			Delete(&models.UserOrganization{}).Error
+		if err := tx.Where("user_id = ? AND organization_id = ?", targetUserID, orgID).
+			Delete(&models.UserOrganization{}).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "organization_member", targetUserID, models.AuditActionDeleted,
+			map[string]any{"user_id": targetUserID}, nil)
 	})
 	if err != nil {
 		return a.sendLastAdminOr(r, err, "Failed to remove organization member", "Failed to remove member")
@@ -819,9 +827,6 @@ func (a *App) RemoveOrganizationMember(r *fastglue.Request) error {
 	// Unassigns their conversations, returns their transfers to the queue and
 	// revokes their API keys in this org.
 	cleanup := a.releaseUserWork(orgID, targetUserID, userID)
-
-	a.logAudit(orgID, userID, "organization_member", targetUserID, models.AuditActionDeleted,
-		map[string]any{"user_id": targetUserID}, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Member removed successfully",
@@ -885,9 +890,13 @@ func (a *App) UpdateOrganizationMemberRole(r *fastglue.Request) error {
 				return err
 			}
 		}
-		return tx.Model(&models.UserOrganization{}).
+		if err := tx.Model(&models.UserOrganization{}).
 			Where("user_id = ? AND organization_id = ?", targetUserID, orgID).
-			Update("role_id", req.RoleID).Error
+			Update("role_id", req.RoleID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, actorID, "organization_member", targetUserID, models.AuditActionUpdated,
+			map[string]any{"role_id": previousRoleID}, map[string]any{"role_id": req.RoleID})
 	})
 	if err != nil {
 		return a.sendLastAdminOr(r, err, "Failed to update member role", "Failed to update member role")
@@ -895,9 +904,6 @@ func (a *App) UpdateOrganizationMemberRole(r *fastglue.Request) error {
 
 	// Invalidate permission cache
 	a.InvalidateUserPermissionsCache(targetUserID)
-
-	a.logAudit(orgID, actorID, "organization_member", targetUserID, models.AuditActionUpdated,
-		map[string]any{"role_id": previousRoleID}, map[string]any{"role_id": req.RoleID})
 
 	return r.SendEnvelope(map[string]string{"message": "Member role updated successfully"})
 }

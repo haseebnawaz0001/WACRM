@@ -1102,13 +1102,20 @@ func (a *App) DeleteChatbotFlow(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Flow not found", nil, "")
 	}
 
-	tx.Commit()
+	if err := a.logAuditTx(tx, orgID, userID,
+		"chatbot_flow", id, models.AuditActionDeleted, &flowForAudit, nil); err != nil {
+		tx.Rollback()
+		a.Log.Error("Failed to delete flow", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete flow", nil, "")
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		a.Log.Error("Failed to delete flow", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete flow", nil, "")
+	}
 
 	// Invalidate cache
 	a.InvalidateChatbotFlowsCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"chatbot_flow", id, models.AuditActionDeleted, &flowForAudit, nil)
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Flow deleted successfully",
