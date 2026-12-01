@@ -8,6 +8,7 @@ import type {
   ButtonConfig,
   UserInput,
 } from '@/types/flow-preview'
+import { api } from '@/services/api'
 import { useApiMocker } from './useApiMocker'
 
 function generateId(): string {
@@ -18,34 +19,71 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-const TEMPLATE_RE = /\{\{\s*([^}]+?)\s*\}\}/g
+// ---- Server-side evaluation ----------------------------------------------
+//
+// The preview never evaluates author text itself. Conditions, message
+// templates, business hours and CRM conditions are sent to the server, which
+// answers with the same expr-lang environment, template engine, org timezone
+// and contact filter the live bot uses. Evaluating them here used to mean
+// running the author's expression as JavaScript (stored XSS) and getting
+// contains / in / matches / ?? / unknown identifiers wrong.
 
-// Lightweight `{{var}}` interpolation; matches the backend's processTemplate
-// for the simple case (no helpers or filters). Sufficient for previewing the
-// node-config message templates.
-function interpolate(template: string, vars: Record<string, any>): string {
-  if (!template) return ''
-  return template.replace(TEMPLATE_RE, (_, expr: string) => {
-    const path = expr.trim()
-    const value = path.split('.').reduce<any>((acc, key) => (acc == null ? acc : acc[key]), vars)
-    return value == null ? '' : String(value)
-  })
+export type PreviewItemKind = 'condition' | 'template' | 'timing' | 'crm_condition'
+
+export interface PreviewEvalItem {
+  id: string
+  kind: PreviewItemKind
+  expression?: string
+  template?: string
+  scope?: 'session'
+  schedule?: any[]
+  filter?: Record<string, any>
+  segment_id?: string
+}
+
+export interface PreviewEvalResult {
+  id: string
+  ok: boolean
+  outcome?: string
+  text?: string
+  error?: string
+}
+
+export interface PreviewEvalResponse {
+  results: PreviewEvalResult[]
+  timezone: string
+}
+
+export const PREVIEW_EVALUATE_PATH = '/chatbot/flows/preview/evaluate'
+
+async function requestEvaluation(body: {
+  variables: Record<string, any>
+  contact_id?: string
+  items: PreviewEvalItem[]
+}): Promise<PreviewEvalResponse> {
+  const response = await api.post(PREVIEW_EVALUATE_PATH, body)
+  const data = response.data?.data ?? response.data
+  return data as PreviewEvalResponse
 }
 
 /**
  * useFlowGraphSimulation walks a v2 ChatFlowGraph node by node, mirroring
  * the backend runChatGraph executor. It powers the in-browser flow preview
- * so authors can simulate exactly the runtime the server uses.
- *
- * The exposed shape intentionally matches the legacy useFlowSimulation
- * (state, currentStep, isWaitingForInput, expectedInputType, actions)
- * so InteractivePreview can swap composables with minimal churn.
+ * so authors can simulate the runtime the server uses. Walking the graph
+ * happens here; every decision that depends on author text (conditions,
+ * templates, business hours, CRM conditions) is made by the server.
  */
 export function useFlowGraphSimulation(
   graph: Ref<ChatFlowGraph | null>,
   flowData: Ref<Partial<FlowData>>,
 ) {
   const apiMocker = useApiMocker()
+
+  // Optional sample contact: fills contact.* / conversation.* on the server
+  // and lets crm_condition nodes be answered.
+  const previewContactId = ref('')
+  // The organization timezone the server evaluated business hours in.
+  const orgTimezone = ref('')
 
   const state = reactive<SimulationState>({
     mode: 'preview',
@@ -144,6 +182,63 @@ export function useFlowGraphSimulation(
   function setVariable(key: string, value: any): void {
     state.variables[key] = value
     log('variable_set', state.currentStepName || undefined, { key, value })
+  }
+
+  // evaluate sends one batch to the server. It returns null when the server
+  // could not be reached, so callers can say so instead of guessing.
+  async function evaluate(items: PreviewEvalItem[]): Promise<Map<string, PreviewEvalResult> | null> {
+    if (items.length === 0) return new Map()
+    try {
+      const contactId = previewContactId.value.trim()
+      const data = await requestEvaluation({
+        variables: { ...state.variables },
+        ...(contactId ? { contact_id: contactId } : {}),
+        items,
+      })
+      if (data?.timezone) orgTimezone.value = data.timezone
+      const out = new Map<string, PreviewEvalResult>()
+      for (const r of data?.results || []) out.set(r.id, r)
+      return out
+    } catch (err: any) {
+      const reason = err?.response?.data?.message || err?.message || 'request failed'
+      log('flow_error', state.currentStepName || undefined, { error: reason })
+      return null
+    }
+  }
+
+  async function evaluateOne(item: Omit<PreviewEvalItem, 'id'>): Promise<PreviewEvalResult | null> {
+    const results = await evaluate([{ id: 'item', ...item }])
+    if (!results) return null
+    return results.get('item') || { id: 'item', ok: false, error: 'no result returned' }
+  }
+
+  // render resolves {{placeholders}} with the bot's own template engine. If
+  // the server can't be reached the raw text is shown, with a note saying so.
+  async function render(template: string): Promise<string> {
+    if (!template) return ''
+    if (!template.includes('{{')) return template
+    const result = await evaluateOne({ kind: 'template', template })
+    if (!result) {
+      addMessage('system', "Couldn't render this message's placeholders (the server didn't answer). Showing the raw text.")
+      return template
+    }
+    if (!result.ok) {
+      addMessage('system', `Couldn't render this message's placeholders: ${result.error || 'unknown error'}. Showing the raw text.`)
+      return template
+    }
+    return result.text ?? ''
+  }
+
+  // unreachable pauses the run on a branch node the server could not answer
+  // for. Taking either edge would be a guess; Step forward retries the node.
+  function unreachable(node: ChatNode, what: string): string {
+    addMessage(
+      'system',
+      `Couldn't evaluate this ${what}: the server didn't answer. The preview is paused here; press Step forward to try again.`,
+      { stepName: node.id },
+    )
+    state.status = 'paused'
+    return '__yield__'
   }
 
   // ---- Edge resolution ---------------------------------------------------
@@ -246,9 +341,19 @@ export function useFlowGraphSimulation(
     // Universal pre-step: node.config.set (matches backend applyNodeSetConfig).
     const set = node.config?.set as Record<string, any> | undefined
     if (set && typeof set === 'object') {
-      for (const [k, v] of Object.entries(set)) {
-        const value = typeof v === 'string' ? interpolate(v, state.variables) : v
-        setVariable(k, value)
+      const entries = Object.entries(set).filter(([k]) => k !== '')
+      // set_variable renders against session variables alone, as the runtime
+      // does (execChatSetVariable). All of a node's assignments go in one batch.
+      const items: PreviewEvalItem[] = entries
+        .filter(([, v]) => typeof v === 'string' && v.includes('{{'))
+        .map(([k, v]) => ({ id: `set:${k}`, kind: 'template', template: v as string, scope: 'session' }))
+      const results = await evaluate(items)
+      if (!results && items.length > 0) {
+        addMessage('system', "Couldn't render the variables this step sets (the server didn't answer). Using the raw text.")
+      }
+      for (const [k, v] of entries) {
+        const r = results?.get(`set:${k}`)
+        setVariable(k, r?.ok ? r.text ?? '' : v)
       }
     }
 
@@ -303,51 +408,44 @@ export function useFlowGraphSimulation(
         return 'default'
       }
       case 'crm_condition':
-        // Contact state is not available in a preview, so the branch is not
-        // guessed: saying which way it went would be a claim the simulator
-        // cannot support. The false edge is the backend's own fallback.
-        addMessage(
-          'system',
-          '[crm_condition] not evaluated in preview — following the "does not match" edge'
-        )
-        return 'false'
+        return execCRMCondition(node)
       default:
         addMessage('system', `Unknown node type "${node.type}"`)
         return '__end__'
     }
   }
 
-  function execMessage(node: ChatNode): string {
-    const text = interpolate(stringField(node, 'message', 'text'), state.variables)
+  async function execMessage(node: ChatNode): Promise<string> {
+    const text = await render(stringField(node, 'message', 'text'))
     if (text) {
       addMessage('bot', text, { stepName: node.id })
     }
     return 'default'
   }
 
-  function execButtons(node: ChatNode): string {
-    const body = interpolate(stringField(node, 'body', 'message', 'text') || node.label, state.variables)
+  async function execButtons(node: ChatNode): Promise<string> {
+    const body = await render(stringField(node, 'body', 'message', 'text') || node.label)
     const buttons = (node.config?.buttons as ButtonConfig[] | undefined) || []
     addMessage('bot', body, { stepName: node.id, buttons })
     state.status = 'waiting_input'
     return '__yield__'
   }
 
-  function execEnd(node: ChatNode): string {
-    const text = interpolate(stringField(node, 'message'), state.variables)
+  async function execEnd(node: ChatNode): Promise<string> {
+    const text = await render(stringField(node, 'message'))
     if (text) addMessage('bot', text, { stepName: node.id })
     return '__end__'
   }
 
-  function execPrompt(node: ChatNode): string {
-    const body = interpolate(stringField(node, 'body', 'message', 'text'), state.variables)
+  async function execPrompt(node: ChatNode): Promise<string> {
+    const body = await render(stringField(node, 'body', 'message', 'text'))
     if (body) addMessage('bot', body, { stepName: node.id, inputType: 'text' })
     state.status = 'waiting_input'
     return '__yield__'
   }
 
-  function execTransfer(node: ChatNode): string {
-    const body = interpolate(stringField(node, 'body', 'message', 'text'), state.variables)
+  async function execTransfer(node: ChatNode): Promise<string> {
+    const body = await render(stringField(node, 'body', 'message', 'text'))
     if (body) addMessage('bot', body, { stepName: node.id })
     const teamID = stringField(node, 'team_id') || '_general'
     const label = teamID === '_general' ? 'General Queue' : teamID
@@ -357,30 +455,49 @@ export function useFlowGraphSimulation(
     return '__yield__'
   }
 
-  function execCondition(node: ChatNode): string {
+  async function execCondition(node: ChatNode): Promise<string> {
     const expression = stringField(node, 'expression')
-    if (!expression) return 'false'
-    const result = evalCondition(expression, state.variables)
-    log('condition_eval', node.id, { expression, result })
-    return result ? 'true' : 'false'
+    const result = await evaluateOne({ kind: 'condition', expression })
+    if (!result) return unreachable(node, 'condition')
+    if (!result.ok) {
+      addMessage(
+        'system',
+        `[condition] couldn't evaluate "${expression}": ${result.error || 'unknown error'}. The live bot takes the "false" edge.`,
+        { stepName: node.id },
+      )
+    }
+    const outcome = result.outcome || 'false'
+    log('condition_eval', node.id, { expression, result: outcome === 'true', error: result.error })
+    return outcome
   }
 
-  function execTiming(node: ChatNode): string {
+  async function execTiming(node: ChatNode): Promise<string> {
     const schedule = (node.config?.schedule as any[] | undefined) || []
-    const now = new Date()
-    const dayName = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][now.getDay()]
-    for (const entry of schedule) {
-      if (!entry || typeof entry !== 'object') continue
-      if (String(entry.day).toLowerCase() !== dayName) continue
-      if (!entry.enabled) return 'out_of_hours'
-      const nowMinutes = now.getHours() * 60 + now.getMinutes()
-      const [sh, sm] = String(entry.start_time || '00:00').split(':').map(Number)
-      const [eh, em] = String(entry.end_time || '23:59').split(':').map(Number)
-      const startMin = (sh || 0) * 60 + (sm || 0)
-      const endMin = (eh || 23) * 60 + (em || 59)
-      return nowMinutes >= startMin && nowMinutes < endMin ? 'in_hours' : 'out_of_hours'
+    const result = await evaluateOne({ kind: 'timing', schedule })
+    if (!result) return unreachable(node, 'business-hours check')
+    const outcome = result.outcome || 'out_of_hours'
+    const tz = orgTimezone.value ? ` (now, in ${orgTimezone.value})` : ''
+    addMessage('debug', `[timing] ${outcome === 'in_hours' ? 'open' : 'closed'}${tz}`)
+    return outcome
+  }
+
+  async function execCRMCondition(node: ChatNode): Promise<string> {
+    const item: Omit<PreviewEvalItem, 'id'> = { kind: 'crm_condition' }
+    const segmentId = stringField(node, 'segment_id')
+    if (segmentId) item.segment_id = segmentId
+    if (node.config?.filter && typeof node.config.filter === 'object') item.filter = node.config.filter
+    const result = await evaluateOne(item)
+    if (!result) return unreachable(node, 'CRM condition')
+    if (!result.ok) {
+      addMessage(
+        'system',
+        `[crm_condition] couldn't evaluate: ${result.error || 'unknown error'}. Following the "does not match" edge, as the live bot does.`,
+        { stepName: node.id },
+      )
     }
-    return 'out_of_hours'
+    const outcome = result.outcome || 'false'
+    log('condition_eval', node.id, { crm: true, result: outcome === 'true', error: result.error })
+    return outcome
   }
 
   async function execApiCall(node: ChatNode): Promise<string> {
@@ -410,7 +527,7 @@ export function useFlowGraphSimulation(
       addMessage('debug', `API Response (${result.duration}ms): ${JSON.stringify(result.data)}`)
       const template = stringField(node, 'message_template')
       if (template) {
-        const rendered = interpolate(template, { ...state.variables, ...extracted })
+        const rendered = await render(template)
         if (rendered) addMessage('bot', rendered, { stepName: node.id, isApiMessage: true })
       }
       return 'http:2xx'
@@ -421,8 +538,8 @@ export function useFlowGraphSimulation(
     return 'http:non2xx'
   }
 
-  function execWhatsAppFlow(node: ChatNode): string {
-    const body = interpolate(stringField(node, 'body', 'message', 'text'), state.variables)
+  async function execWhatsAppFlow(node: ChatNode): Promise<string> {
+    const body = await render(stringField(node, 'body', 'message', 'text'))
     if (body) {
       addMessage('bot', body, {
         stepName: node.id,
@@ -588,6 +705,8 @@ export function useFlowGraphSimulation(
     goToStep,
     setVariable,
     apiMocker,
+    previewContactId,
+    orgTimezone,
   }
 }
 
@@ -646,25 +765,4 @@ function stringFromConfig(cfg: Record<string, any>, ...keys: string[]): string {
     if (typeof cfg[k] === 'string' && cfg[k] !== '') return cfg[k]
   }
   return ''
-}
-
-// evalCondition runs the expression in a sandboxed Function call with the
-// session variables bound. Mirrors the backend's expr-lang/expr semantics
-// well enough for the most common operators (==, !=, &&, ||, !, parens).
-// Falls back to false on any compile/runtime error.
-function evalCondition(expression: string, vars: Record<string, any>): boolean {
-  try {
-    // Translate expr-lang keywords to JS equivalents for client-side eval.
-    const js = expression
-      .replace(/\band\b/gi, '&&')
-      .replace(/\bor\b/gi, '||')
-      .replace(/\bnot\b/gi, '!')
-      .replace(/\bcontains\b/gi, '.includes')
-    const keys = Object.keys(vars)
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
-    const fn = new Function(...keys, `try { return !!(${js}); } catch (_) { return false; }`)
-    return !!fn(...keys.map((k) => vars[k]))
-  } catch {
-    return false
-  }
 }

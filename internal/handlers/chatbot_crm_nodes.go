@@ -135,24 +135,12 @@ func (a *App) contactMatchesCRMCondition(node *ChatNode, ctx *chatNodeCtx) (bool
 		return false, fmt.Errorf("crm_condition: build registry: %w", err)
 	}
 
-	viewer := contactquery.Viewer{
-		OrgID: orgID,
-		// A flow is not a person: it sees whatever its condition names, or the
-		// branch taken would depend on who happened to author the flow.
-		CanSeeAllContacts: true,
-		Location:          a.OrgLocation(orgID),
-	}
-
-	query, err := contactquery.Apply(a.DB.Model(&models.Contact{}), registry, viewer, filter)
+	matched, err := contactquery.MatchesContact(context.Background(), a.DB.Model(&models.Contact{}),
+		registry, orgID, ctx.contact.ID, a.OrgLocation(orgID), filter)
 	if err != nil {
-		return false, fmt.Errorf("crm_condition: compile filter: %w", err)
-	}
-
-	var count int64
-	if err := query.Where("contacts.id = ?", ctx.contact.ID).Count(&count).Error; err != nil {
 		return false, fmt.Errorf("crm_condition: evaluate: %w", err)
 	}
-	return count > 0, nil
+	return matched, nil
 }
 
 // crmConditionFilter resolves the node's condition into a filter, loading the

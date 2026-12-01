@@ -216,25 +216,10 @@ func (e *Engine) filterMatches(ctx context.Context, db *gorm.DB, orgID uuid.UUID
 	if err != nil {
 		return false, err
 	}
-
-	viewer := contactquery.Viewer{
-		OrgID: orgID,
-		// A rule is not a person: it sees whatever its conditions name, or an
-		// automation would behave differently depending on who saved it.
-		CanSeeAllContacts: true,
-		Location:          e.location(orgID),
-	}
-
-	query, err := contactquery.Apply(db.WithContext(ctx).Model(&models.Contact{}), registry, viewer, filter)
-	if err != nil {
-		return false, err
-	}
-
-	var count int64
-	if err := query.Where("contacts.id = ?", contactID).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	// db is the run's handle: inside a dry run it is the rolled-back
+	// transaction, so a condition sees what earlier steps would have done.
+	return contactquery.MatchesContact(ctx, db.Model(&models.Contact{}), registry,
+		orgID, contactID, e.location(orgID), filter)
 }
 
 // park records a run waiting at a step.

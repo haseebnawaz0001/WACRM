@@ -164,6 +164,7 @@ var routePermissions = map[string]routeAccess{
 	"DELETE /api/chatbot/flows/{id}":                         needs(models.ResourceFlowsChatbot, models.ActionDelete),    // DeleteChatbotFlow
 	"GET /api/chatbot/flows/{id}":                            needs(models.ResourceFlowsChatbot, models.ActionRead),      // GetChatbotFlow
 	"PUT /api/chatbot/flows/{id}":                            needs(models.ResourceFlowsChatbot, models.ActionWrite),     // UpdateChatbotFlow
+	"POST /api/chatbot/flows/preview/evaluate":               needs(models.ResourceFlowsChatbot, models.ActionWrite),     // PreviewFlowEvaluate
 	"GET /api/chatbot/keywords":                              needs(models.ResourceChatbotKeywords, models.ActionRead),   // ListKeywordRules
 	"POST /api/chatbot/keywords":                             needs(models.ResourceChatbotKeywords, models.ActionWrite),  // CreateKeywordRule
 	"DELETE /api/chatbot/keywords/{id}":                      needs(models.ResourceChatbotKeywords, models.ActionDelete), // DeleteKeywordRule

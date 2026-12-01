@@ -27,7 +27,12 @@ const props = defineProps<{
   state: SimulationState
   steps: FlowStep[]
   canUndo: boolean
+  timezone?: string
 }>()
+
+// Optional sample contact the server fills contact.* from. Conditions and
+// messages are evaluated on the server with the live bot's own engine.
+const contactId = defineModel<string>('contactId', { default: '' })
 
 const emit = defineEmits<{
   start: []
@@ -163,6 +168,20 @@ function handlePlayPause() {
       <div v-if="state.currentStepName" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
         Step {{ (state.currentStepIndex ?? 0) + 1 }}: <span class="font-mono">{{ state.currentStepName }}</span>
       </div>
+
+      <label class="mt-2 block text-[11px] text-gray-500 dark:text-gray-400" for="preview-contact-id">
+        Sample contact ID (optional)
+      </label>
+      <input
+        id="preview-contact-id"
+        v-model="contactId"
+        type="text"
+        placeholder="Fills contact.* and CRM conditions"
+        class="mt-0.5 w-full rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#111b21] px-2 py-1 text-xs font-mono text-gray-700 dark:text-gray-200 placeholder:text-gray-500"
+      >
+      <p v-if="timezone" class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+        Business hours use {{ timezone }}
+      </p>
     </div>
 
     <ScrollArea class="flex-1">
