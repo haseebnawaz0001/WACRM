@@ -49,36 +49,7 @@ import {
 } from 'lucide-vue-next'
 import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel } from '@/lib/utils'
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  phone_id: string
-}
-
-interface Template {
-  id: string
-  whatsapp_account: string
-  meta_template_id: string
-  name: string
-  display_name: string
-  language: string
-  category: string
-  status: string
-  header_type: string
-  header_content: string
-  body_content: string
-  footer_content: string
-  buttons: any[]
-  sample_values: any[]
-  add_security_recommendation: boolean
-  code_expiration_minutes: number
-  created_by_name: string
-  updated_by_name: string
-  created_at: string
-  updated_at: string
-  quality_rating?: string
-}
+import type { WhatsAppAccount, Template } from '@/types'
 
 const route = useRoute()
 const router = useRouter()

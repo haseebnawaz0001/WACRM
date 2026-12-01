@@ -23,17 +23,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Key, Trash2, Save, Copy, AlertTriangle } from 'lucide-vue-next'
 import { IconButton } from '@/components/shared'
-
-interface APIKey {
-  id: string
-  name: string
-  key_prefix: string
-  last_used_at: string | null
-  expires_at: string | null
-  is_active: boolean
-  created_at: string
-  updated_at?: string
-}
+import type { APIKey } from '@/types'
 
 const route = useRoute()
 const router = useRouter()

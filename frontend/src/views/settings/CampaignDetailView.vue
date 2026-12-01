@@ -78,48 +78,7 @@ import {
   ChevronDown,
   Download,
 } from 'lucide-vue-next'
-
-interface Campaign {
-  id: string
-  name: string
-  /** Set when the campaign is aimed at a saved segment (plan 05). */
-  audience_type?: string
-  segment_id?: string | null
-  whatsapp_account?: string
-  template_id?: string
-  template_name?: string
-  header_media_id?: string
-  header_media_filename?: string
-  header_media_mime_type?: string
-  status: string
-  total_recipients: number
-  sent_count: number
-  delivered_count: number
-  read_count: number
-  failed_count: number
-  scheduled_at?: string
-  started_at?: string
-  completed_at?: string
-  created_by_name?: string
-  updated_by_name?: string
-  created_at: string
-  updated_at: string
-}
-
-interface Account {
-  id: string
-  name: string
-}
-
-interface Template {
-  id: string
-  name: string
-  display_name?: string
-  status: string
-  body_content?: string
-  header_type?: string
-  header_content?: string
-}
+import type { Campaign, Template, WhatsAppAccountSummary } from '@/types'
 
 interface Recipient {
   id: string
@@ -144,7 +103,7 @@ const isSaving = ref(false)
 const hasChanges = ref(false)
 const deleteDialogOpen = ref(false)
 
-const accounts = ref<Account[]>([])
+const accounts = ref<WhatsAppAccountSummary[]>([])
 const templates = ref<Template[]>([])
 
 const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
@@ -348,7 +307,7 @@ function getRecipientStatusClass(status: string): string {
 async function loadAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = unwrapResponse<{ accounts?: Account[] } | null>(response)?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccountSummary[] } | null>(response)?.accounts || []
   } catch {
     accounts.value = []
   }

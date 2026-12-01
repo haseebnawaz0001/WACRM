@@ -13,19 +13,10 @@ import { Plus, Trash2, Pencil, Key } from 'lucide-vue-next'
 import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
+import type { APIKey } from '@/types'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-
-interface APIKey {
-  id: string
-  name: string
-  key_prefix: string
-  last_used_at: string | null
-  expires_at: string | null
-  is_active: boolean
-  created_at: string
-}
 
 const isDeleting = ref(false)
 

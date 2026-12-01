@@ -17,34 +17,9 @@ import { Plus, RefreshCw, FileText, Pencil, Trash2, Loader2, MessageSquare, Imag
 import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useListViewState } from '@/composables/useListViewState'
 import { getQualityRatingLabel } from '@/lib/utils'
+import type { WhatsAppAccount, Template } from '@/types'
 
 const { t } = useI18n()
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  phone_id: string
-}
-
-interface Template {
-  id: string
-  whatsapp_account: string
-  meta_template_id: string
-  name: string
-  display_name: string
-  language: string
-  category: string
-  status: string
-  header_type: string
-  header_content: string
-  body_content: string
-  footer_content: string
-  buttons: any[]
-  sample_values: any[]
-  created_at: string
-  updated_at: string
-  quality_rating?: string
-}
 
 const organizationsStore = useOrganizationsStore()
 

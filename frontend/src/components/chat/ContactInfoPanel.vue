@@ -17,28 +17,7 @@ import { useAuthStore } from '@/stores/auth'
 import { contactsService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import type { Contact } from '@/stores/contacts'
-
-interface PanelFieldConfig {
-  key: string
-  label: string
-  order: number
-  display_type?: 'text' | 'badge' | 'tag'
-  color?: 'default' | 'success' | 'warning' | 'error' | 'info'
-}
-
-interface PanelSection {
-  id: string
-  label: string
-  columns: number
-  collapsible: boolean
-  default_collapsed: boolean
-  order: number
-  fields: PanelFieldConfig[]
-}
-
-interface PanelConfig {
-  sections: PanelSection[]
-}
+import type { PanelConfig } from '@/types'
 
 interface SessionData {
   session_id?: string

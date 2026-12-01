@@ -17,6 +17,7 @@ import { Plus, Pencil, Trash2, Workflow, Play, ExternalLink, Loader2, Archive, R
 import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
+import type { WhatsAppAccountSummary } from '@/types'
 
 const { t } = useI18n()
 
@@ -25,8 +26,6 @@ interface WhatsAppFlow {
   category: string; json_version: string; flow_json: Record<string, any>; screens: any[]; preview_url?: string
   has_local_changes: boolean; created_at: string; updated_at: string
 }
-interface Account { id: string; name: string }
-
 const flowCategories = [
   { value: 'SIGN_UP', label: 'Sign Up' }, { value: 'SIGN_IN', label: 'Sign In' }, { value: 'APPOINTMENT_BOOKING', label: 'Appointment Booking' },
   { value: 'LEAD_GENERATION', label: 'Lead Generation' }, { value: 'CONTACT_US', label: 'Contact Us' }, { value: 'CUSTOMER_SUPPORT', label: 'Customer Support' },
@@ -53,7 +52,7 @@ function statusLabel(value?: string) {
   return translated === key ? value : translated
 }
 
-const accounts = ref<Account[]>([])
+const accounts = ref<WhatsAppAccountSummary[]>([])
 const selectedAccount = ref<string>(localStorage.getItem('flows_selected_account') || 'all')
 
 const showCreateDialog = ref(false)
@@ -114,7 +113,7 @@ onMounted(async () => { await fetchAccounts(); await fetchFlows() })
 async function fetchAccounts() {
   try {
     const response = await accountsService.list()
-    accounts.value = unwrapResponse<{ accounts?: Account[] } | null>(response)?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: WhatsAppAccountSummary[] } | null>(response)?.accounts || []
     if (selectedAccount.value !== 'all' && !accounts.value.some(a => a.name === selectedAccount.value)) {
       selectedAccount.value = 'all'; localStorage.setItem('flows_selected_account', 'all')
     }

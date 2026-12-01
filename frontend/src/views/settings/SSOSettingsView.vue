@@ -17,21 +17,9 @@ import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { toast } from 'vue-sonner'
 import { ShieldCheck, Settings2, ExternalLink, Info, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
+import type { SSOProvider } from '@/types'
 
 const { t } = useI18n()
-
-interface SSOProvider {
-  provider: string
-  client_id: string
-  has_secret: boolean
-  is_enabled: boolean
-  allow_auto_create: boolean
-  default_role: string
-  allowed_domains: string
-  auth_url?: string
-  token_url?: string
-  user_info_url?: string
-}
 
 interface ProviderConfig {
   name: string

@@ -25,6 +25,7 @@ import {
   Smartphone,
   Network
 } from 'lucide-vue-next'
+import type { WhatsAppAccount } from '@/types'
 
 declare global {
   interface Window {
@@ -35,21 +36,6 @@ declare global {
 const { t } = useI18n()
 const organizationsStore = useOrganizationsStore()
 const authStore = useAuthStore()
-
-interface WhatsAppAccount {
-  id: string
-  name: string
-  app_id: string
-  phone_id: string
-  business_id: string
-  api_version: string
-  is_default_incoming: boolean
-  is_default_outgoing: boolean
-  status: string
-  has_access_token: boolean
-  has_app_secret: boolean
-  created_at: string
-}
 
 const accounts = ref<WhatsAppAccount[]>([])
 const isLoading = ref(true)
