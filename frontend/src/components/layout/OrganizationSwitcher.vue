@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { organizationsService } from '@/services/api'
 import { toast } from 'vue-sonner'
+import { getErrorMessage } from '@/lib/api-utils'
 import { Building2, Plus, Loader2 } from 'lucide-vue-next'
 
 defineProps<{
@@ -90,8 +91,9 @@ const handleOrgChange = async (value: string | number | bigint | Record<string, 
     await authStore.switchOrg(value)
     organizationsStore.selectOrganization(value)
     window.location.reload()
-  } catch {
-    // If switch fails, don't reload
+  } catch (error) {
+    // Stay on the current org, and say so rather than doing nothing.
+    toast.error(getErrorMessage(error, t('organizations.switchFailed')))
   }
 }
 

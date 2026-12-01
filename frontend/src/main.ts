@@ -5,15 +5,21 @@ import { VueQueryPlugin } from '@tanstack/vue-query'
 import App from './App.vue'
 import router from './router'
 import { i18n } from './i18n'
+import { storeResetPlugin } from './stores/reset'
+import { watchOtherTabs } from './lib/crossTab'
 
 import './assets/fonts.css'
 import './assets/index.css'
 
 const app = createApp(App)
 
-app.use(createPinia())
+const pinia = createPinia()
+pinia.use(storeResetPlugin)
+app.use(pinia)
 app.use(router)
 app.use(VueQueryPlugin)
 app.use(i18n)
 
 app.mount('#app')
+
+watchOtherTabs()

@@ -125,6 +125,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
   }
 
   return {
+    teardown: reset,
     items,
     unread,
     unreadCount,

@@ -94,17 +94,43 @@ async function refreshAccessToken(): Promise<void> {
   }
 }
 
+/**
+ * Endpoints whose 401 must not trigger a token refresh: they create, renew or
+ * end the session themselves. Everything else under /auth/ (ws-token,
+ * switch-org) is an ordinary authenticated call that needs the refresh, or
+ * the live connection stops reconnecting once the access token expires
+ * (review FE-02).
+ */
+const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/register', '/auth/logout']
+
+export function skipsTokenRefresh(url: string | undefined): boolean {
+  if (!url) return false
+  const path = url.split('?')[0].replace(/\/+$/, '')
+  return NO_REFRESH_PATHS.some(p => path === p || path.endsWith(p))
+}
+
+async function onSessionExpired(): Promise<void> {
+  try {
+    // Lazy import: the auth store imports this module.
+    const { useAuthStore } = await import('@/stores/auth')
+    useAuthStore().clearAuth()
+  } catch {
+    localStorage.removeItem('user')
+    localStorage.removeItem('auth_token')
+    localStorage.removeItem('refresh_token')
+    localStorage.removeItem('selected_organization_id')
+  }
+}
+
 // Response interceptor for error handling
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
 
-    // Skip token refresh logic for auth endpoints
-    const isAuthEndpoint = originalRequest?.url?.startsWith('/auth/')
-
-    // Handle 401 errors - try to refresh token (but not for auth endpoints)
-    if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
+    // Handle 401 errors - try to refresh token (but not for the endpoints that
+    // establish or end a session, where a 401 is the real answer)
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !skipsTokenRefresh(originalRequest.url)) {
       originalRequest._retry = true
 
       // If a refresh is already in flight, queue this request to wait for it
@@ -138,9 +164,9 @@ api.interceptors.response.use(
         onRefreshComplete(false)
         isRefreshing = false
 
-        localStorage.removeItem('user')
-        localStorage.removeItem('auth_token')
-        localStorage.removeItem('refresh_token')
+        // clearAuth also drops the org override and every store's data, which
+        // removing `user` alone left behind (review FE-15).
+        await onSessionExpired()
         window.location.href = basePath + '/login'
       }
     }
@@ -200,9 +226,9 @@ export const accountsService = {
 }
 
 export const contactsService = {
-  list: (params?: { search?: string; page?: number; limit?: number; tags?: string }) =>
-    api.get('/contacts', { params }),
-  get: (id: string) => api.get(`/contacts/${id}`),
+  list: (params?: { search?: string; page?: number; limit?: number; tags?: string }, config?: { signal?: AbortSignal }) =>
+    api.get('/contacts', { params, signal: config?.signal }),
+  get: (id: string, config?: { signal?: AbortSignal }) => api.get(`/contacts/${id}`, { signal: config?.signal }),
   create: (data: any) => api.post('/contacts', data),
   update: (id: string, data: any) => api.put(`/contacts/${id}`, data),
   delete: (id: string) => api.delete(`/contacts/${id}`),
@@ -1051,6 +1077,16 @@ export const dataService = {
 }
 
 export const messagesService = {
+  /**
+   * Sends a media message. Goes through the shared client so an expired
+   * access token is refreshed like any other call (review FE-12).
+   */
+  sendMedia: (formData: FormData) =>
+    api.post('/messages/media', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      // Large files on slow connections need longer than the default 30s.
+      timeout: 120000
+    }),
   list: (
     contactId: string,
     params?: {
@@ -1067,8 +1103,9 @@ export const messagesService = {
        * the thing you clicked is two hundred requests away.
        */
       around?: string
-    }
-  ) => api.get(`/contacts/${contactId}/messages`, { params }),
+    },
+    config?: { signal?: AbortSignal }
+  ) => api.get(`/contacts/${contactId}/messages`, { params, signal: config?.signal }),
   send: (
     contactId: string,
     data: {
