@@ -12,6 +12,7 @@
 package crmevents
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,53 @@ func (e Event) About(subjectType string, subjectID uuid.UUID) Event {
 // the causal depth so rules cannot trigger each other indefinitely.
 func (e Event) FromAutomation(ruleID uuid.UUID, depth int) Event {
 	e.Origin = Origin{RuleID: &ruleID, Depth: depth}
+	return e
+}
+
+// originKey is the context key an automation's Origin travels under.
+type originKey struct{}
+
+// WithOrigin returns a context that marks everything published under it as
+// caused by an automation rule (COR-01).
+//
+// This is the one mechanism by which loop protection follows an action into
+// the services it calls. An action runs a service method with this context;
+// the service opens its transaction with db.WithContext(ctx); PublishTx reads
+// the Origin back from that transaction's context and stamps it on every event
+// that does not already carry one. A service therefore needs no Origin
+// parameter, and an event published from anywhere inside a rule's action —
+// a task, a deal, a conversation change, a message — carries the rule's id and
+// depth, so the engine can refuse to react to its own output.
+//
+// A zero Origin (no rule) leaves the context unchanged.
+func WithOrigin(ctx context.Context, o Origin) context.Context {
+	if o.RuleID == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, originKey{}, o)
+}
+
+// OriginFrom returns the Origin a context carries, if any.
+func OriginFrom(ctx context.Context) (Origin, bool) {
+	if ctx == nil {
+		return Origin{}, false
+	}
+	o, ok := ctx.Value(originKey{}).(Origin)
+	return o, ok && o.RuleID != nil
+}
+
+// WithContextOrigin fills the event's Origin from the context when the event
+// does not already name one. An Origin set explicitly on the event wins.
+func (e Event) WithContextOrigin(ctx context.Context) Event {
+	if e.Origin.RuleID != nil {
+		return e
+	}
+	if o, ok := OriginFrom(ctx); ok {
+		e.Origin = o
+	}
 	return e
 }
 

@@ -3875,7 +3875,7 @@
       "couldNot": "Couldn't: {step}",
       "skipped": "Skipped: {step}",
       "nothing": "Nothing would happen.",
-      "nothingChanged": "Nothing was sent or changed.",
+      "nothingChanged": "Nothing was sent or changed. The test is kept in the run history, marked as a test.",
       "again": "Try again",
       "clear": "Clear",
       "skip": {

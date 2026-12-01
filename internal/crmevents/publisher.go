@@ -32,6 +32,12 @@ func PublishTx(tx *gorm.DB, e Event) error {
 	if !IsKnown(e.Type) {
 		return fmt.Errorf("%w: %s", ErrUnknownEventType, e.Type)
 	}
+	// An event published inside an automation's action carries the rule's
+	// Origin from the transaction's context (see WithOrigin), so loop
+	// protection does not depend on every service remembering to pass it.
+	if tx.Statement != nil {
+		e = e.WithContextOrigin(tx.Statement.Context)
+	}
 	if err := tx.Create(e.toRow()).Error; err != nil {
 		return err
 	}

@@ -30,9 +30,15 @@ const (
 	ReclaimAfter = time.Minute
 
 	// MaxDeliveries stops an entry that kills its consumer from being retried
-	// for ever. Three attempts is enough for a transient failure and few
-	// enough to notice a poison message.
-	MaxDeliveries = 3
+	// for ever.
+	//
+	// Engine.Handle now returns rule failures instead of swallowing them, and
+	// an event whose run is still marked running is left pending until that
+	// run finishes or is abandoned (COR-09). With entries reclaimed after
+	// ReclaimAfter, twenty deliveries span about twenty minutes, which outlasts
+	// StaleRunAfter, so an abandoned run is always taken over before the
+	// event is given up on.
+	MaxDeliveries = 20
 )
 
 // Consumer reads the CRM event stream and runs rules against it.

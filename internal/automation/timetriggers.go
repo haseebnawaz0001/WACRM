@@ -18,6 +18,19 @@ import (
 // automation, and the hardest to take back.
 const TimeTriggerBatch = 1000
 
+// timeTriggerPage is how many candidate subjects one query reads, and
+// timeTriggerMaxScan bounds how many one rule may read in one tick.
+//
+// Candidates are read in a stable order (by id, keyset-paginated) and the ones
+// this rule has already run for are dropped before counting against the
+// batch (COR-07). Reading "the first 1000" with no order and no exclusion
+// meant a conversation that had already fired kept being picked every minute
+// until its customer replied, and the subjects behind it were never reached.
+const (
+	timeTriggerPage    = 500
+	timeTriggerMaxScan = 50000
+)
+
 // timeTriggerNamespace makes a time trigger's synthetic event id deterministic.
 // The same rule and subject always produce the same id, so the unique run
 // index turns a repeated tick into a no-op.
@@ -74,30 +87,33 @@ func (e *Engine) timeTriggerEvents(ctx context.Context, rule *models.AutomationR
 			statuses = []string{string(models.ConversationOpen), string(models.ConversationPending)}
 		}
 
-		var rows []models.Conversation
-		err := e.db().WithContext(ctx).
-			Where("organization_id = ? AND status IN ?", rule.OrganizationID, statuses).
-			Where("last_agent_message_at IS NOT NULL AND last_agent_message_at < ?",
-				time.Now().UTC().Add(-after)).
-			// The customer has said nothing since we did. A reply re-arms the
-			// rule by moving last_customer_message_at past ours.
-			Where("last_customer_message_at IS NULL OR last_customer_message_at < last_agent_message_at").
-			Limit(TimeTriggerBatch).Find(&rows).Error
-		if err != nil {
-			return nil, err
-		}
-
-		out := make([]crmevents.Event, 0, len(rows))
-		for _, row := range rows {
-			// The subject is the waiting period, not the conversation: a new
-			// agent message starts a new period and the rule may fire again.
-			subject := fmt.Sprintf("%s:%d", row.ID, row.LastAgentMessageAt.UTC().Unix())
-			out = append(out, e.syntheticEvent(rule, row.ContactID, subject, map[string]any{
-				"conversation_id": row.ID.String(),
-				"status":          string(row.Status),
-			}))
-		}
-		return out, nil
+		cutoff := time.Now().UTC().Add(-after)
+		return e.pagedEvents(ctx, rule, func(last uuid.UUID) ([]crmevents.Event, uuid.UUID, int, error) {
+			var rows []models.Conversation
+			err := e.db().WithContext(ctx).
+				Where("organization_id = ? AND status IN ?", rule.OrganizationID, statuses).
+				Where("last_agent_message_at IS NOT NULL AND last_agent_message_at < ?", cutoff).
+				// The customer has said nothing since we did. A reply re-arms
+				// the rule by moving last_customer_message_at past ours.
+				Where("last_customer_message_at IS NULL OR last_customer_message_at < last_agent_message_at").
+				Where("id > ?", last).Order("id").
+				Limit(timeTriggerPage).Find(&rows).Error
+			if err != nil || len(rows) == 0 {
+				return nil, last, 0, err
+			}
+			out := make([]crmevents.Event, 0, len(rows))
+			for _, row := range rows {
+				// The subject is the waiting period, not the conversation: a
+				// new agent message starts a new period and the rule may fire
+				// again.
+				subject := fmt.Sprintf("%s:%d", row.ID, row.LastAgentMessageAt.UTC().Unix())
+				out = append(out, e.syntheticEvent(rule, row.ContactID, subject, map[string]any{
+					"conversation_id": row.ID.String(),
+					"status":          string(row.Status),
+				}))
+			}
+			return out, rows[len(rows)-1].ID, len(rows), nil
+		})
 
 	case TriggerNoAgentReply:
 		after, ok := cfg.Duration("after")
@@ -105,27 +121,30 @@ func (e *Engine) timeTriggerEvents(ctx context.Context, rule *models.AutomationR
 			return nil, nil
 		}
 
-		var rows []models.Conversation
-		err := e.db().WithContext(ctx).
-			Where("organization_id = ? AND status <> ?", rule.OrganizationID, models.ConversationResolved).
-			// Bot-handled conversations are excluded: nobody is late when the
-			// chatbot is mid-answer.
-			Where("handling <> ?", models.HandlingBot).
-			Where("waiting_since IS NOT NULL AND waiting_since < ?", time.Now().UTC().Add(-after)).
-			Limit(TimeTriggerBatch).Find(&rows).Error
-		if err != nil {
-			return nil, err
-		}
-
-		out := make([]crmevents.Event, 0, len(rows))
-		for _, row := range rows {
-			subject := fmt.Sprintf("%s:%d", row.ID, row.WaitingSince.UTC().Unix())
-			out = append(out, e.syntheticEvent(rule, row.ContactID, subject, map[string]any{
-				"conversation_id": row.ID.String(),
-				"waiting_since":   row.WaitingSince.UTC(),
-			}))
-		}
-		return out, nil
+		cutoff := time.Now().UTC().Add(-after)
+		return e.pagedEvents(ctx, rule, func(last uuid.UUID) ([]crmevents.Event, uuid.UUID, int, error) {
+			var rows []models.Conversation
+			err := e.db().WithContext(ctx).
+				Where("organization_id = ? AND status <> ?", rule.OrganizationID, models.ConversationResolved).
+				// Bot-handled conversations are excluded: nobody is late when
+				// the chatbot is mid-answer.
+				Where("handling <> ?", models.HandlingBot).
+				Where("waiting_since IS NOT NULL AND waiting_since < ?", cutoff).
+				Where("id > ?", last).Order("id").
+				Limit(timeTriggerPage).Find(&rows).Error
+			if err != nil || len(rows) == 0 {
+				return nil, last, 0, err
+			}
+			out := make([]crmevents.Event, 0, len(rows))
+			for _, row := range rows {
+				subject := fmt.Sprintf("%s:%d", row.ID, row.WaitingSince.UTC().Unix())
+				out = append(out, e.syntheticEvent(rule, row.ContactID, subject, map[string]any{
+					"conversation_id": row.ID.String(),
+					"waiting_since":   row.WaitingSince.UTC(),
+				}))
+			}
+			return out, rows[len(rows)-1].ID, len(rows), nil
+		})
 
 	case TriggerDateField:
 		return e.dateFieldEvents(ctx, rule, cfg)
@@ -156,22 +175,6 @@ func (e *Engine) dateFieldEvents(ctx context.Context, rule *models.AutomationRul
 	// days from today.
 	target := now.AddDate(0, 0, -offset).Format("2006-01-02")
 
-	type row struct {
-		ContactID uuid.UUID
-		ValueDate time.Time
-	}
-	var rows []row
-	err := e.db().WithContext(ctx).Table("custom_field_values AS cfv").
-		Select("cfv.entity_id AS contact_id, cfv.value_date").
-		Joins("JOIN custom_field_definitions d ON d.id = cfv.field_id").
-		Where("cfv.entity_type = 'contact' AND d.organization_id = ? AND d.key = ?",
-			rule.OrganizationID, field).
-		Where("cfv.value_date IS NOT NULL AND to_char(cfv.value_date, 'YYYY-MM-DD') = ?", target).
-		Limit(TimeTriggerBatch).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-
 	// The subject names the contact. It used to be only field, date and
 	// offset, and the event id is derived from rule and subject — so every
 	// contact sharing a date shared one id, the unique run index let the first
@@ -189,16 +192,95 @@ func (e *Engine) dateFieldEvents(ctx context.Context, rule *models.AutomationRul
 		return nil, err
 	}
 
-	out := make([]crmevents.Event, 0, len(rows))
-	for _, r := range rows {
-		if containsID(alreadyRan, r.ContactID) {
-			continue
+	type row struct {
+		ContactID uuid.UUID
+		ValueDate time.Time
+	}
+	return e.pagedEvents(ctx, rule, func(last uuid.UUID) ([]crmevents.Event, uuid.UUID, int, error) {
+		var rows []row
+		err := e.db().WithContext(ctx).Table("custom_field_values AS cfv").
+			Select("cfv.entity_id AS contact_id, cfv.value_date").
+			Joins("JOIN custom_field_definitions d ON d.id = cfv.field_id").
+			Where("cfv.entity_type = 'contact' AND d.organization_id = ? AND d.key = ?",
+				rule.OrganizationID, field).
+			Where("cfv.value_date IS NOT NULL AND to_char(cfv.value_date, 'YYYY-MM-DD') = ?", target).
+			Where("cfv.entity_id > ?", last).Order("cfv.entity_id").
+			Limit(timeTriggerPage).Scan(&rows).Error
+		if err != nil || len(rows) == 0 {
+			return nil, last, 0, err
 		}
-		subject := fmt.Sprintf("%s:%s:%s:%d", r.ContactID, field, r.ValueDate.Format("2006-01-02"), offset)
-		out = append(out, e.syntheticEvent(rule, r.ContactID, subject, map[string]any{
-			"field": field,
-			"date":  r.ValueDate.Format("2006-01-02"),
-		}))
+		out := make([]crmevents.Event, 0, len(rows))
+		for _, r := range rows {
+			if containsID(alreadyRan, r.ContactID) {
+				continue
+			}
+			subject := fmt.Sprintf("%s:%s:%s:%d", r.ContactID, field, r.ValueDate.Format("2006-01-02"), offset)
+			out = append(out, e.syntheticEvent(rule, r.ContactID, subject, map[string]any{
+				"field": field,
+				"date":  r.ValueDate.Format("2006-01-02"),
+			}))
+		}
+		return out, rows[len(rows)-1].ContactID, len(rows), nil
+	})
+}
+
+// pagedEvents reads a time trigger's candidates page by page, drops the ones
+// this rule has already run for, and stops once it has a batch of new ones,
+// has read everything, or has read timeTriggerMaxScan candidates.
+func (e *Engine) pagedEvents(ctx context.Context, rule *models.AutomationRule,
+	page func(last uuid.UUID) ([]crmevents.Event, uuid.UUID, int, error)) ([]crmevents.Event, error) {
+	out := make([]crmevents.Event, 0)
+	last := uuid.Nil
+	for scanned := 0; scanned < timeTriggerMaxScan && len(out) < TimeTriggerBatch; {
+		events, next, n, err := page(last)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			break
+		}
+		scanned += n
+		last = next
+
+		fresh, err := e.unhandled(ctx, rule, events)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fresh...)
+		if n < timeTriggerPage {
+			break
+		}
+	}
+	if len(out) > TimeTriggerBatch {
+		out = out[:TimeTriggerBatch]
+	}
+	return out, nil
+}
+
+// unhandled drops the events this rule already has a run for. Their ids are
+// deterministic, so a run row for the id means the subject has been handled.
+func (e *Engine) unhandled(ctx context.Context, rule *models.AutomationRule, events []crmevents.Event) ([]crmevents.Event, error) {
+	if len(events) == 0 {
+		return events, nil
+	}
+	ids := make([]uuid.UUID, 0, len(events))
+	for _, ev := range events {
+		ids = append(ids, ev.ID)
+	}
+	var handled []uuid.UUID
+	if err := e.db().WithContext(ctx).Model(&models.AutomationRun{}).
+		Where("rule_id = ? AND event_id IN ?", rule.ID, ids).
+		Pluck("event_id", &handled).Error; err != nil {
+		return nil, err
+	}
+	if len(handled) == 0 {
+		return events, nil
+	}
+	out := make([]crmevents.Event, 0, len(events))
+	for _, ev := range events {
+		if !containsID(handled, ev.ID) {
+			out = append(out, ev)
+		}
 	}
 	return out, nil
 }

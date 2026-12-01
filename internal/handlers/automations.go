@@ -515,6 +515,10 @@ func (a *App) AutomationCatalog(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{
 		"triggers": automation.Triggers(),
 		"actions":  automation.Actions(),
+		// Each action's settings — which are required, when, and which
+		// choices they take — so the builder reads them from the engine
+		// rather than restating them (DUP-18).
+		"action_fields": crmactions.Schemas(),
 		// Flow control: a question that splits the path, and a pause.
 		"steps": automation.FlowSteps(),
 		"limits": map[string]any{

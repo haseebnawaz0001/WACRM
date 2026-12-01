@@ -31,9 +31,10 @@ func TestAvailableWebhookEventsCoverTheCatalog(t *testing.T) {
 // event identifiers to an administrator.
 func TestWebhookEventLabelsAreComplete(t *testing.T) {
 	for _, t2 := range crmevents.WebhookEventTypes() {
-		meta, ok := webhookEventLabels[t2]
-		assert.True(t, ok, "%s has no label", t2)
-		assert.NotEmpty(t, meta.Description, "%s has no description", t2)
+		spec, ok := crmevents.Lookup(t2)
+		require.True(t, ok)
+		assert.NotEmpty(t, spec.Label, "%s has no label", t2)
+		assert.NotEmpty(t, spec.Description, "%s has no description", t2)
 	}
 }
 

@@ -385,9 +385,30 @@ func (s *Service) publish(tx *gorm.DB, task *models.Task, eventType string, acto
 		"owner_id": task.OwnerID.String(),
 		"due_at":   task.DueAt.UTC(),
 		"status":   task.Status,
+		// The task-type filter on task triggers reads this; without it a
+		// rule narrowed to "callbacks" never fired (COR-06).
+		"type_key": TypeKey(tx, task),
 	}).ForContact(task.ContactID).About(crmevents.SubjectTask, task.ID)
 
 	return crmevents.PublishTx(tx, event)
+}
+
+// TypeKey returns the key of a task's type, for event payloads. It uses the
+// preloaded type when there is one and reads it otherwise; a type that cannot
+// be found yields "".
+func TypeKey(db *gorm.DB, task *models.Task) string {
+	if task.Type != nil && task.Type.ID == task.TypeID {
+		return task.Type.Key
+	}
+	if task.TypeID == uuid.Nil {
+		return ""
+	}
+	var keys []string
+	if err := db.Model(&models.TaskType{}).Where("id = ?", task.TypeID).
+		Limit(1).Pluck("key", &keys).Error; err != nil || len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
 }
 
 func actorFor(userID *uuid.UUID) crmevents.Actor {
