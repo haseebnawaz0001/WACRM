@@ -260,6 +260,36 @@ export const navigationSections: NavSection[] = [
   }
 ]
 
+/**
+ * Where to send someone who may not open the page they asked for: the first
+ * sidebar destination they can use, in sidebar order (review FED-06).
+ *
+ * Derived from `navigationSections` so it cannot drift from the menu; the
+ * router used to keep its own copy, which had already lost the audit log.
+ */
+export function firstAccessiblePath(
+  can: (permission: string) => boolean,
+  moduleEnabled: (module: string) => boolean = () => true
+): string {
+  const visit = (item: NavItem): string | null => {
+    if (item.module && !moduleEnabled(item.module)) return null
+    if (!item.permission || can(item.permission)) return item.path
+    for (const child of item.children ?? []) {
+      const found = visit(child)
+      if (found) return found
+    }
+    return null
+  }
+  for (const section of navigationSections) {
+    for (const item of section.items) {
+      const found = visit(item)
+      if (found) return found
+    }
+  }
+  // Profile is always reachable.
+  return '/profile'
+}
+
 // Flat list for backward compatibility (used by AppLayout computed)
 export const navigationItems: NavItem[] = navigationSections.flatMap(s => s.items)
 

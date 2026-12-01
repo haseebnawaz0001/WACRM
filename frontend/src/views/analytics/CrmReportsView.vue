@@ -24,6 +24,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PageHeader, ErrorState } from '@/components/shared'
 import {
   reportsService,
+  pipelinesService,
+  type Pipeline,
   type ContactsBySourceReport, type LifecycleFunnelReport,
   type PipelineFunnelReport, type PipelineForecastReport,
   type AgentPerformanceReport, type TaskAgentRow,
@@ -50,6 +52,12 @@ const campaigns = ref<CampaignRepliesReport | null>(null)
 const isLoading = ref(true)
 const fetchError = ref(false)
 const pipelineAvailable = ref(false)
+/**
+ * The currency of the pipeline the deal reports describe (the default one,
+ * which is what the server reports on). Hard-coding USD showed "$" totals to
+ * orgs that sell in PKR or EUR (review FE-11).
+ */
+const pipelineCurrency = ref('USD')
 
 const canExport = computed(() => authStore.hasPermission('reports', 'export'))
 const canSeeDeals = computed(() => authStore.hasPermission('deals', 'read'))
@@ -90,7 +98,8 @@ async function load() {
   try {
     const [funnelResult, forecastResult] = await Promise.all([
       reportsService.pipelineFunnel(range.value),
-      reportsService.pipelineForecast({ ...range.value, months: 6 })
+      reportsService.pipelineForecast({ ...range.value, months: 6 }),
+      loadPipelineCurrency()
     ])
     pipeline.value = unwrapResponse<PipelineFunnelReport>(funnelResult)
     forecast.value = unwrapResponse<PipelineForecastReport>(forecastResult)
@@ -102,6 +111,16 @@ async function load() {
 }
 
 watch([from, to], load)
+
+async function loadPipelineCurrency() {
+  try {
+    const pipelines = unwrapListResponse<Pipeline>(await pipelinesService.list(), 'pipelines')
+    const reported = pipelines.find(p => p.is_default && !p.archived_at) ?? pipelines.find(p => !p.archived_at)
+    if (reported?.currency) pipelineCurrency.value = reported.currency
+  } catch {
+    // The figures are still right without the symbol; keep the fallback.
+  }
+}
 
 function download(key: string) {
   window.open(reportsService.exportUrl(key, range.value), '_blank')
@@ -125,9 +144,16 @@ function percent(value: number): string {
 }
 
 function money(value: number): string {
-  return new Intl.NumberFormat(locale.value, {
-    style: 'currency', currency: 'USD', maximumFractionDigits: 0
-  }).format(value)
+  // Intl throws on an unknown currency code; one bad value must not take the
+  // whole report down, so fall back to a plain number with the code after it.
+  try {
+    return new Intl.NumberFormat(locale.value, {
+      style: 'currency', currency: pipelineCurrency.value, maximumFractionDigits: 0
+    }).format(value)
+  } catch {
+    const plain = new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(value)
+    return pipelineCurrency.value ? `${plain} ${pipelineCurrency.value}` : plain
+  }
 }
 
 /** A bar's width as a share of the biggest value in its list. */

@@ -91,13 +91,6 @@ export const useTransfersStore = defineStore('transfers', () => {
     transfers.value.filter(t => t.status === 'active')
   )
 
-  const myTransfers = computed(() => {
-    const userId = localStorage.getItem('user_id')
-    return transfers.value.filter(t =>
-      t.status === 'active' && t.agent_id === userId
-    )
-  })
-
   const unassignedCount = computed(() =>
     transfers.value.filter(t => t.status === 'active' && !t.agent_id).length
   )
@@ -273,7 +266,6 @@ export const useTransfersStore = defineStore('transfers', () => {
     isLoading,
     lastSyncedAt,
     activeTransfers,
-    myTransfers,
     unassignedCount,
     // Pagination
     totalCount,
