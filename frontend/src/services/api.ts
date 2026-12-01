@@ -1545,13 +1545,15 @@ export interface WidgetMeasure {
   views: Array<'number' | 'trend' | 'bar' | 'pie' | 'table' | 'leaderboard' | 'funnel'>
   person?: string
   dims: MeasureDim[]
+  /** The measure can be narrowed by a segment-style contact filter. */
+  contacts?: boolean
 }
 
 /** What the builder sends for a widget built on a measure. */
 export interface MeasureWidgetPayload {
   name: string
   description?: string
-  config: { measure: string; view: string }
+  config: { measure: string; view: string; contact_filter?: FilterNode }
   group_by_field?: string
   filters?: Array<{ field: string; operator: string; value: string }>
   is_shared?: boolean

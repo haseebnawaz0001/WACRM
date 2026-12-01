@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
 )
@@ -25,6 +26,12 @@ type BoardFilter struct {
 	CloseFrom *time.Time
 	CloseTo   *time.Time
 	Search    string
+	// Contacts narrows the board to deals whose contact matches a segment-
+	// style filter — tags, custom fields, lifecycle stage. It is compiled by
+	// contactquery.MatchingContacts over deals.contact_id, so the board and
+	// segments share one contact filter language (review DUP-09). Deal fields
+	// keep their own filters above.
+	Contacts contactquery.Compiled
 	// Status defaults to open. "all" includes won and lost.
 	Status string
 	Limit  int
@@ -147,6 +154,9 @@ func (s *Service) filtered(ctx context.Context, orgID, pipelineID uuid.UUID, f B
 	}
 	if search := strings.TrimSpace(f.Search); search != "" {
 		q = q.Where("deals.title ILIKE ?", "%"+search+"%")
+	}
+	if f.Contacts.SQL != "" {
+		q = q.Where(f.Contacts.SQL, f.Contacts.Args...)
 	}
 	if f.Scope != nil {
 		q = f.Scope(q)

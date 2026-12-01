@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
@@ -55,20 +56,20 @@ func TestEveryMeasureRunsAgainstTheSchema(t *testing.T) {
 			continue
 		}
 		t.Run(m.Key, func(t *testing.T) {
-			_, err := app.measureValue(org.ID, viewer.ID, m, nil, &start, &end)
+			_, err := app.measureValue(org.ID, viewer.ID, m, nil, contactquery.Compiled{}, &start, &end)
 			require.NoError(t, err, "value")
 
 			if m.When != "" {
-				_, err := app.measureTrend(org.ID, viewer.ID, m, nil, start, end)
+				_, err := app.measureTrend(org.ID, viewer.ID, m, nil, contactquery.Compiled{}, start, end)
 				require.NoError(t, err, "trend")
 			}
 
 			for _, d := range m.Dims {
 				d := d
-				_, err := app.measureSplit(org.ID, viewer.ID, m, &d, nil, &start, &end, false)
+				_, err := app.measureSplit(org.ID, viewer.ID, m, &d, nil, contactquery.Compiled{}, &start, &end, false)
 				require.NoError(t, err, "split by %s", d.Key)
 				if d.Kind == dimUser {
-					_, err := app.measureSplit(org.ID, viewer.ID, m, &d, nil, &start, &end, true)
+					_, err := app.measureSplit(org.ID, viewer.ID, m, &d, nil, contactquery.Compiled{}, &start, &end, true)
 					require.NoError(t, err, "rank by %s", d.Key)
 				}
 				if d.Kind == dimText {
@@ -76,7 +77,7 @@ func TestEveryMeasureRunsAgainstTheSchema(t *testing.T) {
 				}
 				for _, op := range []string{"equals", "not_equals"} {
 					filters := []FilterInput{{Field: d.Key, Operator: op, Value: sampleValue(d)}}
-					_, err := app.measureValue(org.ID, viewer.ID, m, filters, &start, &end)
+					_, err := app.measureValue(org.ID, viewer.ID, m, filters, contactquery.Compiled{}, &start, &end)
 					require.NoError(t, err, "filter %s %s", d.Key, op)
 				}
 			}
@@ -208,7 +209,7 @@ func TestMeasureValues(t *testing.T) {
 
 	value := func(key string, filters ...FilterInput) float64 {
 		t.Helper()
-		v, err := app.measureValue(org.ID, me.ID, measuresByKey[key], filters, &start, &end)
+		v, err := app.measureValue(org.ID, me.ID, measuresByKey[key], filters, contactquery.Compiled{}, &start, &end)
 		require.NoError(t, err)
 		return v
 	}
@@ -224,7 +225,7 @@ func TestMeasureValues(t *testing.T) {
 
 	// A count of right now ignores the date range.
 	old, oldEnd := now.AddDate(-1, 0, 0), now.AddDate(-1, 0, 1)
-	waiting, err := app.measureValue(org.ID, me.ID, measuresByKey["conversations_waiting"], nil, &old, &oldEnd)
+	waiting, err := app.measureValue(org.ID, me.ID, measuresByKey["conversations_waiting"], nil, contactquery.Compiled{}, &old, &oldEnd)
 	require.NoError(t, err)
 	assert.Equal(t, 2.0, waiting)
 
@@ -263,7 +264,7 @@ func TestMeasureValues(t *testing.T) {
 	assert.Equal(t, "EUR", app.measureCurrency(org.ID), "money is counted in the board's currency")
 
 	m := measuresByKey["deals_won_value"]
-	points, err := app.measureSplit(org.ID, me.ID, m, m.Dim("owner"), nil, &start, &end, true)
+	points, err := app.measureSplit(org.ID, me.ID, m, m.Dim("owner"), nil, contactquery.Compiled{}, &start, &end, true)
 	require.NoError(t, err)
 	require.Len(t, points, 2)
 	assert.Equal(t, other.FullName, points[0].Label, "a leaderboard names people and ranks them")
@@ -280,7 +281,7 @@ func TestMeasureTrendFillsQuietDays(t *testing.T) {
 	end := time.Now()
 	start := end.AddDate(0, 0, -6)
 
-	points, err := app.measureTrend(org.ID, viewer.ID, measuresByKey["contacts_new"], nil, start, end)
+	points, err := app.measureTrend(org.ID, viewer.ID, measuresByKey["contacts_new"], nil, contactquery.Compiled{}, start, end)
 	require.NoError(t, err)
 	assert.Len(t, points, 7)
 

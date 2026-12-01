@@ -35,8 +35,10 @@ import {
   Loader2, AlertTriangle, History, Check
 } from 'lucide-vue-next'
 import {
-  widgetsService, type DashboardWidget, type MeasureDim, type WidgetData, type WidgetMeasure
+  widgetsService, contactsService,
+  type DashboardWidget, type MeasureDim, type WidgetData, type WidgetMeasure, type FilterNode, type FilterFieldInfo
 } from '@/services/api'
+import { FilterBuilder } from '@/components/shared'
 import { navigationShortcuts } from '@/components/layout/navigation'
 import { useAppToast } from '@/composables/useAppToast'
 import WidgetBody from './WidgetBody.vue'
@@ -95,6 +97,8 @@ const measureKey = ref('')
 const view = ref('')
 const split = ref('')
 const conditions = ref<Array<{ field: string; operator: 'equals' | 'not_equals'; value: string }>>([])
+/** Contacts who match: the filter segments use, over the measure's contacts. */
+const contactFilter = ref<FilterNode>(emptyContactFilter())
 const shortcuts = ref<string[]>([])
 const name = ref('')
 const nameEdited = ref(false)
@@ -112,6 +116,7 @@ function reset() {
   view.value = ''
   split.value = ''
   conditions.value = []
+  contactFilter.value = emptyContactFilter()
   shortcuts.value = []
   name.value = ''
   nameEdited.value = false
@@ -149,6 +154,8 @@ function loadWidget(w: DashboardWidget | null) {
     operator: f.operator === 'not_equals' ? 'not_equals' : 'equals',
     value: f.value
   }))
+  const saved = w.config?.contact_filter as FilterNode | undefined
+  if (saved) contactFilter.value = saved.rules ? saved : { op: 'and', rules: [saved] }
 }
 
 /** Starts over from the first question, keeping the name a widget had. */
@@ -187,6 +194,7 @@ function chooseMeasure(m: WidgetMeasure) {
   // A condition on something the new measure cannot be narrowed by would be
   // refused on save; it goes rather than lingering unexplained.
   conditions.value = conditions.value.filter(c => m.dims.some(d => d.key === c.field && d.filter))
+  if (!m.contacts) contactFilter.value = emptyContactFilter()
 }
 
 function chooseLinks() {
@@ -257,6 +265,31 @@ function optionsFor(field: string): Array<{ value: string; label: string }> {
 
 const completeConditions = computed(() => conditions.value.filter(c => c.field && c.value))
 
+function emptyContactFilter(): FilterNode {
+  return { op: 'and', rules: [] }
+}
+
+const canFilterContacts = computed(() => !!measure.value?.contacts)
+const hasContactFilter = computed(() => !!contactFilter.value.rules?.length)
+
+// The fields a contact filter can name come from the same registry segments
+// use, custom fields and lifecycle stage included. Loaded once, when needed.
+const contactFields = ref<FilterFieldInfo[]>([])
+let contactFieldsLoaded = false
+async function loadContactFields() {
+  if (contactFieldsLoaded) return
+  contactFieldsLoaded = true
+  try {
+    const res = await contactsService.filterFields()
+    const data = ((res.data as any).data ?? res.data) as { fields?: FilterFieldInfo[] }
+    contactFields.value = data.fields || []
+  } catch {
+    contactFieldsLoaded = false
+    contactFields.value = []
+  }
+}
+watch(canFilterContacts, can => { if (can) loadContactFields() }, { immediate: true })
+
 // --- The name ---
 
 const autoName = computed(() => {
@@ -290,7 +323,11 @@ const previewError = ref(false)
 const payload = computed(() => ({
   name: name.value.trim() || autoName.value,
   description: measure.value ? measureDescription(measure.value.key) : '',
-  config: { measure: measureKey.value, view: view.value },
+  config: {
+    measure: measureKey.value,
+    view: view.value,
+    ...(canFilterContacts.value && hasContactFilter.value ? { contact_filter: contactFilter.value } : {})
+  },
   group_by_field: needsSplit.value ? split.value : '',
   filters: completeConditions.value,
   is_shared: isShared.value
@@ -318,7 +355,7 @@ const refreshPreview = useDebounceFn(async () => {
 }, 300)
 
 watch(
-  () => [props.open, measureKey.value, view.value, split.value, JSON.stringify(completeConditions.value), props.range.from, props.range.to],
+  () => [props.open, measureKey.value, view.value, split.value, JSON.stringify(completeConditions.value), JSON.stringify(contactFilter.value), props.range.from, props.range.to],
   () => {
     if (canPreview.value) {
       previewLoading.value = true
@@ -649,7 +686,7 @@ watch(() => props.open, open => {
             </div>
 
             <!-- 3. Only include… -->
-            <section v-if="mode === 'measure' && filterDims.length" class="mt-7">
+            <section v-if="mode === 'measure' && (filterDims.length || canFilterContacts)" class="mt-7">
               <h3 class="flex items-center gap-2 text-sm font-semibold text-white light:text-gray-900">
                 <span class="flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.08] text-[11px] tabular-nums light:bg-gray-100">3</span>
                 {{ t('dashboard.builder.stepOnly') }}
@@ -685,9 +722,17 @@ watch(() => props.open, open => {
                   </Button>
                 </div>
               </div>
-              <Button variant="outline" size="sm" class="mt-2" @click="addCondition">
+              <Button v-if="filterDims.length" variant="outline" size="sm" class="mt-2" @click="addCondition">
                 <Plus class="mr-1.5 h-4 w-4" />{{ t('dashboard.builder.addCondition') }}
               </Button>
+
+              <div v-if="canFilterContacts" class="mt-5">
+                <p class="text-xs font-medium text-white/70 light:text-gray-700">{{ t('dashboard.builder.contactsMatching') }}</p>
+                <p class="mt-1 text-xs text-muted-foreground">{{ t('dashboard.builder.contactsHint') }}</p>
+                <div class="mt-2">
+                  <FilterBuilder v-model="contactFilter" :fields="contactFields" />
+                </div>
+              </div>
             </section>
 
             <!-- Name and sharing -->

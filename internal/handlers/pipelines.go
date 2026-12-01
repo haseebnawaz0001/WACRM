@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/deals"
 	"github.com/shridarpatil/whatomate/internal/entityrefs"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -332,7 +333,12 @@ func (a *App) DeleteStage(r *fastglue.Request) error {
 }
 
 // boardFilterFrom reads the shared board filters off the query string.
-func (a *App) boardFilterFrom(r *fastglue.Request, orgID, userID uuid.UUID) deals.BoardFilter {
+//
+// contact_filter is a JSON contactquery filter, the one segments use, so the
+// board can show "deals for contacts tagged VIP in the Lead stage". An
+// unreadable or invalid one is an error rather than ignored: a board that
+// silently drops a filter shows more than the user asked for.
+func (a *App) boardFilterFrom(r *fastglue.Request, orgID, userID uuid.UUID) (deals.BoardFilter, error) {
 	args := r.RequestCtx.QueryArgs()
 	f := deals.BoardFilter{
 		Status:    strings.ToLower(string(args.Peek("status"))),
@@ -351,7 +357,16 @@ func (a *App) boardFilterFrom(r *fastglue.Request, orgID, userID uuid.UUID) deal
 	if n, ok := optionalIntArg(args, "limit"); ok {
 		f.Limit = n
 	}
-	return f
+	if raw := args.Peek("contact_filter"); len(raw) > 0 {
+		filter, err := contactquery.ParseFilter(raw)
+		if err != nil {
+			return f, err
+		}
+		if f.Contacts, err = a.relatedContactFilter(orgID, userID, "deals.contact_id", filter); err != nil {
+			return f, err
+		}
+	}
+	return f, nil
 }
 
 // BoardColumnResponse is one column as the board draws it.
@@ -375,8 +390,11 @@ func (a *App) Board(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid pipeline id", nil, "")
 	}
 
-	pipeline, columns, err := a.Deals().Board(context.Background(), orgID, pipelineID,
-		a.boardFilterFrom(r, orgID, userID))
+	filter, err := a.boardFilterFrom(r, orgID, userID)
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact filter: "+err.Error(), nil, "")
+	}
+	pipeline, columns, err := a.Deals().Board(context.Background(), orgID, pipelineID, filter)
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
@@ -424,8 +442,11 @@ func (a *App) StageDeals(r *fastglue.Request) error {
 	}
 
 	cursor := string(r.RequestCtx.QueryArgs().Peek("cursor"))
-	cards, more, err := a.Deals().StageDeals(context.Background(), orgID, pipelineID, stageID, cursor,
-		a.boardFilterFrom(r, orgID, userID))
+	filter, err := a.boardFilterFrom(r, orgID, userID)
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid contact filter: "+err.Error(), nil, "")
+	}
+	cards, more, err := a.Deals().StageDeals(context.Background(), orgID, pipelineID, stageID, cursor, filter)
 	if err != nil {
 		a.Log.Error("Failed to load stage deals", "error", err, "stage_id", stageID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load deals", nil, "")

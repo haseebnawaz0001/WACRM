@@ -1,12 +1,15 @@
 package handlers
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -106,6 +109,21 @@ func (m *widgetMeasure) Views() []string {
 		views = append(views, "leaderboard")
 	}
 	return views
+}
+
+// ContactColumn is the column naming each row's contact, which a widget's
+// contact filter narrows on; "" when the measure has none (a funnel).
+//
+// Every table a measure reads references a contact, so this is derived
+// rather than declared per measure: the contacts table is its own contact.
+func (m *widgetMeasure) ContactColumn() string {
+	if m.Table == "" || m.Funnel != "" {
+		return ""
+	}
+	if m.Table == "contacts" {
+		return m.Alias + ".id"
+	}
+	return m.Alias + ".contact_id"
 }
 
 // Dim looks up a dimension by key.
@@ -399,12 +417,23 @@ func normalizeMeasureWidget(req *WidgetRequest) string {
 	}
 	req.Filters = filters
 
+	contactFilter, err := widgetContactFilterOf(req.Config)
+	if err != nil {
+		return "The contact filter could not be read"
+	}
+
 	if req.Color == "" {
 		req.Color = areaColor[m.Area]
 	}
 	config := map[string]any{"measure": m.Key, "view": view}
 	if m.Funnel != "" {
 		config["funnel"] = m.Funnel
+	}
+	if !contactFilter.IsEmpty() {
+		if m.ContactColumn() == "" {
+			return "This measure cannot be narrowed by contact"
+		}
+		config[widgetContactFilterKey] = contactFilterToConfig(contactFilter)
 	}
 	req.Config = config
 	// A count of right now has no earlier period to compare with.
@@ -417,7 +446,10 @@ func normalizeMeasureWidget(req *WidgetRequest) string {
 
 // measureQuery assembles "FROM … WHERE …" for a measure and a widget's
 // filters, with the period applied when the measure has one.
-func (a *App) measureQuery(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, start, end *time.Time) (string, []any) {
+//
+// contacts is the widget's contact filter, compiled by widgetContactScope over
+// the measure's ContactColumn; an empty one adds nothing.
+func (a *App) measureQuery(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, contacts contactquery.Compiled, start, end *time.Time) (string, []any) {
 	var b strings.Builder
 	fmt.Fprintf(&b, " FROM %s %s WHERE %s.organization_id = ?", m.Table, m.Alias, m.Alias)
 	args := []any{orgID}
@@ -454,6 +486,10 @@ func (a *App) measureQuery(orgID, viewerID uuid.UUID, m *widgetMeasure, filters 
 		fmt.Fprintf(&b, " AND (%s) %s CAST(? AS %s)", d.Column, op, cast)
 		args = append(args, value)
 	}
+	if contacts.SQL != "" {
+		fmt.Fprintf(&b, " AND (%s)", contacts.SQL)
+		args = append(args, contacts.Args...)
+	}
 	return b.String(), args
 }
 
@@ -465,8 +501,8 @@ func (m *widgetMeasure) aggregate() string {
 }
 
 // measureValue computes the measure's single number.
-func (a *App) measureValue(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, start, end *time.Time) (float64, error) {
-	from, args := a.measureQuery(orgID, viewerID, m, filters, start, end)
+func (a *App) measureValue(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, contacts contactquery.Compiled, start, end *time.Time) (float64, error) {
+	from, args := a.measureQuery(orgID, viewerID, m, filters, contacts, start, end)
 	var value float64
 	err := a.DB.Raw("SELECT "+m.aggregate()+" AS value"+from, args...).Scan(&value).Error
 	return value, err
@@ -499,10 +535,10 @@ func trendBucket(start, end time.Time) string {
 
 // measureTrend computes the measure per day (or week, or month) over the
 // period, in the organization's own days, with empty days drawn as zero.
-func (a *App) measureTrend(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, start, end time.Time) ([]ChartPoint, error) {
+func (a *App) measureTrend(orgID, viewerID uuid.UUID, m *widgetMeasure, filters []FilterInput, contacts contactquery.Compiled, start, end time.Time) ([]ChartPoint, error) {
 	loc := a.OrgLocation(orgID)
 	bucket := trendBucket(start, end)
-	from, args := a.measureQuery(orgID, viewerID, m, filters, &start, &end)
+	from, args := a.measureQuery(orgID, viewerID, m, filters, contacts, &start, &end)
 	query := fmt.Sprintf("SELECT DATE_TRUNC('%s', %s AT TIME ZONE ?) AS bucket, %s AS value%s GROUP BY 1 ORDER BY 1",
 		bucket, m.When, m.aggregate(), from)
 	type row struct {
@@ -551,8 +587,8 @@ func (a *App) measureTrend(orgID, viewerID uuid.UUID, m *widgetMeasure, filters 
 }
 
 // measureSplit computes the measure per value of one dimension.
-func (a *App) measureSplit(orgID, viewerID uuid.UUID, m *widgetMeasure, d *measureDim, filters []FilterInput, start, end *time.Time, ranking bool) ([]DataPoint, error) {
-	from, args := a.measureQuery(orgID, viewerID, m, filters, start, end)
+func (a *App) measureSplit(orgID, viewerID uuid.UUID, m *widgetMeasure, d *measureDim, filters []FilterInput, contacts contactquery.Compiled, start, end *time.Time, ranking bool) ([]DataPoint, error) {
+	from, args := a.measureQuery(orgID, viewerID, m, filters, contacts, start, end)
 	order, limit := "DESC", 25
 	if ranking {
 		limit = 10
@@ -775,33 +811,40 @@ func (a *App) measureWidgetData(orgID, viewerID uuid.UUID, w models.Widget, m *w
 			a.Log.Error("widget measure", "measure", m.Key, "widget", w.ID, "error", err)
 		}
 	}
-	var err error
+	// A contact filter that no longer compiles — a custom field it names was
+	// deleted — draws the widget empty rather than silently unfiltered, which
+	// would show a bigger number under the same title.
+	contacts, err := a.widgetContactScope(orgID, viewerID, m, w.Config)
+	if err != nil {
+		logged(err)
+		return response
+	}
 	view, _ := w.Config["view"].(string)
 	switch view {
 	case "trend":
 		if m.When == "" {
 			return response
 		}
-		response.ChartData, err = a.measureTrend(orgID, viewerID, m, filters, start, end)
+		response.ChartData, err = a.measureTrend(orgID, viewerID, m, filters, contacts, start, end)
 		logged(err)
-		response.Value, err = a.measureValue(orgID, viewerID, m, filters, &start, &end)
+		response.Value, err = a.measureValue(orgID, viewerID, m, filters, contacts, &start, &end)
 		logged(err)
 	case "bar", "pie", "table", "leaderboard":
 		d := m.Dim(w.GroupByField)
 		if d == nil {
 			return response
 		}
-		response.DataPoints, err = a.measureSplit(orgID, viewerID, m, d, filters, &start, &end, view == "leaderboard")
+		response.DataPoints, err = a.measureSplit(orgID, viewerID, m, d, filters, contacts, &start, &end, view == "leaderboard")
 		logged(err)
 		// A split of an average is not summed back up: the total would mean
 		// nothing, so the number beside a split is the measure itself.
-		response.Value, err = a.measureValue(orgID, viewerID, m, filters, &start, &end)
+		response.Value, err = a.measureValue(orgID, viewerID, m, filters, contacts, &start, &end)
 		logged(err)
 	default:
-		response.Value, err = a.measureValue(orgID, viewerID, m, filters, &start, &end)
+		response.Value, err = a.measureValue(orgID, viewerID, m, filters, contacts, &start, &end)
 		logged(err)
 		if !m.Snapshot() {
-			response.PrevValue, err = a.measureValue(orgID, viewerID, m, filters, &prevStart, &prevEnd)
+			response.PrevValue, err = a.measureValue(orgID, viewerID, m, filters, contacts, &prevStart, &prevEnd)
 			logged(err)
 			response.Change = measureChange(response.PrevValue, response.Value)
 		}
@@ -831,6 +874,9 @@ type catalogMeasure struct {
 	Views         []string     `json:"views"`
 	Person        string       `json:"person,omitempty"`
 	Dims          []catalogDim `json:"dims"`
+	// Contacts says the measure can be narrowed by a contact filter — tags,
+	// custom fields, lifecycle stage — like a segment.
+	Contacts bool `json:"contacts"`
 }
 
 // widgetCatalog lists the measures with everything the builder needs to offer
@@ -864,7 +910,7 @@ func (a *App) widgetCatalog(orgID uuid.UUID) []catalogMeasure {
 		entry := catalogMeasure{
 			Key: m.Key, Area: m.Area, Unit: m.Unit, Snapshot: m.Snapshot(),
 			LowerIsBetter: m.LowerIsBetter, Views: m.Views(), Person: m.Person,
-			Dims: make([]catalogDim, 0, len(m.Dims)),
+			Dims: make([]catalogDim, 0, len(m.Dims)), Contacts: m.ContactColumn() != "",
 		}
 		for _, d := range m.Dims {
 			entry.Dims = append(entry.Dims, catalogDim{
@@ -911,6 +957,9 @@ func (a *App) PreviewWidget(r *fastglue.Request) error {
 	if msg := normalizeMeasureWidget(&req); msg != "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
 	}
+	if msg := a.checkWidgetContactFilter(orgID, userID, req.Config); msg != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
+	}
 	widget := models.Widget{
 		OrganizationID: orgID,
 		Name:           req.Name,
@@ -929,4 +978,86 @@ func (a *App) PreviewWidget(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to compute the preview", nil, "")
 	}
 	return r.SendEnvelope(data)
+}
+
+// --- Narrowing a measure by contact (review DUP-09) ---
+
+// widgetContactFilterKey is where a widget keeps its contact filter, in
+// config, as the same {op, rules} / {field, operator, value} tree a segment
+// stores.
+const widgetContactFilterKey = "contact_filter"
+
+// widgetContactFilterOf reads a widget's contact filter from its config. A
+// missing or empty one is an empty filter.
+func widgetContactFilterOf(config map[string]any) (contactquery.Filter, error) {
+	raw, ok := config[widgetContactFilterKey]
+	if !ok || raw == nil {
+		return contactquery.Filter{}, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return contactquery.Filter{}, err
+	}
+	return contactquery.ParseFilter(encoded)
+}
+
+// contactFilterToConfig turns a filter back into the plain map a JSONB
+// config column stores.
+func contactFilterToConfig(f contactquery.Filter) map[string]any {
+	encoded, _ := json.Marshal(f)
+	var out map[string]any
+	_ = json.Unmarshal(encoded, &out)
+	return out
+}
+
+// relatedContactFilter compiles a contact filter over the column of another
+// table that names a contact.
+//
+// It narrows rows the caller is already allowed to count — a dashboard is
+// org-wide, a board is scoped by the deal rule — so it does not apply the
+// contact visibility scope a second time; doing so would quietly change what
+// an unfiltered widget and a filtered one count.
+func (a *App) relatedContactFilter(orgID, viewerID uuid.UUID, column string, f contactquery.Filter) (contactquery.Compiled, error) {
+	if f.IsEmpty() {
+		return contactquery.Compiled{}, nil
+	}
+	registry, err := a.contactRegistry(orgID)
+	if err != nil {
+		return contactquery.Compiled{}, err
+	}
+	viewer := contactquery.Viewer{
+		OrgID:             orgID,
+		UserID:            viewerID,
+		Location:          a.OrgLocation(orgID),
+		CanSeeAllContacts: true,
+	}
+	return contactquery.MatchingContacts(column, registry, viewer, f)
+}
+
+// widgetContactScope compiles a measure widget's contact filter. "Is me"
+// resolves against whoever is looking, as the other filters do.
+func (a *App) widgetContactScope(orgID, viewerID uuid.UUID, m *widgetMeasure, config map[string]any) (contactquery.Compiled, error) {
+	f, err := widgetContactFilterOf(config)
+	if err != nil || f.IsEmpty() || m.ContactColumn() == "" {
+		return contactquery.Compiled{}, err
+	}
+	return a.relatedContactFilter(orgID, viewerID, m.ContactColumn(), f)
+}
+
+// checkWidgetContactFilter validates a widget's contact filter against the
+// organization's fields before it is saved, so a typo is a message in the
+// builder rather than an empty widget later. It returns "" when it is fine.
+func (a *App) checkWidgetContactFilter(orgID, userID uuid.UUID, config map[string]any) string {
+	m := measuresByKey[measureKey(config)]
+	if m == nil {
+		return ""
+	}
+	if _, err := a.widgetContactScope(orgID, userID, m, config); err != nil {
+		var invalid *contactquery.ValidationError
+		if errors.As(err, &invalid) {
+			return "Contact filter: " + invalid.Error()
+		}
+		return "The contact filter could not be checked"
+	}
+	return ""
 }

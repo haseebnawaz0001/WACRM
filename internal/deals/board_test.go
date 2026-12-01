@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/deals"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -231,6 +232,48 @@ func TestBoard_FiltersByExpectedCloseDate(t *testing.T) {
 	column := columnFor(t, columns, stageNamed(t, pipeline, "New").ID)
 	require.Len(t, column.Deals, 1)
 	assert.Equal(t, "This week", column.Deals[0].Title)
+}
+
+// Review DUP-09: the board filters by contact with the language segments use.
+func TestBoard_FiltersByContactThroughContactquery(t *testing.T) {
+	db, svc, org, contact, _, pipeline := setup(t)
+	vip := testutil.CreateTestContactWith(t, db, org.ID, testutil.WithPhoneNumber("15554600001"), testutil.WithTags("VIP"))
+
+	newDeal(t, svc, org.ID, contact.ID, "Ordinary", 10, nil)
+	newDeal(t, svc, org.ID, vip.ID, "Important", 90, nil)
+
+	compiled, err := contactquery.MatchingContacts("deals.contact_id", contactquery.NewRegistry(),
+		contactquery.Viewer{OrgID: org.ID, CanSeeAllContacts: true, Location: time.UTC},
+		contactquery.Node{Field: "tags", Operator: contactquery.OpContainsAny, Value: []any{"VIP"}})
+	require.NoError(t, err)
+
+	_, columns, err := svc.Board(ctx(), org.ID, pipeline.ID, deals.BoardFilter{Contacts: compiled})
+	require.NoError(t, err)
+
+	column := columnFor(t, columns, stageNamed(t, pipeline, "New").ID)
+	require.Len(t, column.Deals, 1)
+	assert.Equal(t, "Important", column.Deals[0].Title)
+	assert.Equal(t, 90.0, column.Value, "totals follow the contact filter too")
+}
+
+// A New York close-date filter for a day keeps deals due that day: the date
+// is compared as a date, not as an instant read back in UTC (COR-12).
+func TestBoard_CloseDateFilterIsADateNotAnInstant(t *testing.T) {
+	_, svc, org, contact, _, pipeline := setup(t)
+	ny, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+
+	due := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	_, err = svc.Create(ctx(), deals.CreateInput{
+		OrgID: org.ID, ContactID: contact.ID, Title: "Due Dec 1", ExpectedCloseDate: &due,
+	})
+	require.NoError(t, err)
+
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, ny)
+	to := time.Date(2026, 12, 1, 23, 59, 59, 0, ny)
+	_, columns, err := svc.Board(ctx(), org.ID, pipeline.ID, deals.BoardFilter{CloseFrom: &from, CloseTo: &to})
+	require.NoError(t, err)
+	require.Len(t, columnFor(t, columns, stageNamed(t, pipeline, "New").ID).Deals, 1)
 }
 
 // Cards move while someone is paging, so the next page is keyed on the last
