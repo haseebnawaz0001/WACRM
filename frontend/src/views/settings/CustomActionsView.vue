@@ -17,7 +17,7 @@ import { PageHeader, DataTable, SearchInput, DeleteConfirmDialog, ConfirmDialog,
 import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Zap, Loader2, Globe, Webhook, Code, Ticket, User, BarChart, Link, Phone, Mail, FileText, ExternalLink } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()

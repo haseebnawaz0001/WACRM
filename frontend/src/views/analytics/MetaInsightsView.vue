@@ -60,6 +60,7 @@ import {
 import { Line, Bar, barLineOptions } from '@/lib/charts'
 import { toast } from 'vue-sonner'
 import { useDateRange } from '@/composables/useDateRange'
+import { formatDate, formatTime, formatMoney, formatNumber, formatDuration } from '@/composables/useFormatters'
 
 
 const { t } = useI18n()
@@ -591,36 +592,19 @@ function callChartDataFor(data: ReturnType<typeof aggregateCallData>) {
 // Helper functions
 function formatTimestamp(ts: number): string {
   const date = new Date(ts * 1000)
-  if (selectedGranularity.value === 'HALF_HOUR') {
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-  } else if (selectedGranularity.value === 'MONTH') {
-    return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-  }
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  if (selectedGranularity.value === 'HALF_HOUR') return formatTime(date)
+  if (selectedGranularity.value === 'MONTH') return formatDate(date, 'monthYear')
+  return formatDate(date, 'dayMonth')
 }
 
 function formatCategory(category: string): string {
   return category.charAt(0) + category.slice(1).toLowerCase().replace(/_/g, ' ')
 }
 
+// Message costs run to fractions of a cent, so keep the currency's own
+// decimals rather than formatMoney's whole-unit default.
 function formatCurrency(value: number, currency: string = DEFAULT_CURRENCY): string {
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value)
-  } catch {
-    // Intl throws RangeError on a code it doesn't recognise. Never blank the
-    // whole view over one unexpected currency code.
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: DEFAULT_CURRENCY }).format(value)
-  }
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
-  const hours = Math.floor(mins / 60)
-  const remainingMins = mins % 60
-  return remainingMins > 0 ? `${hours}h ${remainingMins}m` : `${hours}h`
+  return formatMoney(value, currency, { maximumFractionDigits: undefined })
 }
 
 // The shared chart theme, like the dashboard and agent analytics. See
@@ -764,13 +748,13 @@ const chartOptions = barLineOptions()
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.messagesSent') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent.toLocaleString() }}
+                    {{ formatNumber((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.sent) }}
                   </div>
                 </div>
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
                   <div class="text-xs text-muted-foreground">{{ $t('metaInsights.messagesDelivered') }}</div>
                   <div class="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {{ (aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered.toLocaleString() }}
+                    {{ formatNumber((aggregatedData as ReturnType<typeof aggregateMessagingData>).totals.delivered) }}
                   </div>
                 </div>
                 <div class="bg-[#0a0a0b] px-4 py-3 light:bg-white">
@@ -827,7 +811,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.volume.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.volume) }}
                       </div>
                     </div>
                   </div>
@@ -875,15 +859,15 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ $t('metaInsights.freeCustomerService') }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ group.agg.freeMessages.customerService.toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber(group.agg.freeMessages.customerService) }}</span>
                         </div>
                         <div class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ $t('metaInsights.freeEntryPoint') }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ group.agg.freeMessages.entryPoint.toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber(group.agg.freeMessages.entryPoint) }}</span>
                         </div>
                         <div class="flex items-center justify-between py-2 bg-green-500/10 rounded-md px-2 -mx-2">
                           <span class="text-sm font-medium text-green-400 light:text-green-600">{{ $t('metaInsights.totalFree') }}</span>
-                          <span class="font-bold text-green-400 light:text-green-600">{{ group.agg.freeMessages.total.toLocaleString() }}</span>
+                          <span class="font-bold text-green-400 light:text-green-600">{{ formatNumber(group.agg.freeMessages.total) }}</span>
                         </div>
                       </div>
                     </CardContent>
@@ -899,14 +883,14 @@ const chartOptions = barLineOptions()
                       <div class="space-y-3">
                         <div v-for="(count, category) in group.agg.paidMessages.byCategory" :key="category" class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100 last:border-0">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ formatCategory(category as string) }}</span>
-                          <span class="font-semibold text-white light:text-gray-900">{{ (count as number).toLocaleString() }}</span>
+                          <span class="font-semibold text-white light:text-gray-900">{{ formatNumber((count as number)) }}</span>
                         </div>
                         <div v-if="Object.keys(group.agg.paidMessages.byCategory).length === 0" class="text-center text-white/50 light:text-gray-400 py-4">
                           {{ $t('metaInsights.noPaidMessages') }}
                         </div>
                         <div v-else class="flex items-center justify-between py-2 bg-amber-500/10 rounded-md px-2 -mx-2">
                           <span class="text-sm font-medium text-amber-400 light:text-amber-600">{{ $t('metaInsights.totalPaid') }}</span>
-                          <span class="font-bold text-amber-400 light:text-amber-600">{{ group.agg.paidMessages.total.toLocaleString() }}</span>
+                          <span class="font-bold text-amber-400 light:text-amber-600">{{ formatNumber(group.agg.paidMessages.total) }}</span>
                         </div>
                       </div>
                     </CardContent>
@@ -943,7 +927,7 @@ const chartOptions = barLineOptions()
                         <div v-for="(data, country) in group.agg.byCountry" :key="country" class="flex items-center justify-between py-2 border-b border-white/[0.08] light:border-gray-100 last:border-0">
                           <span class="text-sm text-white/70 light:text-gray-600">{{ country }}</span>
                           <div class="text-right">
-                            <span class="font-semibold text-white light:text-gray-900">{{ (data as {volume: number, cost: number}).volume.toLocaleString() }} {{ $t('metaInsights.msgs') }}</span>
+                            <span class="font-semibold text-white light:text-gray-900">{{ formatNumber((data as {volume: number, cost: number}).volume) }} {{ $t('metaInsights.msgs') }}</span>
                             <span class="text-white/50 light:text-gray-500 ml-2">{{ formatCurrency((data as {volume: number, cost: number}).cost, group.currency) }}</span>
                           </div>
                         </div>
@@ -987,7 +971,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.sent.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.sent) }}
                       </div>
                     </div>
                   </div>
@@ -1001,7 +985,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.delivered.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.delivered) }}
                       </div>
                     </div>
                   </div>
@@ -1015,7 +999,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.read.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.read) }}
                       </div>
                     </div>
                   </div>
@@ -1029,7 +1013,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.replied.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.replied) }}
                       </div>
                     </div>
                   </div>
@@ -1043,7 +1027,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.clicked.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.clicked) }}
                       </div>
                     </div>
                   </div>
@@ -1097,19 +1081,19 @@ const chartOptions = barLineOptions()
                         <div v-if="item.name !== item.templateId" class="text-xs text-muted-foreground font-mono">{{ item.templateId }}</div>
                       </template>
                       <template #cell-sent="{ item }">
-                        {{ item.sent.toLocaleString() }}
+                        {{ formatNumber(item.sent) }}
                       </template>
                       <template #cell-delivered="{ item }">
-                        {{ item.delivered.toLocaleString() }}
+                        {{ formatNumber(item.delivered) }}
                       </template>
                       <template #cell-read="{ item }">
-                        {{ item.read.toLocaleString() }}
+                        {{ formatNumber(item.read) }}
                       </template>
                       <template #cell-replied="{ item }">
-                        {{ item.replied.toLocaleString() }}
+                        {{ formatNumber(item.replied) }}
                       </template>
                       <template #cell-clicked="{ item }">
-                        {{ item.clicked.toLocaleString() }}
+                        {{ formatNumber(item.clicked) }}
                       </template>
                       <template #cell-deliveryRate="{ item }">
                         {{ item.deliveryRate.toFixed(1) }}%
@@ -1159,7 +1143,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.calls.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.calls) }}
                       </div>
                     </div>
                   </div>
@@ -1173,7 +1157,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.incoming.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.incoming) }}
                       </div>
                     </div>
                   </div>
@@ -1187,7 +1171,7 @@ const chartOptions = barLineOptions()
                     </div>
                     <div class="pt-2">
                       <div class="text-3xl font-bold text-white light:text-gray-900">
-                        {{ group.agg.totals.outgoing.toLocaleString() }}
+                        {{ formatNumber(group.agg.totals.outgoing) }}
                       </div>
                     </div>
                   </div>

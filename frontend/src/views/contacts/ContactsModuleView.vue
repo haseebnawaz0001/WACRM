@@ -49,7 +49,7 @@ import {
 } from 'lucide-vue-next'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 import { unwrapListResponse, unwrapItemResponse, getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 const route = useRoute()

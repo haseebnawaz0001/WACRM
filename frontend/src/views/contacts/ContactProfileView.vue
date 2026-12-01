@@ -31,14 +31,15 @@ import {
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { wsService } from '@/services/websocket'
-import { getInitials, getAvatarColor, formatDateTime } from '@/lib/utils'
+import { getInitials, getAvatarColor } from '@/lib/utils'
+import { formatDateTime, format, formatDate, formatMoney, dayKey } from '@/composables/useFormatters'
 import {
   User, MessageSquare, ListChecks, KanbanSquare, Tag,
   RefreshCw, FileText, Phone, ArrowRightLeft, Megaphone, Bot, UserCheck,
   CircleDot, AlertTriangle
 } from 'lucide-vue-next'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -149,19 +150,15 @@ const groupedItems = computed(() => {
 })
 
 function dayLabel(date: Date) {
-  const today = new Date()
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === today.toDateString()) return t('contactProfile.today')
-  if (date.toDateString() === yesterday.toDateString()) return t('contactProfile.yesterday')
-  return new Intl.DateTimeFormat(locale.value, {
-    day: 'numeric', month: 'long', year: 'numeric'
-  }).format(date)
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (dayKey(date) === dayKey(new Date())) return t('contactProfile.today')
+  if (dayKey(date) === dayKey(yesterday)) return t('contactProfile.yesterday')
+  return formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
 function timeOf(value: string) {
-  return new Intl.DateTimeFormat(locale.value, { hour: 'numeric', minute: '2-digit' })
-    .format(new Date(value))
+  return format(value, { hour: 'numeric', minute: '2-digit' })
 }
 
 /**
@@ -310,9 +307,7 @@ function openItem(item: TimelineItem) {
 }
 
 function money(deal: Deal): string {
-  return new Intl.NumberFormat(locale.value, {
-    style: 'currency', currency: deal.currency || 'USD', maximumFractionDigits: 0
-  }).format(deal.value)
+  return formatMoney(deal.value, deal.currency || 'USD')
 }
 
 const name = computed(() => contact.value?.profile_name || contact.value?.phone_number || '')

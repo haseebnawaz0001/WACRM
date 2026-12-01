@@ -19,6 +19,7 @@ import {
   Clock,
   ChevronRight
 } from 'lucide-vue-next'
+import { formatNumber } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 
@@ -216,7 +217,7 @@ const destinations = computed(() => [
             <div class="text-xs text-muted-foreground">{{ card.title }}</div>
             <Skeleton v-if="isLoading" class="mt-1.5 h-7 w-14" />
             <div v-else class="mt-0.5 text-2xl font-semibold tabular-nums">
-              {{ stats[card.key as keyof Stats].toLocaleString() }}
+              {{ formatNumber(stats[card.key as keyof Stats]) }}
             </div>
           </div>
         </div>

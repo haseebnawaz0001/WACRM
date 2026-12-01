@@ -24,13 +24,13 @@ import {
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, formatMoney } from '@/composables/useFormatters'
 import { ExternalLink, Trash2 } from 'lucide-vue-next'
 
 const props = defineProps<{ deal: Deal; pipeline: Pipeline | null }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -138,10 +138,7 @@ async function remove() {
 }
 
 const money = computed(() =>
-  new Intl.NumberFormat(locale.value, {
-    style: 'currency',
-    currency: draft.value.currency || 'USD'
-  }).format(draft.value.value)
+  formatMoney(draft.value.value, draft.value.currency || 'USD', { maximumFractionDigits: undefined })
 )
 
 onMounted(() => {

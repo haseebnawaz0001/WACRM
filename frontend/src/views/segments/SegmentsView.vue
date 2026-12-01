@@ -31,7 +31,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { useDebounceFn } from '@vueuse/core'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { Users, Plus, Trash2, RefreshCw } from 'lucide-vue-next'
 
 const { t } = useI18n()

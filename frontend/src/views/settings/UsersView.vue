@@ -19,7 +19,7 @@ import { useInvitesStore, inviteLink, type Invite } from '@/stores/invites'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, UserMinus, User as UserIcon, Shield, ShieldCheck, UserCog, Users, Link, UserPlus, Loader2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { ROLE_BADGE_VARIANTS } from '@/lib/constants'
 import { useListViewState } from '@/composables/useListViewState'
 

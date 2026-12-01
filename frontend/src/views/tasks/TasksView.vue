@@ -34,8 +34,9 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { ListChecks, Plus, Check, X } from 'lucide-vue-next'
+import { formatDate, formatTime, dayKey } from '@/composables/useFormatters'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -123,15 +124,10 @@ async function create() {
 // --- Display ---
 
 function due(task: Task): string {
-  const date = new Date(task.due_at)
-  const today = new Date()
-  const sameDay = date.toDateString() === today.toDateString()
-  if (sameDay) {
-    return t('tasks.todayAt', {
-      time: new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }).format(date)
-    })
+  if (dayKey(task.due_at) === dayKey(new Date())) {
+    return t('tasks.todayAt', { time: formatTime(task.due_at) })
   }
-  return new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }).format(date)
+  return formatDate(task.due_at, 'dayMonth')
 }
 
 /**

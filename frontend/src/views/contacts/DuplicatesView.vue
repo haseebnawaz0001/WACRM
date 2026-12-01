@@ -23,7 +23,7 @@ import { PageHeader, ErrorState } from '@/components/shared'
 import { duplicatesService, type DuplicateCandidate, type DuplicateContactSummary } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { Copy, RefreshCw, X } from 'lucide-vue-next'
 
 const { t } = useI18n()

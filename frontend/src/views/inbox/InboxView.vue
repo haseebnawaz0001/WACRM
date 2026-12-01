@@ -105,6 +105,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { formatDate, formatTime, dayKey } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 /**
@@ -311,7 +312,7 @@ function snoozeNextMonday(hour: number) {
 }
 
 function presetTime(at: Date) {
-  return at.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  return formatDate(at, 'weekdayTime')
 }
 
 async function applySnooze(until: Date) {
@@ -2068,49 +2069,37 @@ function getMessageStatusClass(status: string) {
 }
 
 function formatMessageTime(dateStr: string) {
-  const date = new Date(dateStr)
-  return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+  return formatTime(dateStr)
 }
 
 function formatContactTime(dateStr?: string) {
   if (!dateStr) return ''
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000)
+  const diffDays = daysAgo(dateStr)
+  if (diffDays === 0) return formatTime(dateStr)
+  if (diffDays === 1) return t('chat.yesterday')
+  if (diffDays < 7) return formatDate(dateStr, 'weekday')
+  return formatDate(dateStr, 'dayMonth')
+}
 
-  if (diffDays === 0) {
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-  } else if (diffDays === 1) {
-    return 'Yesterday'
-  } else if (diffDays < 7) {
-    return date.toLocaleDateString('en-US', { weekday: 'short' })
-  }
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+/** daysAgo counts calendar days in the org's zone, not 24-hour spans. */
+function daysAgo(dateStr: string): number {
+  const then = Date.parse(dayKey(dateStr))
+  const today = Date.parse(dayKey(new Date()))
+  return Math.round((today - then) / 86400000)
 }
 
 function getDateLabel(dateStr: string): string {
-  const date = new Date(dateStr)
-  const now = new Date()
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const messageDate = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  const diffDays = Math.floor((today.getTime() - messageDate.getTime()) / 86400000)
-
-  if (diffDays === 0) {
-    return 'Today'
-  } else if (diffDays === 1) {
-    return 'Yesterday'
-  }
-  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  const diffDays = daysAgo(dateStr)
+  if (diffDays === 0) return t('chat.today')
+  if (diffDays === 1) return t('chat.yesterday')
+  return formatDate(dateStr, 'long')
 }
 
 function shouldShowDateSeparator(index: number): boolean {
   const messages = contactsStore.messages
   if (index === 0) return true
 
-  const currentDate = new Date(messages[index].created_at)
-  const prevDate = new Date(messages[index - 1].created_at)
-
-  return currentDate.toDateString() !== prevDate.toDateString()
+  return dayKey(messages[index].created_at) !== dayKey(messages[index - 1].created_at)
 }
 
 function getMessageContent(message: Message): string {

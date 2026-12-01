@@ -22,7 +22,8 @@ import {
 import { useUsersStore } from '@/stores/users'
 import { useDateRange } from '@/composables/useDateRange'
 import { ScrollText } from 'lucide-vue-next'
-import { formatDate, formatLabel } from '@/lib/utils'
+import { formatLabel } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 

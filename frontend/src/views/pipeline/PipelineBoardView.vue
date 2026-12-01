@@ -38,8 +38,9 @@ import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { useDebounceFn } from '@vueuse/core'
 import { KanbanSquare, Plus, Settings2 } from 'lucide-vue-next'
+import { formatMoney } from '@/composables/useFormatters'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const authStore = useAuthStore()
 
 
@@ -251,11 +252,7 @@ function onDealUpdated() {
 }
 
 function money(value: number) {
-  return new Intl.NumberFormat(locale.value, {
-    style: 'currency',
-    currency: pipeline.value?.currency || 'USD',
-    maximumFractionDigits: 0
-  }).format(value)
+  return formatMoney(value, pipeline.value?.currency || 'USD')
 }
 
 let unsubscribe: (() => void) | null = null

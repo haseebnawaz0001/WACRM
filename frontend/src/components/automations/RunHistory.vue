@@ -13,7 +13,7 @@ import StatusDot from '@/components/shared/StatusDot.vue'
 import { Route, RefreshCw } from 'lucide-vue-next'
 import { automationsService, type AutomationRun } from '@/services/api'
 import { unwrapListResponse } from '@/lib/api-utils'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime } from '@/composables/useFormatters'
 
 const props = defineProps<{ ruleId: string }>()
 const emit = defineEmits<{ show: [run: AutomationRun] }>()

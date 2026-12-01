@@ -29,7 +29,7 @@ import {
   Clock,
   AlertCircle,
 } from 'lucide-vue-next'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 import { useDateRange } from '@/composables/useDateRange'
 

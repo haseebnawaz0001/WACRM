@@ -20,7 +20,7 @@ import { stepIcons, toneOf, toneTile } from '../flow/steps'
 import { CONDITION, WAIT, type FlowStep } from '../flow/tree'
 import { durationText } from '../flow/sentences'
 import { useLookups } from '../useLookups'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime } from '@/composables/useFormatters'
 import InspectorSection from './InspectorSection.vue'
 
 const props = defineProps<{

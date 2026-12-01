@@ -12,6 +12,7 @@ import { toast } from 'vue-sonner'
 import DataTable from '@/components/shared/DataTable.vue'
 import type { Column } from '@/components/shared/types'
 import { ErrorState, PageHeader } from '@/components/shared'
+import { formatDuration, formatDateTime } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 const store = useCallingStore()
@@ -71,16 +72,9 @@ async function handleAccept(id: string) {
   }
 }
 
-function formatDuration(seconds: number): string {
-  if (!seconds) return '-'
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return m > 0 ? `${m}m ${s}s` : `${s}s`
-}
-
 function formatDate(dateStr?: string): string {
   if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleString()
+  return formatDateTime(dateStr)
 }
 
 function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {

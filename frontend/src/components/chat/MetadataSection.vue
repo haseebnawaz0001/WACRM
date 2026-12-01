@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/collapsible'
 import { ChevronDown } from 'lucide-vue-next'
 import { formatLabel } from '@/lib/utils'
+import { formatValue as formatStoredValue } from '@/composables/useFormatters'
 
 const props = defineProps<{
   label: string
@@ -28,10 +29,8 @@ function isArrayOfPrimitives(val: any): boolean {
   return Array.isArray(val) && val.length > 0 && !isObject(val[0])
 }
 
-function formatValue(val: any): string {
-  if (val === null || val === undefined) return '-'
-  if (typeof val === 'object') return JSON.stringify(val)
-  return String(val)
+function formatValue(val: unknown): string {
+  return formatStoredValue(val, { empty: '-' })
 }
 
 function getTableColumns(arr: Record<string, any>[]): string[] {

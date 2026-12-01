@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'vue-sonner'
 import { getErrorMessage } from '@/lib/api-utils'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
+import { formatDuration, formatDate as formatInZone } from '@/composables/useFormatters'
 
 const { t } = useI18n()
 const store = useCallingStore()
@@ -188,19 +189,12 @@ async function viewDetail(log: CallLog) {
   }
 }
 
-function formatDuration(seconds: number): string {
-  if (!seconds) return '-'
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return m > 0 ? `${m}m ${s}s` : `${s}s`
-}
-
 function formatDate(dateStr?: string): string {
   if (!dateStr) return '-'
   // The written form the rest of the product uses. toLocaleString() gives
   // "9/16/2026, 4:53:03 PM" — a different date format from every other table,
   // and seconds nobody reads in a list.
-  return new Date(dateStr).toLocaleString(undefined, {
+  return formatInZone(dateStr, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit'
   })

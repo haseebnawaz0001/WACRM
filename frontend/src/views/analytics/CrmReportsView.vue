@@ -34,8 +34,9 @@ import {
 import { unwrapResponse, unwrapListResponse } from '@/lib/api-utils'
 import { useAuthStore } from '@/stores/auth'
 import { PieChart, Download } from 'lucide-vue-next'
+import { formatMoney } from '@/composables/useFormatters'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const authStore = useAuthStore()
 
 const from = ref(isoDaysAgo(30))
@@ -144,16 +145,7 @@ function percent(value: number): string {
 }
 
 function money(value: number): string {
-  // Intl throws on an unknown currency code; one bad value must not take the
-  // whole report down, so fall back to a plain number with the code after it.
-  try {
-    return new Intl.NumberFormat(locale.value, {
-      style: 'currency', currency: pipelineCurrency.value, maximumFractionDigits: 0
-    }).format(value)
-  } catch {
-    const plain = new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(value)
-    return pipelineCurrency.value ? `${plain} ${pipelineCurrency.value}` : plain
-  }
+  return formatMoney(value, pipelineCurrency.value)
 }
 
 /** A bar's width as a share of the biggest value in its list. */

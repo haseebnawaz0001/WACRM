@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { api } from '@/services/api'
-import { setDisplayPreferences } from '@/lib/utils'
+import { setDisplayPreferences } from '@/composables/useFormatters'
 import { resetAllStores } from '@/stores/reset'
 
 export interface UserSettings {
@@ -75,8 +75,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const displayDateFormat = computed(() => user.value?.org_date_format || '')
 
-  // Push the preferences into lib/utils so the thirty-odd files that call
-  // formatDate/formatTime outside a setup context get them too.
+  // Push the preferences into the shared formatters (composables/useFormatters),
+  // which stores and helpers outside a setup context use too.
   watch([displayTimezone, displayDateFormat], ([timeZone, dateFormat]) => {
     setDisplayPreferences({ timeZone, dateFormat })
   }, { immediate: true })

@@ -14,7 +14,7 @@ import { type Team } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Users, RotateCcw, Scale, Hand } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
-import { formatDate } from '@/lib/utils'
+import { formatDate } from '@/composables/useFormatters'
 import { ASSIGNMENT_STRATEGIES, getLabelFromValue } from '@/lib/constants'
 import { useListViewState } from '@/composables/useListViewState'
 
