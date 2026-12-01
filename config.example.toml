@@ -55,7 +55,7 @@ webhook_verify_token = "random-string-change-this"
 api_version = "v24.0"
 base_url = "https://graph.facebook.com"
 app_id = ""      # Meta App ID for Embedded Signup
-app_secret = ""  # Meta App Secret
+app_secret = ""  # Meta App Secret. Used to check webhook signatures for accounts that have no app secret of their own; without either, that account's webhooks are refused
 config_id = ""  # WhatsApp Config ID for frontend login
 
 # Auth cookie settings (tokens are stored in httpOnly cookies)
