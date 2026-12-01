@@ -7,13 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/contacts"
-	"github.com/shridarpatil/whatomate/internal/contactutil"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/websocket"
 	"github.com/valyala/fasthttp"
@@ -685,109 +685,44 @@ func (a *App) processMessageEcho(phoneNumberID string, msg IncomingTextMessage) 
 
 	// Store BSUID if provided and not already set
 	if msg.FromUserID != "" && contact.BSUID != msg.FromUserID {
-		a.DB.Model(contact).Update("bsuid", msg.FromUserID)
+		a.DB.Model(contact).Update("BSUID", msg.FromUserID)
 		contact.BSUID = msg.FromUserID
 	}
 
 	// Get message content - handle text and media
 	extracted := a.extractMessageContent(context.Background(), msg, account)
-	messageText := extracted.Text
-	messageType := extracted.Type
-	mediaInfo := extracted.Media
-
-	// Save message as outgoing, status sent
-	now := time.Now()
-	message := models.Message{
-		BaseModel:         models.BaseModel{ID: uuid.New()},
-		OrganizationID:    account.OrganizationID,
-		WhatsAppAccount:   account.Name,
-		ContactID:         contact.ID,
+	in := messaging.Received{
+		Account:           account,
+		Contact:           contact,
 		WhatsAppMessageID: msg.ID,
-		Direction:         models.DirectionOutgoing,
-		// Sent from the WhatsApp Business app, not by this product, so it
-		// must never count as an agent reply in response-time metrics.
-		SenderType:  models.SenderEcho,
-		MessageType: models.MessageType(messageType),
-		Content:     messageText,
-		Status:      models.MessageStatusSent,
+		Type:              models.MessageType(extracted.Type),
+		Content:           extracted.Text,
+	}
+	if msg.Context != nil {
+		in.ReplyToWAMID = msg.Context.ID
+	}
+	if extracted.Media != nil {
+		in.MediaURL = extracted.Media.MediaURL
+		in.MediaMimeType = extracted.Media.MediaMimeType
+		in.MediaFilename = extracted.Media.MediaFilename
 	}
 
-	// Reply context
-	if msg.Context != nil && msg.Context.ID != "" {
-		var replyToMsg models.Message
-		if err := a.DB.Where("whats_app_message_id = ?", msg.Context.ID).First(&replyToMsg).Error; err == nil {
-			message.IsReply = true
-			message.ReplyToMessageID = &replyToMsg.ID
-		}
+	// The same recorder as inbound messages (DUP-02): the row (sender_type
+	// echo, so it never counts as an agent reply), the conversation's
+	// outbound count, the contact's last-message fields and the
+	// message.outgoing event commit in one transaction (COR-33).
+	message, err := a.Messaging().RecordEcho(context.Background(), in)
+	if errors.Is(err, messaging.ErrDuplicate) {
+		a.Log.Debug("Duplicate echo message detected, skipping", "message_id", msg.ID)
+		return
 	}
-
-	// Add media fields if present
-	if mediaInfo != nil {
-		message.MediaURL = mediaInfo.MediaURL
-		message.MediaMimeType = mediaInfo.MediaMimeType
-		message.MediaFilename = mediaInfo.MediaFilename
-	}
-
-	if err := a.DB.Create(&message).Error; err != nil {
+	if err != nil {
 		a.Log.Error("Failed to save echoed message", "error", err)
 		return
 	}
 
-	// Record the echo against the conversation (plan 10, S4).
-	//
-	// This path inserted a message row and told the conversation nothing, so a
-	// reply somebody sent from the WhatsApp Business app left the conversation
-	// showing the customer's message as the latest and the counters short. The
-	// thread and the conversation disagreed, and the conversation is what the
-	// inbox, the SLA job and every report read.
-	//
-	// sender_type stays `echo`, so it still never counts as an agent reply in
-	// response-time metrics — somebody answering from their phone is not the
-	// product's first response.
-	if conv, err := a.Conversations().RecordOutbound(context.Background(),
-		account.OrganizationID, contact.ID, models.SenderEcho, nil, now); err != nil {
-		a.Log.Error("Failed to record echoed message against the conversation",
-			"error", err, "contact_id", contact.ID)
-	} else if conv != nil {
-		a.DB.Model(&models.Message{}).Where("id = ?", message.ID).
-			Update("conversation_id", conv.ID.String())
-		message.ConversationID = conv.ID.String()
-	}
-
-	// Update contact's last message info
-	preview := messageText
-	if len(preview) > 100 {
-		preview = preview[:97] + "..."
-	}
-	if messageType != "text" && messageType != "button_reply" && messageType != "nfm_reply" {
-		preview = "[" + messageType + "]"
-	}
-
-	a.DB.Model(contact).Updates(map[string]any{
-		"last_message_at":      now,
-		"last_message_preview": preview,
-		"is_read":              true, // Echoes from mobile app are outgoing, so conversation is read
-		"whats_app_account":    account.Name,
-	})
-
 	// Broadcast new message via WebSocket to keep UI updated
-	a.broadcastNewMessage(account.OrganizationID, &message, contact)
-
-	// Dispatch webhook for outgoing message
-	a.PublishEvent(crmevents.New(account.OrganizationID, string(models.WebhookEventMessageOutgoing),
-		crmevents.SystemActor(), eventData(MessageEventData{
-			MessageID:       message.ID.String(),
-			ContactID:       contact.ID.String(),
-			ContactPhone:    contact.PhoneNumber,
-			ContactName:     contact.ProfileName,
-			MessageType:     models.MessageType(messageType),
-			Content:         messageText,
-			MediaURL:        messageMediaURL(&message),
-			MediaMimeType:   message.MediaMimeType,
-			MediaFilename:   message.MediaFilename,
-			WhatsAppAccount: account.Name,
-			Direction:       models.DirectionOutgoing,
-		})).ForContact(contact.ID).About(crmevents.SubjectMessage, message.ID))
+	a.broadcastNewMessage(account.OrganizationID, message, contact)
 }
 
 // processContactSync handles contact additions and deletions from the mobile app address book.
@@ -835,8 +770,9 @@ func (a *App) processContactSync(phoneNumberID, contactPhone, contactName, actio
 				})).ForContact(contact.ID))
 		}
 	case "remove":
-		// Try to find the contact first using the FindContact helper
-		contact, err := contactutil.FindContact(a.DB, account.OrganizationID, contactPhone)
+		// The live contact for this number, found the way every other path
+		// finds one (phone variants, the org country code, BSUID) — DUP-03.
+		contact, err := a.Contacts().Lookup(context.Background(), account.OrganizationID, contacts.Identity{Phone: contactPhone})
 		if err == nil {
 			// Recorded as a sync removal, the one deletion a later message may
 			// undo: the phone's address book dropped a number, nobody decided

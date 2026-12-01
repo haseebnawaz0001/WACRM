@@ -16,6 +16,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/conversation"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/schedule"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
@@ -178,7 +179,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 
 	// Store BSUID if provided and not already set
 	if msg.FromUserID != "" && contact.BSUID != msg.FromUserID {
-		a.DB.Model(contact).Update("bsuid", msg.FromUserID)
+		a.DB.Model(contact).Update("BSUID", msg.FromUserID)
 		contact.BSUID = msg.FromUserID
 	}
 
@@ -1592,108 +1593,44 @@ type MediaInfo struct {
 	MediaFilename string
 }
 
-// saveIncomingMessage saves an incoming message to the messages table
+// saveIncomingMessage records a customer's message through the messaging
+// service's recorder (DUP-02): the row, the conversation, the contact's
+// last-message fields (last_inbound_at opens the 24-hour window) and the
+// message.incoming event commit in one transaction (COR-33).
 func (a *App) saveIncomingMessage(account *models.WhatsAppAccount, contact *models.Contact, whatsappMsgID, msgType, content string, mediaInfo *MediaInfo, replyToWAMID string) {
-	now := time.Now()
-
-	message := models.Message{
-		BaseModel:         models.BaseModel{ID: uuid.New()},
-		OrganizationID:    account.OrganizationID,
-		WhatsAppAccount:   account.Name,
-		ContactID:         contact.ID,
+	in := messaging.Received{
+		Account:           account,
+		Contact:           contact,
 		WhatsAppMessageID: whatsappMsgID,
-		Direction:         models.DirectionIncoming,
-		SenderType:        models.SenderContact,
-		MessageType:       models.MessageType(msgType),
+		Type:              models.MessageType(msgType),
 		Content:           content,
-		Status:            models.MessageStatusReceived,
+		ReplyToWAMID:      replyToWAMID,
+		// If the chatbot will handle this conversation (enabled + no active
+		// agent transfer), the message is pre-marked read so the unread
+		// badge doesn't flash before the bot's reply arrives (issue #280).
+		BotActive: a.willChatbotHandle(account, contact),
 	}
-
-	// Handle reply context - look up the original message by WhatsApp message ID
-	if replyToWAMID != "" {
-		var replyToMsg models.Message
-		if err := a.DB.Where("whats_app_message_id = ?", replyToWAMID).First(&replyToMsg).Error; err == nil {
-			message.IsReply = true
-			message.ReplyToMessageID = &replyToMsg.ID
-		} else {
-			a.Log.Warn("Reply-to message not found", "reply_to_wamid", replyToWAMID)
-		}
-	}
-
-	// Add media fields if present
 	if mediaInfo != nil {
-		message.MediaURL = mediaInfo.MediaURL
-		message.MediaMimeType = mediaInfo.MediaMimeType
-		message.MediaFilename = mediaInfo.MediaFilename
+		in.MediaURL = mediaInfo.MediaURL
+		in.MediaMimeType = mediaInfo.MediaMimeType
+		in.MediaFilename = mediaInfo.MediaFilename
 	}
 
-	if err := a.DB.Create(&message).Error; err != nil {
-		a.Log.Error("Failed to save incoming message", "error", err)
+	message, conv, err := a.Messaging().RecordInbound(context.Background(), in)
+	if err != nil {
+		a.Log.Error("Failed to save incoming message", "error", err, "contact_id", contact.ID)
 		return
 	}
-
-	// Open or reopen the conversation this message belongs to (plan 03), and
-	// point the message at it. A failure here must not lose the message, which
-	// is already saved, so it is logged rather than returned.
-	if conv, err := a.Conversations().TouchInbound(context.Background(),
-		account.OrganizationID, contact.ID, account.Name, now,
-		a.willChatbotHandle(account, contact)); err != nil {
-		a.Log.Error("Failed to record inbound conversation", "error", err, "contact_id", contact.ID)
-	} else if conv != nil {
-		a.DB.Model(&models.Message{}).Where("id = ?", message.ID).
-			Update("conversation_id", conv.ID.String())
-		message.ConversationID = conv.ID.String()
-
+	if conv != nil {
 		a.attributeCampaignReply(conv)
 	}
 
-	// If the chatbot will handle this conversation (enabled + no active
-	// agent transfer), pre-mark the message as read so the contact-list
-	// unread badge doesn't briefly flash before the bot's reply arrives.
-	// See issue #280.
-	if a.willChatbotHandle(account, contact) {
-		a.DB.Model(&models.Message{}).Where("id = ?", message.ID).
-			Update("status", models.MessageStatusRead)
-		message.Status = models.MessageStatusRead
-	}
-
-	// Update contact's last message info
-	preview := content
-	if len(preview) > 100 {
-		preview = preview[:97] + "..."
-	}
-	if msgType != "text" && msgType != "button_reply" && msgType != "nfm_reply" {
-		preview = "[" + msgType + "]"
-	}
-
-	a.DB.Model(contact).Updates(map[string]any{
-		"last_message_at":      now,
-		"last_message_preview": preview,
-		"is_read":              false,
-		"whats_app_account":    account.Name,
-		"last_inbound_at":      now,
-	})
-
 	a.Log.Info("Saved incoming message", "message_id", message.ID, "contact_id", contact.ID, "media_url", message.MediaURL)
 
-	// Broadcast new message via WebSocket
-	a.broadcastNewMessage(account.OrganizationID, &message, contact)
-
-	// Dispatch webhook for incoming message
-	a.PublishEvent(crmevents.New(account.OrganizationID, string(models.WebhookEventMessageIncoming),
-		crmevents.ContactActor(contact.ID, contact.ProfileName), eventData(MessageEventData{
-			MessageID:       message.ID.String(),
-			ContactID:       contact.ID.String(),
-			ContactPhone:    contact.PhoneNumber,
-			ContactName:     contact.ProfileName,
-			MessageType:     models.MessageType(msgType),
-			Content:         content,
-			MediaURL:        messageMediaURL(&message),
-			MediaMimeType:   message.MediaMimeType,
-			MediaFilename:   message.MediaFilename,
-			WhatsAppAccount: account.Name,
-			Direction:       models.DirectionIncoming,
-		})).ForContact(contact.ID).About(crmevents.SubjectMessage, message.ID))
+	// Real-time update for the clients that can see the contact. Direct, not
+	// through the relay: the relay's fan-out is ids-only, and the inbox
+	// appends the bubble from this payload.
+	a.broadcastNewMessage(account.OrganizationID, message, contact)
 }
 
 // isWithinBusinessHours checks if current time is within configured business hours

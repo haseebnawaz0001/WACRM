@@ -23,6 +23,7 @@ package messaging
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,13 +75,19 @@ func (e *MissingParamsError) Unwrap() error { return ErrMissingParams }
 
 // WithinServiceWindow reports whether a free-form reply is still allowed.
 //
-// A contact who has never written is outside it: the window is opened by the
-// customer, and a contact created by an import or a campaign has not opened one.
+// The window is opened by the customer, so it is measured from the last
+// message the customer sent (last_inbound_at), never from last_message_at,
+// which every outbound send also bumps (COR-02). Reading the latter let a
+// campaign or bot send "open" the window for the next 24 hours, and Meta then
+// rejected the free-form message with an error nobody could act on.
+//
+// A contact who has never written is outside it: a contact created by an
+// import or a campaign has not opened one.
 func WithinServiceWindow(contact *models.Contact, now time.Time) bool {
-	if contact == nil || contact.LastMessageAt == nil {
+	if contact == nil || contact.LastInboundAt == nil {
 		return false
 	}
-	return now.Sub(*contact.LastMessageAt) < ServiceWindow
+	return now.Sub(*contact.LastInboundAt) < ServiceWindow
 }
 
 // IsMarketing reports whether a template counts as marketing.
@@ -103,12 +110,26 @@ func CheckFreeText(contact *models.Contact, now time.Time) error {
 	return nil
 }
 
+// TemplateValues are the values a caller has for a template's variables.
+//
+// Body is keyed the way the template names its variables ("1", "2" for a
+// positional template, words for a named one); a positional key also fills
+// the variable in that position, the way the transport resolves them. Header
+// holds the value of a TEXT header's one variable and falls back to Body.
+// Buttons is keyed by the button's index ("0", "1", …).
+type TemplateValues struct {
+	Body    map[string]string
+	Header  map[string]string
+	Buttons map[string]string
+}
+
 // CheckTemplate reports whether a template may be sent to a contact.
 //
-// params are the body parameter values the caller has, keyed the way the
-// template names them. Nil skips the parameter check, for callers that fill
-// them later from a per-recipient row.
-func CheckTemplate(template *models.Template, contact *models.Contact, params map[string]string) error {
+// It is the one place that decides approval, marketing consent and missing
+// values (COR-37). Every send path passes the values it is about to send; nil
+// skips the value check, which only a caller with no values yet (a preview)
+// should do.
+func CheckTemplate(template *models.Template, contact *models.Contact, values *TemplateValues) error {
 	if template == nil {
 		return ErrTemplateMissing
 	}
@@ -123,8 +144,8 @@ func CheckTemplate(template *models.Template, contact *models.Contact, params ma
 	if IsMarketing(template) && contact.MarketingOptOut {
 		return ErrMarketingOptOut
 	}
-	if params != nil {
-		if missing := MissingParams(template, params); len(missing) > 0 {
+	if values != nil {
+		if missing := MissingValues(template, *values); len(missing) > 0 {
 			return &MissingParamsError{Names: missing}
 		}
 	}
@@ -134,19 +155,144 @@ func CheckTemplate(template *models.Template, contact *models.Contact, params ma
 // MissingParams lists the template's body parameters the caller did not fill.
 //
 // Meta rejects the whole send when a parameter is absent, so finding out here
-// turns a failed delivery into a message the author can act on.
+// turns a failed delivery into a message the author can act on. A variable is
+// filled by its own name or, failing that, by its position — the same rule
+// the transport uses to build the components.
 func MissingParams(template *models.Template, params map[string]string) []string {
 	if template == nil {
 		return nil
 	}
 
+	names := BodyParamNames(template)
+	values := templateutil.ResolveParamsFromMap(names, params)
 	missing := make([]string, 0)
-	for _, name := range BodyParamNames(template) {
-		if strings.TrimSpace(params[name]) == "" {
+	for i, name := range names {
+		if i >= len(values) || strings.TrimSpace(values[i]) == "" {
 			missing = append(missing, name)
 		}
 	}
 	return missing
+}
+
+// MissingValues lists every variable of the template the caller did not fill:
+// body parameters, the TEXT header's variable, and each button that needs a
+// value at send time.
+//
+// The template API, the automation action and the campaign worker each had a
+// loop of their own, and they disagreed about headers and buttons: a template
+// with a dynamic URL button worked from the API and was rejected by Meta when
+// a campaign sent it.
+func MissingValues(template *models.Template, values TemplateValues) []string {
+	if template == nil {
+		return nil
+	}
+	missing := MissingParams(template, values.Body)
+
+	if strings.EqualFold(template.HeaderType, "TEXT") {
+		names := templateutil.ExtParamNames(template.HeaderContent)
+		switch {
+		case len(names) > 1:
+			// Meta allows one; a template stored with more cannot be sent.
+			missing = append(missing, "header parameter (Meta allows only one header variable)")
+		case len(names) == 1:
+			name := names[0]
+			if strings.TrimSpace(values.Header[name]) == "" && strings.TrimSpace(values.Body[name]) == "" {
+				missing = append(missing, "header parameter "+name)
+			}
+		}
+	}
+
+	for _, index := range DynamicButtonIndexes(template) {
+		if strings.TrimSpace(values.Buttons[index]) == "" {
+			missing = append(missing, "button "+index+" parameter")
+		}
+	}
+	return missing
+}
+
+// DynamicButtonIndexes returns the indexes of the template's buttons that need
+// a value at send time: URL buttons whose link carries a variable, and OTP
+// buttons, which carry the code.
+func DynamicButtonIndexes(template *models.Template) []string {
+	if template == nil {
+		return nil
+	}
+	var out []string
+	for i, raw := range template.Buttons {
+		btn, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind, _ := btn["type"].(string)
+		switch strings.ToUpper(kind) {
+		case "URL":
+			if link, _ := btn["url"].(string); strings.Contains(link, "{{") {
+				out = append(out, strconv.Itoa(i))
+			}
+		case "OTP":
+			out = append(out, strconv.Itoa(i))
+		}
+	}
+	return out
+}
+
+// FillOTPButton gives an authentication template's OTP button the code when
+// the caller passed it only as body parameter "1", which is how callers have
+// always sent a one-time password. Explicit button values are left alone.
+func FillOTPButton(template *models.Template, body, buttons map[string]string) map[string]string {
+	if template == nil || !strings.EqualFold(template.Category, "AUTHENTICATION") || len(buttons) > 0 {
+		return buttons
+	}
+	code := body["1"]
+	if code == "" {
+		return buttons
+	}
+	for i, raw := range template.Buttons {
+		btn, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if kind, _ := btn["type"].(string); strings.EqualFold(kind, "OTP") {
+			return map[string]string{strconv.Itoa(i): code}
+		}
+	}
+	return buttons
+}
+
+// UserMessage turns a send refusal into a sentence for the person who tried
+// to send. The sentinel errors read like log lines; an agent needs to know
+// what to do next.
+func UserMessage(err error) string {
+	var missing *MissingParamsError
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrOutsideServiceWindow):
+		return "This customer last wrote more than 24 hours ago. Send an approved template instead."
+	case errors.Is(err, ErrTemplateNotApproved):
+		return "This template isn't approved by WhatsApp yet, so it can't be sent."
+	case errors.Is(err, ErrTemplateMissing):
+		return "That template no longer exists."
+	case errors.Is(err, ErrMarketingOptOut):
+		return "This customer has opted out of marketing messages."
+	case errors.Is(err, ErrNoRecipient):
+		return "This contact has no WhatsApp number to send to."
+	case errors.As(err, &missing):
+		return "Fill in every template value before sending. Missing: " + strings.Join(missing.Names, ", ") + "."
+	}
+	return err.Error()
+}
+
+// IsRefusal reports whether err is a policy refusal (the send was not
+// allowed) rather than a failure to deliver.
+func IsRefusal(err error) bool {
+	for _, target := range []error{ErrTemplateMissing, ErrTemplateNotApproved, ErrMarketingOptOut,
+		ErrOutsideServiceWindow, ErrMissingParams, ErrNoRecipient} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // BodyParamNames returns the parameter names a template's body uses.

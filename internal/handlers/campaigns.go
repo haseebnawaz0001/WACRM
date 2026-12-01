@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/contacts"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/utils"
@@ -64,6 +66,9 @@ type RecipientRequest struct {
 	// Meta), keyed by the variable's name. Kept separate from TemplateParams
 	// so a positional header {{1}} doesn't collide with body {{1}}.
 	HeaderParams map[string]any `json:"header_params"`
+	// ButtonParams carries the values of the template's dynamic buttons,
+	// keyed by button index: the variable in a URL button's link (COR-23).
+	ButtonParams map[string]any `json:"button_params"`
 }
 
 // ListCampaigns implements campaign listing
@@ -805,7 +810,12 @@ func (a *App) ImportRecipients(r *fastglue.Request) error {
 		return nil
 	}
 
-	// Create recipients
+	// Create recipients, each linked to the contact its number already
+	// belongs to (COR-32). The lookup is the lifecycle service's, with the
+	// org's country code, so a CSV's "0321…" links to the imported "92321…".
+	// A number with no contact yet stays unlinked; the worker creates and
+	// links the contact when it sends.
+	lifecycle := a.Contacts()
 	recipients := make([]models.BulkMessageRecipient, len(req.Recipients))
 	for i, rec := range req.Recipients {
 		recipients[i] = models.BulkMessageRecipient{
@@ -814,7 +824,13 @@ func (a *App) ImportRecipients(r *fastglue.Request) error {
 			RecipientName:  rec.RecipientName,
 			TemplateParams: models.JSONB(rec.TemplateParams),
 			HeaderParams:   models.JSONB(rec.HeaderParams),
+			ButtonParams:   models.JSONB(rec.ButtonParams),
 			Status:         models.MessageStatusPending,
+		}
+		if contact, err := lifecycle.Lookup(context.Background(), orgID,
+			contacts.Identity{Phone: rec.PhoneNumber}); err == nil {
+			contactID := contact.ID
+			recipients[i].ContactID = &contactID
 		}
 	}
 

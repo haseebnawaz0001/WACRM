@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/handlers"
+	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/templateutil"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
@@ -167,7 +168,7 @@ func TestApp_SendOutgoingMessage_TextMessage_Success(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -219,7 +220,7 @@ func TestApp_SendOutgoingMessage_TextMessage_APIError(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -252,7 +253,7 @@ func TestApp_SendOutgoingMessage_ImageMessage_WithMediaID(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -292,7 +293,7 @@ func TestApp_SendOutgoingMessage_ImageMessage_WithMediaData(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -332,7 +333,7 @@ func TestApp_SendOutgoingMessage_DocumentMessage(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -371,7 +372,7 @@ func TestApp_SendOutgoingMessage_VideoMessage(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -407,7 +408,7 @@ func TestApp_SendOutgoingMessage_AudioMessage(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -441,7 +442,7 @@ func TestApp_SendOutgoingMessage_InteractiveButtons(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -491,7 +492,7 @@ func TestApp_SendOutgoingMessage_InteractiveCTAURL(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -533,7 +534,7 @@ func TestApp_SendOutgoingMessage_TemplateMessage(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	// Create a test template
 	template := &models.Template{
@@ -598,7 +599,7 @@ func TestApp_SendOutgoingMessage_TemplateMessage_MissingTemplate(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -614,15 +615,14 @@ func TestApp_SendOutgoingMessage_TemplateMessage_MissingTemplate(t *testing.T) {
 
 	msg, err := app.SendOutgoingMessage(ctx, req, opts)
 
-	// Message is created but send fails
-	require.NoError(t, err)
-	require.NotNil(t, msg)
+	// Refused by the policy before anything is recorded or sent.
+	require.ErrorIs(t, err, messaging.ErrTemplateMissing)
+	assert.Nil(t, msg)
+	assert.Empty(t, mockServer.sentMessages)
 
-	// Verify message status is failed
-	var dbMsg models.Message
-	require.NoError(t, app.DB.First(&dbMsg, msg.ID).Error)
-	assert.Equal(t, models.MessageStatusFailed, dbMsg.Status)
-	assert.Contains(t, dbMsg.ErrorMessage, "template is required")
+	var count int64
+	app.DB.Model(&models.Message{}).Where("contact_id = ?", contact.ID).Count(&count)
+	assert.Zero(t, count)
 }
 
 func TestApp_SendOutgoingMessage_AsyncOption(t *testing.T) {
@@ -632,7 +632,7 @@ func TestApp_SendOutgoingMessage_AsyncOption(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -669,7 +669,7 @@ func TestApp_SendOutgoingMessage_SyncOption(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -702,7 +702,7 @@ func TestApp_SendOutgoingMessage_WithSentByUser(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	// Create a test user (required due to foreign key constraint)
 	user := &models.User{
@@ -749,7 +749,7 @@ func TestApp_SendOutgoingMessage_UnsupportedType(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -780,7 +780,6 @@ func TestDefaultSendOptions(t *testing.T) {
 	opts := handlers.DefaultSendOptions()
 
 	assert.True(t, opts.BroadcastWebSocket)
-	assert.True(t, opts.DispatchWebhook)
 	assert.False(t, opts.TrackSLA)
 	assert.True(t, opts.Async)
 	assert.Nil(t, opts.SentByUserID)
@@ -790,7 +789,6 @@ func TestChatbotSendOptions(t *testing.T) {
 	opts := handlers.ChatbotSendOptions()
 
 	assert.True(t, opts.BroadcastWebSocket)
-	assert.False(t, opts.DispatchWebhook)
 	assert.True(t, opts.TrackSLA)
 	assert.False(t, opts.Async)
 	assert.Nil(t, opts.SentByUserID)
@@ -800,7 +798,6 @@ func TestAPISendOptions(t *testing.T) {
 	opts := handlers.APISendOptions()
 
 	assert.False(t, opts.BroadcastWebSocket)
-	assert.True(t, opts.DispatchWebhook)
 	assert.False(t, opts.TrackSLA)
 	assert.True(t, opts.Async)
 	assert.Nil(t, opts.SentByUserID)
@@ -810,7 +807,6 @@ func TestSLASendOptions(t *testing.T) {
 	opts := handlers.SLASendOptions()
 
 	assert.True(t, opts.BroadcastWebSocket)
-	assert.False(t, opts.DispatchWebhook)
 	assert.False(t, opts.TrackSLA)
 	assert.False(t, opts.Async)
 	assert.Nil(t, opts.SentByUserID)
@@ -825,7 +821,7 @@ func TestApp_SendOutgoingMessage_ContactLastMessageUpdated(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -855,7 +851,7 @@ func TestApp_SendOutgoingMessage_MediaPreview(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 
@@ -885,7 +881,7 @@ func TestApp_SendOutgoingMessage_DocumentPreview(t *testing.T) {
 	app := newMsgTestApp(t, mockServer)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := createTestAccount(t, app, org.ID)
-	contact := testutil.CreateTestContactWith(t, app.DB, org.ID, testutil.WithContactAccount(account.Name))
+	contact := windowContact(t, app.DB, org.ID, account.Name)
 
 	ctx := testutil.TestContext(t)
 

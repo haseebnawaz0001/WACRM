@@ -3,14 +3,11 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmactions"
 	"github.com/shridarpatil/whatomate/internal/messaging"
 	"github.com/shridarpatil/whatomate/internal/models"
-	"github.com/shridarpatil/whatomate/internal/templateutil"
 	"github.com/shridarpatil/whatomate/internal/transfers"
 )
 
@@ -27,23 +24,23 @@ import (
 const ServiceWindow = messaging.ServiceWindow
 
 // automationMessenger sends on behalf of automation rules.
+//
+// It goes through the messaging service like every other path, with the
+// rule's ctx: the message.sent event is published through
+// db.WithContext(ctx), so it carries the rule's Origin and loop protection can
+// follow a chain that passes through a message (COR-01, COR-35).
 type automationMessenger struct{ app *App }
 
 // SendText sends a free-form message, which WhatsApp only allows inside the
-// service window.
+// service window. The messaging service refuses it outside the window, so the
+// run log says why instead of relaying an opaque API error.
 func (m automationMessenger) SendText(ctx context.Context, orgID, contactID uuid.UUID, text string) (uuid.UUID, error) {
 	contact, account, err := m.app.automationTarget(orgID, contactID)
 	if err != nil {
 		return uuid.Nil, err
 	}
 
-	// The window is checked here rather than left to Meta, so the run log says
-	// "outside the 24-hour window" instead of relaying an opaque API error.
-	if err := messaging.CheckFreeText(contact, time.Now().UTC()); err != nil {
-		return uuid.Nil, err
-	}
-
-	message, err := m.app.SendOutgoingMessage(ctx, OutgoingMessageRequest{
+	message, err := m.app.deliverOutgoing(ctx, OutgoingMessageRequest{
 		Account: account,
 		Contact: contact,
 		Type:    models.MessageTypeText,
@@ -67,12 +64,6 @@ func (m automationMessenger) SendTemplate(ctx context.Context, orgID, contactID,
 		First(&template).Error; err != nil {
 		return uuid.Nil, fmt.Errorf("that template no longer exists")
 	}
-	// Approval and marketing consent are the same rules every other send path
-	// applies (plan 00, F10). Consent in particular is about the message, not
-	// the mechanism that sent it.
-	if err := messaging.CheckTemplate(&template, contact, nil); err != nil {
-		return uuid.Nil, err
-	}
 
 	// The template's own account wins over the contact's: a template is
 	// approved against one WABA and cannot be sent from another.
@@ -84,22 +75,16 @@ func (m automationMessenger) SendTemplate(ctx context.Context, orgID, contactID,
 		account = resolved
 	}
 
-	// A template with an unfilled placeholder is rejected by Meta, which the
-	// run log would report as an opaque API error. Naming the parameter here
-	// tells the rule's author what to fix.
-	values := toStringMap(params)
-	for _, name := range templateutil.ExtParamNames(template.BodyContent) {
-		if strings.TrimSpace(values[name]) == "" {
-			return uuid.Nil, fmt.Errorf("template parameter %q has no value", name)
-		}
-	}
-
-	message, err := m.app.SendOutgoingMessage(ctx, OutgoingMessageRequest{
+	// Approval, consent and every value the template needs are checked by
+	// the messaging service with the values actually being sent (COR-37), so
+	// an unfilled placeholder is named in the run log rather than rejected by
+	// Meta.
+	message, err := m.app.deliverOutgoing(ctx, OutgoingMessageRequest{
 		Account:    account,
 		Contact:    contact,
 		Type:       models.MessageTypeTemplate,
 		Template:   &template,
-		BodyParams: values,
+		BodyParams: toStringMap(params),
 	}, automationSendOptions())
 	if err != nil {
 		return uuid.Nil, err
@@ -116,7 +101,6 @@ func automationSendOptions() MessageSendOptions {
 	return MessageSendOptions{
 		SenderType:         models.SenderAutomation,
 		BroadcastWebSocket: true,
-		DispatchWebhook:    true,
 		TrackSLA:           false,
 		// Synchronous, so the run log records whether it actually went.
 		Async: false,

@@ -82,14 +82,15 @@ func TestCampaignSend_UpdatesContactLastMessage(t *testing.T) {
 }
 
 // The worker has no *App and cannot reach the WebSocket hub, but it can write
-// an outbox row, which the relay fans out. Before this, campaigns produced no
-// message.outgoing event at all.
+// an outbox row, which the relay fans out. A campaign send announces itself
+// as message.sent, like every other send (COR-23); it used to emit
+// message.outgoing, the echo event, so message.sent subscribers never saw it.
 func TestCampaignSend_WritesOutgoingEventToOutbox(t *testing.T) {
 	w, msg, contact, org := runCampaignJob(t, false)
 
 	var events []models.CRMEventOutbox
 	require.NoError(t, w.DB.Where("organization_id = ? AND type = ?",
-		org.ID, string(models.WebhookEventMessageOutgoing)).Find(&events).Error)
+		org.ID, string(models.WebhookEventMessageSent)).Find(&events).Error)
 
 	require.Len(t, events, 1, "a successful campaign send records one outgoing event")
 	event := events[0]
@@ -97,7 +98,90 @@ func TestCampaignSend_WritesOutgoingEventToOutbox(t *testing.T) {
 	assert.Equal(t, contact.ID, *event.ContactID)
 	assert.Equal(t, msg.ID.String(), event.Data["message_id"])
 	assert.Equal(t, contact.PhoneNumber, event.Data["contact_phone"])
+	assert.Equal(t, string(models.SenderCampaign), event.Data["sender_type"])
 	assert.Nil(t, event.PublishedAt, "the worker records; the relay publishes")
+
+	var outgoing int64
+	require.NoError(t, w.DB.Model(&models.CRMEventOutbox{}).Where("organization_id = ? AND type = ?",
+		org.ID, string(models.WebhookEventMessageOutgoing)).Count(&outgoing).Error)
+	assert.Zero(t, outgoing, "message.outgoing is the echo event, not a campaign send")
+}
+
+// A template with a dynamic URL button needs the button's value; the worker
+// used to drop it, so the template worked from the API and failed from a
+// campaign (COR-23). The recipient's button values now reach Meta, and the
+// contact is addressed by BSUID too.
+func TestCampaignSend_IncludesURLButtonParams(t *testing.T) {
+	w := testWorker(t)
+	org, account, template, campaign, recipient := createTestCampaignData(t, w)
+
+	require.NoError(t, w.DB.Model(template).Update("buttons", models.JSONBArray{
+		map[string]any{"type": "URL", "text": "Track", "url": "https://example.com/track/{{1}}"},
+	}).Error)
+	require.NoError(t, w.DB.Model(recipient).Update("button_params", models.JSONB{"0": "ORD-123"}).Error)
+
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&captured)
+		rw.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(rw).Encode(map[string]any{
+			"messages": []map[string]any{{"id": "wamid.button"}},
+		})
+	}))
+	defer server.Close()
+	require.NoError(t, w.DB.Model(account).Update("api_version", "v21.0").Error)
+	w.WhatsApp = whatsapp.NewWithBaseURL(w.Log, server.URL)
+
+	require.NoError(t, w.HandleRecipientJob(context.Background(), &queue.RecipientJob{
+		CampaignID:     campaign.ID,
+		RecipientID:    recipient.ID,
+		OrganizationID: org.ID,
+		PhoneNumber:    recipient.PhoneNumber,
+		RecipientName:  recipient.RecipientName,
+		TemplateParams: recipient.TemplateParams,
+	}))
+
+	require.NotNil(t, captured, "the send reached Meta")
+	components := captured["template"].(map[string]any)["components"].([]any)
+	var button map[string]any
+	for _, c := range components {
+		if m := c.(map[string]any); m["type"] == "button" {
+			button = m
+		}
+	}
+	require.NotNil(t, button, "the URL button component is sent")
+	assert.Equal(t, "url", button["sub_type"])
+	assert.Equal(t, "0", button["index"])
+	assert.Equal(t, "ORD-123", button["parameters"].([]any)[0].(map[string]any)["text"])
+
+	var rec models.BulkMessageRecipient
+	require.NoError(t, w.DB.First(&rec, recipient.ID).Error)
+	assert.Equal(t, models.MessageStatusSent, rec.Status)
+	require.NotNil(t, rec.ContactID, "the recipient is linked to its contact")
+}
+
+// A recipient whose template needs a button value it does not have is failed
+// with the reason, not sent for Meta to reject.
+func TestCampaignSend_MissingURLButtonValueIsRefused(t *testing.T) {
+	w := testWorker(t)
+	org, _, template, campaign, recipient := createTestCampaignData(t, w)
+	require.NoError(t, w.DB.Model(template).Update("buttons", models.JSONBArray{
+		map[string]any{"type": "URL", "text": "Track", "url": "https://example.com/track/{{1}}"},
+	}).Error)
+
+	require.NoError(t, w.HandleRecipientJob(context.Background(), &queue.RecipientJob{
+		CampaignID:     campaign.ID,
+		RecipientID:    recipient.ID,
+		OrganizationID: org.ID,
+		PhoneNumber:    recipient.PhoneNumber,
+		RecipientName:  recipient.RecipientName,
+		TemplateParams: recipient.TemplateParams,
+	}))
+
+	var rec models.BulkMessageRecipient
+	require.NoError(t, w.DB.First(&rec, recipient.ID).Error)
+	assert.Equal(t, models.MessageStatusFailed, rec.Status)
+	assert.Contains(t, rec.ErrorMessage, "button 0 parameter")
 }
 
 // A failed send must not claim delivery: no contact update, no outgoing event.
@@ -112,7 +196,7 @@ func TestCampaignSend_FailureRecordsNoOutgoingEvent(t *testing.T) {
 	var count int64
 	require.NoError(t, w.DB.Model(&models.CRMEventOutbox{}).
 		Where("organization_id = ? AND type = ?",
-			org.ID, string(models.WebhookEventMessageOutgoing)).Count(&count).Error)
+			org.ID, string(models.WebhookEventMessageSent)).Count(&count).Error)
 	assert.Zero(t, count, "a failed send must not announce an outgoing message")
 
 	assert.Nil(t, contact.LastMessageAt, "a failed send must not update the contact")

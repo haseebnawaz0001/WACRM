@@ -1,13 +1,11 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -796,11 +794,15 @@ func (a *App) SendMessage(r *fastglue.Request) error {
 	opts := DefaultSendOptions()
 	opts.SentByUserID = &userID
 
+	// The messaging service applies the 24-hour window (COR-25): a free-form
+	// reply to a customer who last wrote days ago is refused here with a
+	// sentence the agent can act on, instead of being accepted and then
+	// rejected by Meta with a generic failure.
 	ctx := context.Background()
 	message, err := a.SendOutgoingMessage(ctx, msgReq, opts)
 	if err != nil {
 		a.Log.Error("Failed to send message", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to send message", nil, "")
+		return sendRefusal(r, err, "Failed to send message")
 	}
 
 	// Build response
@@ -959,33 +961,37 @@ func (a *App) SendMediaMessage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
 
+	msgReq := OutgoingMessageRequest{
+		Account:       account,
+		Contact:       &contact,
+		Type:          models.MessageType(mediaType),
+		MediaData:     fileData,
+		MediaMimeType: mimeType,
+		MediaFilename: fileHeader.Filename,
+		Caption:       caption,
+	}
+
+	// The 24-hour window first (COR-25), so a refused send stores no file.
+	ctx := context.Background()
+	if err := a.Messaging().Check(ctx, &msgReq); err != nil {
+		return sendRefusal(r, err, "Failed to send message")
+	}
+
 	// Save file locally first
 	localPath, err := a.saveMediaLocally(fileData, mimeType, fileHeader.Filename)
 	if err != nil {
 		a.Log.Error("Failed to save media locally", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save media", nil, "")
 	}
-
-	// Build and send via unified message sender
-	msgReq := OutgoingMessageRequest{
-		Account:       account,
-		Contact:       &contact,
-		Type:          models.MessageType(mediaType),
-		MediaData:     fileData,
-		MediaURL:      localPath,
-		MediaMimeType: mimeType,
-		MediaFilename: fileHeader.Filename,
-		Caption:       caption,
-	}
+	msgReq.MediaURL = localPath
 
 	opts := DefaultSendOptions()
 	opts.SentByUserID = &userID
 
-	ctx := context.Background()
 	message, err := a.SendOutgoingMessage(ctx, msgReq, opts)
 	if err != nil {
 		a.Log.Error("Failed to send message", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to send message", nil, "")
+		return sendRefusal(r, err, "Failed to send message")
 	}
 
 	response := MessageResponse{
@@ -1155,15 +1161,26 @@ func (a *App) SendReaction(r *fastglue.Request) error {
 		})
 	}
 
+	// Send to WhatsApp first, through the client (COR-34): it addresses the
+	// contact by BSUID too, and the agent hears about a failure instead of
+	// seeing a reaction the customer never got.
+	if message.WhatsAppMessageID == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+			"This message hasn't reached WhatsApp yet, so it can't be reacted to.", nil, "")
+	}
+	sendCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.Messaging().SendReaction(sendCtx, account, &contact, &message, req.Emoji); err != nil {
+		a.Log.Error("Failed to send reaction", "error", err, "message_id", message.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusBadGateway, "WhatsApp didn't accept the reaction. Try again.", nil, "")
+	}
+
 	// Update metadata
 	metadata["reactions"] = newReactions
 	if err := a.DB.Model(&message).Update("metadata", metadata).Error; err != nil {
 		a.Log.Error("Failed to update message reactions", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update reaction", nil, "")
 	}
-
-	// Send reaction to WhatsApp API
-	go a.sendWhatsAppReaction(account, &contact, &message, req.Emoji)
 
 	// Broadcast via WebSocket
 	a.broadcastReactionUpdate(orgID, message.ID, contact.ID, newReactions)
@@ -1172,57 +1189,6 @@ func (a *App) SendReaction(r *fastglue.Request) error {
 		"message_id": message.ID.String(),
 		"reactions":  newReactions,
 	})
-}
-
-// sendWhatsAppReaction sends a reaction to WhatsApp
-func (a *App) sendWhatsAppReaction(account *models.WhatsAppAccount, contact *models.Contact, message *models.Message, emoji string) {
-	if message.WhatsAppMessageID == "" {
-		a.Log.Warn("Cannot send reaction - message has no WhatsApp ID", "message_id", message.ID)
-		return
-	}
-
-	url := fmt.Sprintf("%s/%s/%s/messages", a.Config.WhatsApp.BaseURL, account.APIVersion, account.PhoneID)
-
-	payload := map[string]any{
-		"messaging_product": "whatsapp",
-		"recipient_type":    "individual",
-		"to":                contact.PhoneNumber,
-		"type":              "reaction",
-		"reaction": map[string]any{
-			"message_id": message.WhatsAppMessageID,
-			"emoji":      emoji, // Empty string removes the reaction
-		},
-	}
-
-	jsonPayload, err := json.Marshal(payload)
-	if err != nil {
-		a.Log.Error("Failed to marshal reaction payload", "error", err)
-		return
-	}
-
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload))
-	if err != nil {
-		a.Log.Error("Failed to create reaction request", "error", err)
-		return
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+account.AccessToken)
-
-	resp, err := a.HTTPClient.Do(req)
-	if err != nil {
-		a.Log.Error("Failed to send reaction", "error", err)
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		a.Log.Error("WhatsApp API reaction error", "status", resp.StatusCode, "body", string(body))
-		return
-	}
-
-	a.Log.Info("Reaction sent successfully", "message_id", message.WhatsAppMessageID, "emoji", emoji)
 }
 
 // AssignContactRequest represents the request to assign a contact to a user

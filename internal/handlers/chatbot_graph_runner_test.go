@@ -28,6 +28,11 @@ func newGraphTestFixtures(t *testing.T) (
 	app = newProcessorTestApp(t)
 	org, account = createProcessorTestOrg(t, app)
 	contact = testutil.CreateTestContact(t, app.DB, org.ID)
+	// A flow runs because the customer wrote, which opens the 24-hour window
+	// the bot's replies are sent inside.
+	inboundAt := time.Now()
+	require.NoError(t, app.DB.Model(contact).Update("last_inbound_at", inboundAt).Error)
+	contact.LastInboundAt = &inboundAt
 
 	session = &models.ChatbotSession{
 		BaseModel:       models.BaseModel{ID: uuid.New()},
