@@ -616,7 +616,7 @@ func (a *App) processMarketingPreference(phoneNumberID, userPhone, bsuid, value 
 			return
 		}
 	} else if bsuid != "" {
-		if err := a.DB.Where("bsuid = ? AND organization_id = ?", bsuid, account.OrganizationID).First(&contact).Error; err != nil {
+		if err := a.DB.Where("bs_uid = ? AND organization_id = ?", bsuid, account.OrganizationID).First(&contact).Error; err != nil {
 			a.Log.Info("Contact not found by BSUID for marketing preference", "bsuid", bsuid)
 			return
 		}
