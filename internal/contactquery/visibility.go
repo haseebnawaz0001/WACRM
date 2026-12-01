@@ -84,6 +84,9 @@ func Scope(v Viewer) Compiled {
 // those pass without a query. Everybody else is checked against the same SQL
 // Scope uses, in one query however many candidates there are, because this
 // runs on every broadcast and a query per connected user would not.
+//
+// A soft-deleted contact is still answered for, so the people who could see
+// it hear that it was deleted or merged away.
 func UsersWhoCanSee(db *gorm.DB, orgID, contactID uuid.UUID, candidates []uuid.UUID, canSeeAll func(uuid.UUID) bool) ([]uuid.UUID, error) {
 	if len(candidates) == 0 {
 		return nil, nil
@@ -114,7 +117,6 @@ func UsersWhoCanSee(db *gorm.DB, orgID, contactID uuid.UUID, candidates []uuid.U
 		  AND EXISTS (
 		    SELECT 1 FROM contacts
 		    WHERE contacts.id = ? AND contacts.organization_id = ?
-		      AND contacts.deleted_at IS NULL
 		      AND `+pred+`)`, restricted, contactID, orgID).
 		Scan(&visible).Error
 	if err != nil {

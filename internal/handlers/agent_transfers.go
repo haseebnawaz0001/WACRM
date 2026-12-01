@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/assignment"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
+	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
 	"github.com/shridarpatil/whatomate/internal/transfers"
@@ -463,15 +464,12 @@ func (a *App) CreateAgentTransfer(r *fastglue.Request) error {
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid agent_id", nil, "")
 		}
-		// Verify agent exists and is available
-		agent, err := findByIDAndOrg[models.User](a.DB, r, parsedAgentID, orgID, "Agent")
-		if err != nil {
+		// Verify agent is a member and is available (review SEC-16).
+		agent, ok := a.validTransferAgent(r, orgID, parsedAgentID)
+		if !ok {
 			return nil
 		}
-		if !agent.IsAvailable {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Agent is currently away", nil, "")
-		}
-		agentID = &parsedAgentID
+		agentID = &agent.ID
 	} else if teamID != nil && a.Assigner != nil {
 		// Apply team's assignment strategy
 		agentID = a.Assigner.AssignToTeam(*teamID, orgID, nil, assignment.ChatLoadCounter)
@@ -512,58 +510,23 @@ func (a *App) CreateAgentTransfer(r *fastglue.Request) error {
 		a.SetSLADeadlines(&transfer, settings)
 	}
 
-	// If agent is already assigned, mark as picked up
-	if agentID != nil {
-		a.UpdateSLAOnPickup(&transfer)
-	}
-
-	if err := a.DB.Create(&transfer).Error; err != nil {
+	// Through the transfer service (review DUP-12): the contact lock, the
+	// duplicate check, the owner pin, the session cancel, the conversation
+	// handoff and transfer.created all commit together.
+	if err := transfers.New(a.DB).Create(context.Background(), transfers.CreateInput{
+		Transfer:           &transfer,
+		AssignContactOwner: settings != nil && settings.AgentAssignment.AssignToSameAgent,
+		EndChatbotSession:  true,
+		Actor:              crmevents.UserActor(userID, ""),
+	}); err != nil {
+		if errors.Is(err, transfers.ErrAlreadyActive) {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, "Contact already has an active transfer", nil, "")
+		}
 		a.Log.Error("Failed to create agent transfer", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create transfer", nil, "")
 	}
 
-	// When AssignToSameAgent is enabled and no agent is already assigned,
-	// set the contact's assigned agent for future chat routing.
-	// Skip if already assigned to preserve a manually set relationship manager.
-	if agentID != nil && settings != nil && settings.AgentAssignment.AssignToSameAgent && contact.AssignedUserID == nil {
-		a.DB.Model(contact).Update("assigned_user_id", agentID)
-	}
-
-	// End any active chatbot session
-	a.DB.Model(&models.ChatbotSession{}).
-		Where("organization_id = ? AND contact_id = ? AND status = ?", orgID, contactID, models.SessionStatusActive).
-		Updates(map[string]any{
-			"status":       models.SessionStatusCancelled,
-			"completed_at": time.Now(),
-		})
-
-	// Same as a handoff from the chatbot: a person owns the conversation now,
-	// even while it waits in a queue, and the conversation shows who.
-	a.setConversationHandling(orgID, contactID, models.HandlingHuman)
-	a.mirrorTransfer(&transfer)
-
-	// Broadcast WebSocket notification
-	a.broadcastTransferCreated(&transfer, contact)
-
-	// Dispatch webhook for transfer created
-	var agentIDStr *string
-	var agentName *string
-	if transfer.AgentID != nil {
-		idStr := transfer.AgentID.String()
-		agentIDStr = &idStr
-	}
-	a.PublishEvent(crmevents.New(orgID, string(models.WebhookEventTransferCreated),
-		crmevents.SystemActor(), eventData(TransferEventData{
-			TransferID:      transfer.ID.String(),
-			ContactID:       contact.ID.String(),
-			ContactPhone:    contact.PhoneNumber,
-			ContactName:     contact.ProfileName,
-			Source:          transfer.Source,
-			Reason:          transfer.Notes,
-			AgentID:         agentIDStr,
-			AgentName:       agentName,
-			WhatsAppAccount: transfer.WhatsAppAccount,
-		})).ForContact(contact.ID).About(crmevents.SubjectTransfer, transfer.ID))
+	a.broadcastTransferCreated(&transfer)
 
 	// Load relations for response
 	a.DB.Preload("Agent").Preload("Team").Preload("TransferredByUser").First(&transfer, transfer.ID)
@@ -671,35 +634,25 @@ func (a *App) ResumeFromTransfer(r *fastglue.Request) error {
 	// Broadcast WebSocket notification
 	a.broadcastTransferResumed(transfer)
 
-	// Get contact for webhook data
-	var contact models.Contact
-	a.DB.Where("id = ?", transfer.ContactID).First(&contact)
-
-	// Dispatch webhook for transfer resumed
-	a.PublishEvent(crmevents.New(orgID, string(models.WebhookEventTransferResumed),
-		crmevents.SystemActor(), eventData(TransferEventData{
-			TransferID:      transfer.ID.String(),
-			ContactID:       contact.ID.String(),
-			ContactPhone:    contact.PhoneNumber,
-			ContactName:     contact.ProfileName,
-			Source:          transfer.Source,
-			WhatsAppAccount: transfer.WhatsAppAccount,
-		})).ForContact(contact.ID).About(crmevents.SubjectTransfer, transfer.ID))
-
 	return r.SendEnvelope(map[string]any{
 		"message": "Transfer resumed, chatbot is now active for this contact",
 	})
 }
 
-// AssignAgentTransfer assigns a transfer to a specific agent
+// AssignAgentTransfer assigns a transfer to an agent, moves it between team
+// queues, or returns it to the queue.
+//
+// It requires transfers:write, as the route table always said (review SEC-11).
+// It used to check nothing, so anyone signed in could take or unassign any
+// transfer in the organization; picking up from a queue is PickNextTransfer's
+// job, with its queue and team rules. The change runs through the transfer
+// service under the contact lock, and the agent and team must belong to the
+// organization (SEC-16).
 func (a *App) AssignAgentTransfer(r *fastglue.Request) error {
-	orgID, userID, err := a.getOrgAndUserID(r)
+	orgID, userID, err := a.requireAuth(r, models.ResourceTransfers, models.ActionWrite)
 	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Unauthorized", nil, "")
+		return nil
 	}
-
-	// Check permissions - users with write permission can assign transfers to others
-	hasWriteAccess := a.HasPermission(userID, models.ResourceTransfers, models.ActionWrite, orgID)
 
 	transferID, err := parsePathUUID(r, "id", "transfer")
 	if err != nil {
@@ -711,136 +664,88 @@ func (a *App) AssignAgentTransfer(r *fastglue.Request) error {
 		return nil
 	}
 
-	var transfer models.AgentTransfer
-	if err := a.DB.Where("id = ? AND organization_id = ?", transferID, orgID).
-		Preload("Contact").First(&transfer).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Transfer not found", nil, "")
-	}
-
-	if transfer.Status != models.TransferStatusActive {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Transfer is not active", nil, "")
-	}
-
-	// Determine target agent
+	// A null or empty agent returns the transfer to its queue.
 	var targetAgentID *uuid.UUID
-
 	if req.AgentID != nil && *req.AgentID != "" {
-		// Explicit assignment - requires write permission
-		if !hasWriteAccess {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "You don't have permission to assign transfers to others", nil, "")
-		}
-
 		parsedAgentID, err := uuid.Parse(*req.AgentID)
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid agent_id", nil, "")
 		}
-
-		// Verify agent exists and is available
-		agent, err := findByIDAndOrg[models.User](a.DB, r, parsedAgentID, orgID, "Agent")
-		if err != nil {
+		agent, ok := a.validTransferAgent(r, orgID, parsedAgentID)
+		if !ok {
 			return nil
 		}
-		if !agent.IsAvailable {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Agent is currently away", nil, "")
-		}
-		targetAgentID = &parsedAgentID
-	} else if req.AgentID == nil && !hasWriteAccess {
-		// User without write permission self-assigning (null means "assign to me")
-		targetAgentID = &userID
+		targetAgentID = &agent.ID
 	}
 
-	// Handle team reassignment (requires write permission)
+	in := transfers.AssignInput{
+		OrgID:      orgID,
+		TransferID: transferID,
+		AgentID:    targetAgentID,
+		Actor:      crmevents.UserActor(userID, ""),
+	}
 	if req.TeamID != nil {
-		if !hasWriteAccess {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "You don't have permission to change team assignment", nil, "")
-		}
-
-		if *req.TeamID == "" {
-			// Move to general queue
-			transfer.TeamID = nil
-		} else {
-			// Move to specific team
+		in.SetTeam = true
+		if *req.TeamID != "" {
 			parsedTeamID, err := uuid.Parse(*req.TeamID)
 			if err != nil {
 				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid team_id", nil, "")
 			}
-			// Verify team exists
-			var team models.Team
-			if err := a.DB.Where("id = ? AND organization_id = ?", parsedTeamID, orgID).First(&team).Error; err != nil {
-				return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Team not found", nil, "")
-			}
-			transfer.TeamID = &parsedTeamID
+			in.TeamID = &parsedTeamID
 		}
 	}
-
-	// Update transfer
-	transfer.AgentID = targetAgentID
-
-	// Update SLA tracking if being assigned
-	if targetAgentID != nil && transfer.SLA.PickedUpAt == nil {
-		a.UpdateSLAOnPickup(&transfer)
+	// Pin the relationship manager the same way pickup and auto-assign do:
+	// only with AssignToSameAgent and only when the contact has none.
+	// Returning a transfer to the queue leaves the owner alone (plan 10, S5).
+	if settings, _ := a.getChatbotSettingsCached(orgID, ""); settings != nil {
+		in.AssignContactOwner = settings.AgentAssignment.AssignToSameAgent
 	}
 
-	if err := a.DB.Save(&transfer).Error; err != nil {
-		a.Log.Error("Failed to assign transfer", "error", err, "transfer_id", transfer.ID)
+	transfer, err := transfers.New(a.DB).Assign(context.Background(), in)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Transfer not found", nil, "")
+	case errors.Is(err, transfers.ErrNotActive):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Transfer is not active", nil, "")
+	case errors.Is(err, membership.ErrForeignTeam):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Team not found", nil, "")
+	case membership.IsForeign(err):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Agent not found", nil, "")
+	case err != nil:
+		a.Log.Error("Failed to assign transfer", "error", err, "transfer_id", transferID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to assign transfer", nil, "")
 	}
-	a.mirrorTransfer(&transfer)
 
-	// Update contact assignment using the same rule as pickup / auto-assign:
-	// only pin the relationship manager when AssignToSameAgent is enabled and
-	// the contact has no existing manager. Active transfers already grant the
-	// assigned agent visibility, so we don't need to over-write contact.AssignedUserID.
-	if targetAgentID != nil && transfer.Contact != nil {
-		settings, _ := a.getChatbotSettingsCached(orgID, "")
-		if settings != nil && settings.AgentAssignment.AssignToSameAgent && transfer.Contact.AssignedUserID == nil {
-			a.DB.Model(transfer.Contact).Update("assigned_user_id", targetAgentID)
-		}
-	}
-	// Returning a transfer to the queue deliberately leaves the contact owner
-	// alone (plan 10, S5). The owner is the relationship manager, not the
-	// current conversation assignee: clearing it here detached contacts from
-	// their owner every time an agent stepped away, and broke IVR calls that
-	// route to the owner first. Ownership changes only through an explicit
-	// owner action.
-
-	// Broadcast WebSocket notification
-	a.broadcastTransferAssigned(&transfer)
-
-	// Dispatch webhook for transfer assigned
-	var agentIDStr *string
-	var agentName *string
-	if targetAgentID != nil {
-		idStr := targetAgentID.String()
-		agentIDStr = &idStr
-		// Get agent name
-		var agent models.User
-		if a.DB.Where("id = ?", targetAgentID).First(&agent).Error == nil {
-			agentName = &agent.FullName
-		}
-	}
-	contactPhone := ""
-	contactName := ""
-	if transfer.Contact != nil {
-		contactPhone = transfer.Contact.PhoneNumber
-		contactName = transfer.Contact.ProfileName
-	}
-	a.PublishEvent(crmevents.New(orgID, string(models.WebhookEventTransferAssigned),
-		crmevents.SystemActor(), eventData(TransferEventData{
-			TransferID:      transfer.ID.String(),
-			ContactID:       transfer.ContactID.String(),
-			ContactPhone:    contactPhone,
-			ContactName:     contactName,
-			Source:          transfer.Source,
-			AgentID:         agentIDStr,
-			AgentName:       agentName,
-			WhatsAppAccount: transfer.WhatsAppAccount,
-		})).ForContact(transfer.ContactID).About(crmevents.SubjectTransfer, transfer.ID))
+	a.broadcastTransferAssigned(transfer)
 
 	return r.SendEnvelope(map[string]any{
 		"message":  "Transfer assigned successfully",
 		"agent_id": targetAgentID,
 	})
+}
+
+// validTransferAgent checks that a transfer's target is an active member of
+// the organization (not merely someone whose home org it is, SEC-16) and is
+// available. It answers the request itself when they are not.
+func (a *App) validTransferAgent(r *fastglue.Request, orgID, agentID uuid.UUID) (*models.User, bool) {
+	if err := membership.ValidateUser(context.Background(), a.DB, orgID, agentID); err != nil {
+		if membership.IsForeign(err) {
+			_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Agent not found", nil, "")
+		} else {
+			_ = r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load agent", nil, "")
+		}
+		return nil, false
+	}
+	var agent models.User
+	if err := a.DB.Where("id = ?", agentID).First(&agent).Error; err != nil {
+		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Agent not found", nil, "")
+		return nil, false
+	}
+	if !agent.IsAvailable {
+		_ = r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Agent is currently away", nil, "")
+		return nil, false
+	}
+	return &agent, true
 }
 
 // PickNextTransfer allows an agent to pick the next unassigned transfer from the queue
@@ -1071,23 +976,23 @@ func isExcludedNumber(list models.JSONBArray, phone string) bool {
 }
 
 // WebSocket broadcast helpers
+//
+// Payloads carry ids only (review SEC-28, DUP-13): no contact name, phone
+// number or notes. The hub delivers anything naming a contact only to the
+// users who can see that contact, and the client fetches details through the
+// scoped transfers endpoint.
 
-func (a *App) broadcastTransferCreated(transfer *models.AgentTransfer, contact *models.Contact) {
+func (a *App) broadcastTransferCreated(transfer *models.AgentTransfer) {
 	if a.WSHub == nil {
 		return
 	}
 
-	contactName, phoneNumber := a.MaskContactFields(transfer.OrganizationID, contact.ProfileName, transfer.PhoneNumber)
-
 	payload := map[string]any{
 		"id":               transfer.ID.String(),
 		"contact_id":       transfer.ContactID.String(),
-		"contact_name":     contactName,
-		"phone_number":     phoneNumber,
 		"whatsapp_account": transfer.WhatsAppAccount,
 		"status":           transfer.Status,
 		"source":           transfer.Source,
-		"notes":            transfer.Notes,
 		"transferred_at":   transfer.TransferredAt.Format(time.RFC3339),
 	}
 
@@ -1158,48 +1063,31 @@ func (a *App) broadcastTransferAssigned(transfer *models.AgentTransfer) {
 	})
 }
 
-// saveAndFinalizeTransfer handles the common post-creation steps for agent transfers:
-// sets SLA deadlines, saves to DB, updates contact assignment, optionally ends chatbot sessions, and broadcasts.
-func (a *App) saveAndFinalizeTransfer(transfer *models.AgentTransfer, account *models.WhatsAppAccount, contact *models.Contact, settings *models.ChatbotSettings, endChatbotSession bool) error {
-	// Set SLA deadlines
+// saveAndFinalizeTransfer creates a bot, keyword or automation transfer
+// through the transfer service (review DUP-12, COR-29), so it takes the
+// contact lock and publishes transfer.created in its transaction like the
+// HTTP create does. ctx carries an automation's Origin.
+func (a *App) saveAndFinalizeTransfer(ctx context.Context, transfer *models.AgentTransfer, account *models.WhatsAppAccount, contact *models.Contact, settings *models.ChatbotSettings, endChatbotSession bool) error {
 	if settings != nil {
 		a.SetSLADeadlines(transfer, settings)
 	}
 
-	// If agent is already assigned, mark as picked up
-	if transfer.AgentID != nil {
-		a.UpdateSLAOnPickup(transfer)
+	actor := crmevents.SystemActor()
+	if transfer.Source == models.TransferSourceFlow || transfer.Source == models.TransferSourceKeyword ||
+		transfer.Source == models.TransferSourceChatbotDisabled {
+		actor = crmevents.BotActor()
 	}
 
-	if err := a.DB.Create(transfer).Error; err != nil {
+	if err := transfers.New(a.DB).Create(ctx, transfers.CreateInput{
+		Transfer:           transfer,
+		AssignContactOwner: settings != nil && settings.AgentAssignment.AssignToSameAgent,
+		EndChatbotSession:  endChatbotSession,
+		Actor:              actor,
+	}); err != nil {
 		return err
 	}
 
-	// Update contact assignment if agent assigned, but only when AssignToSameAgent
-	// is enabled and no relationship manager is already set. Active transfers
-	// already grant the assigned agent visibility into the chat.
-	if transfer.AgentID != nil && settings != nil && settings.AgentAssignment.AssignToSameAgent && contact.AssignedUserID == nil {
-		a.DB.Model(contact).Update("assigned_user_id", transfer.AgentID)
-	}
-
-	// End any active chatbot session
-	if endChatbotSession {
-		a.DB.Model(&models.ChatbotSession{}).
-			Where("organization_id = ? AND contact_id = ? AND status = ?", account.OrganizationID, contact.ID, models.SessionStatusActive).
-			Updates(map[string]any{
-				"status":       models.SessionStatusCancelled,
-				"completed_at": time.Now(),
-			})
-	}
-
-	// A transfer means a person now owns the conversation, even while it is
-	// still waiting in a queue (plan 10, S5).
-	a.setConversationHandling(account.OrganizationID, contact.ID, models.HandlingHuman)
-	a.mirrorTransfer(transfer)
-
-	// Broadcast to WebSocket
-	a.broadcastTransferCreated(transfer, contact)
-
+	a.broadcastTransferCreated(transfer)
 	return nil
 }
 
@@ -1237,7 +1125,7 @@ func (a *App) createTransferToQueue(account *models.WhatsAppAccount, contact *mo
 		TransferredAt:   time.Now(),
 	}
 
-	if err := a.saveAndFinalizeTransfer(&transfer, account, contact, settings, false); err != nil {
+	if err := a.saveAndFinalizeTransfer(context.Background(), &transfer, account, contact, settings, false); err != nil {
 		a.Log.Error("Failed to create transfer to queue", "error", err, "contact_id", contact.ID, "source", string(source))
 		return
 	}
@@ -1287,7 +1175,7 @@ func (a *App) createTransferFromKeyword(account *models.WhatsAppAccount, contact
 		TransferredAt:   time.Now(),
 	}
 
-	if err := a.saveAndFinalizeTransfer(&transfer, account, contact, settings, true); err != nil {
+	if err := a.saveAndFinalizeTransfer(context.Background(), &transfer, account, contact, settings, true); err != nil {
 		a.Log.Error("Failed to create keyword-triggered transfer", "error", err, "contact_id", contact.ID)
 		return
 	}
@@ -1311,6 +1199,13 @@ func (a *App) createTransferFromKeyword(account *models.WhatsAppAccount, contact
 // shut, or do nothing because somebody is already handling it — and a caller
 // that cannot tell those apart reports success either way.
 func (a *App) createTransferToTeam(account *models.WhatsAppAccount, contact *models.Contact, teamID uuid.UUID, notes string, source models.TransferSource) transfers.Outcome {
+	return a.createTransferToTeamCtx(context.Background(), account, contact, teamID, notes, source)
+}
+
+// createTransferToTeamCtx is createTransferToTeam with the caller's context, so
+// a handoff made by an automation keeps the rule's Origin on the events it
+// publishes (loop protection, batch C).
+func (a *App) createTransferToTeamCtx(ctx context.Context, account *models.WhatsAppAccount, contact *models.Contact, teamID uuid.UUID, notes string, source models.TransferSource) transfers.Outcome {
 	if a.hasActiveAgentTransfer(account.OrganizationID, contact.ID) {
 		a.Log.Debug("Contact already has active transfer, skipping team transfer", "contact_id", contact.ID, "team_id", teamID)
 		return transfers.AlreadyActive
@@ -1326,7 +1221,7 @@ func (a *App) createTransferToTeam(account *models.WhatsAppAccount, contact *mod
 			if settings.BusinessHours.OutOfHoursMessage != "" {
 				_ = a.sendAndSaveTextMessage(account, contact, settings.BusinessHours.OutOfHoursMessage)
 			}
-			a.setConversationHandling(account.OrganizationID, contact.ID, models.HandlingHandoffPending)
+			a.setConversationHandlingCtx(ctx, account.OrganizationID, contact.ID, models.HandlingHandoffPending)
 			return transfers.SuppressedOutOfHours
 		}
 	}
@@ -1350,7 +1245,10 @@ func (a *App) createTransferToTeam(account *models.WhatsAppAccount, contact *mod
 		TransferredAt:   time.Now(),
 	}
 
-	if err := a.saveAndFinalizeTransfer(&transfer, account, contact, settings, true); err != nil {
+	if err := a.saveAndFinalizeTransfer(ctx, &transfer, account, contact, settings, true); err != nil {
+		if errors.Is(err, transfers.ErrAlreadyActive) {
+			return transfers.AlreadyActive
+		}
 		a.Log.Error("Failed to create team transfer", "error", err, "contact_id", contact.ID, "team_id", teamID)
 		return transfers.Failed
 	}
@@ -1414,7 +1312,13 @@ func (a *App) ReturnAgentTransfersToQueue(userID, orgID uuid.UUID) int {
 // The consequence of a miss is a conversation shown in the wrong inbox view
 // until the next thing touches it.
 func (a *App) setConversationHandling(orgID, contactID uuid.UUID, handling models.ConversationHandling) {
-	if err := a.Conversations().SetHandling(context.Background(), orgID, contactID, handling); err != nil {
+	a.setConversationHandlingCtx(context.Background(), orgID, contactID, handling)
+}
+
+// setConversationHandlingCtx is setConversationHandling with the caller's
+// context (an automation's Origin travels on it).
+func (a *App) setConversationHandlingCtx(ctx context.Context, orgID, contactID uuid.UUID, handling models.ConversationHandling) {
+	if err := a.Conversations().SetHandling(ctx, orgID, contactID, handling); err != nil {
 		a.Log.Error("Failed to update conversation handling",
 			"error", err, "contact_id", contactID, "handling", handling)
 	}

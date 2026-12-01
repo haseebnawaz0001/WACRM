@@ -113,3 +113,17 @@ func foreignAudioReference(orgID uuid.UUID, menu any) (string, bool) {
 func ivrAudioLikeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
+
+// orgMayUseAudioFile reports whether an org may point its hold music or
+// ringback setting at a file: empty (back to the default), a plain file name
+// with no path, and one the org can already reach — its own org-prefixed
+// upload, the server default, or a legacy file it already references.
+func (a *App) orgMayUseAudioFile(orgID uuid.UUID, filename string) bool {
+	if filename == "" {
+		return true
+	}
+	if strings.ContainsAny(filename, "/\\") || strings.Contains(filename, "..") {
+		return false
+	}
+	return a.ivrAudioVisibleToOrg(orgID, filename)
+}

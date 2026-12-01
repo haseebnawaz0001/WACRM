@@ -461,48 +461,31 @@ class WebSocketService {
     }
   }
 
-  private handleAgentTransfer(payload: any) {
+  // Transfer broadcasts carry ids only (no name, phone or notes), and the
+  // server sends them only to users who can see the contact. Details come
+  // from the scoped transfers endpoint.
+  private async handleAgentTransfer(payload: any) {
     const transfersStore = useTransfersStore()
     const authStore = useAuthStore()
 
-    // Add transfer to store with default SLA values
-    transfersStore.addTransfer({
-      id: payload.id,
-      contact_id: payload.contact_id,
-      contact_name: payload.contact_name || payload.phone_number,
-      phone_number: payload.phone_number,
-      whatsapp_account: payload.whatsapp_account,
-      status: payload.status,
-      source: payload.source || 'manual',
-      agent_id: payload.agent_id,
-      team_id: payload.team_id,
-      notes: payload.notes,
-      transferred_at: payload.transferred_at,
-      // Default SLA values - will be updated on next fetch
-      sla_breached: false,
-      escalation_level: 0
-    })
-
-    // Refresh to get complete data including SLA fields
-    transfersStore.fetchTransfers({ status: 'active' })
+    await transfersStore.fetchTransfers({ status: 'active' })
 
     // Toast only the assigned agent — managers/admins get notification noise
     // for every transfer in the org otherwise. They can keep the Transfers
     // page open if they want live updates.
     const currentUserId = authStore.user?.id
-    const isAssignedToMe = payload.agent_id === currentUserId
+    if (!currentUserId || payload.agent_id !== currentUserId) return
 
-    if (isAssignedToMe) {
-      const contactName = payload.contact_name || payload.phone_number
-      toast.info('New Transfer', {
-        description: `${contactName} has been transferred to ${isAssignedToMe ? 'you' : 'agent queue'}`,
-        duration: 5000,
-        action: {
-          label: 'View',
-          onClick: () => router.push('/chatbot/transfers')
-        }
-      })
-    }
+    const transfer = transfersStore.transfers.find(t => t.id === payload.id)
+    const contactName = transfer?.contact_name || transfer?.phone_number || 'A contact'
+    toast.info('New Transfer', {
+      description: `${contactName} has been transferred to you`,
+      duration: 5000,
+      action: {
+        label: 'View',
+        onClick: () => router.push('/chatbot/transfers')
+      }
+    })
   }
 
   private handleAgentTransferResume(payload: any) {
@@ -547,7 +530,7 @@ class WebSocketService {
     }
   }
 
-  private handleTransferEscalation(payload: any) {
+  private async handleTransferEscalation(payload: any) {
     const authStore = useAuthStore()
     const currentUserId = authStore.user?.id
 
@@ -560,7 +543,12 @@ class WebSocketService {
     // manager too; that's just noise and risks burying real alerts.
     if (shouldNotify) {
       const levelName = payload.level_name === 'critical' ? 'Critical' : 'Warning'
-      const contactName = payload.contact_name || payload.phone_number
+      // The payload carries ids only; the name comes from the scoped
+      // transfers endpoint.
+      const transfersStore = useTransfersStore()
+      await transfersStore.fetchTransfers({ status: 'active' })
+      const transfer = transfersStore.transfers.find(t => t.id === payload.id)
+      const contactName = transfer?.contact_name || transfer?.phone_number || 'A contact'
 
       // Play notification sound
       playNotificationSound()

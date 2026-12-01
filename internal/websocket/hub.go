@@ -27,6 +27,23 @@ type Hub struct {
 
 	// logger
 	log logf.Logger
+
+	// audience, when set, narrows a broadcast about one contact to the users
+	// who can see that contact (review SEC-28). It is the application's single
+	// visibility rule; the hub knows nothing about permissions itself.
+	audienceMu sync.RWMutex
+	audience   AudienceFunc
+}
+
+// AudienceFunc returns which of candidates may see a contact.
+type AudienceFunc func(orgID, contactID uuid.UUID, candidates []uuid.UUID) []uuid.UUID
+
+// SetAudience installs the visibility rule used for broadcasts that name a
+// contact.
+func (h *Hub) SetAudience(fn AudienceFunc) {
+	h.audienceMu.Lock()
+	h.audience = fn
+	h.audienceMu.Unlock()
 }
 
 // NewHub creates a new Hub instance
@@ -146,7 +163,10 @@ func (h *Hub) broadcastMessage(msg BroadcastMessage) {
 	}
 
 	// Iterate through all users in the organization
-	for _, userClients := range orgClients {
+	for userID, userClients := range orgClients {
+		if msg.Users != nil && !msg.Users[userID] {
+			continue
+		}
 		// Iterate through all clients (tabs) for each user
 		for client := range userClients {
 			if !client.wants(msg) {
@@ -217,12 +237,97 @@ func (h *Hub) Broadcast(msg BroadcastMessage) {
 	}
 }
 
-// BroadcastToOrg sends a message to all clients in an organization
+// BroadcastToOrg sends a message to all clients in an organization.
+//
+// A message whose payload names a contact (a "contact_id") goes only to the
+// users who can see that contact, when an audience rule is installed (review
+// SEC-28). Every org-wide broadcast about a contact — transfers, SLA,
+// reactions, typed CRM events — therefore respects visibility without each
+// call site remembering to.
 func (h *Hub) BroadcastToOrg(orgID uuid.UUID, msg WSMessage) {
+	users, ok := h.contactAudience(orgID, msg)
+	if ok && len(users) == 0 {
+		return
+	}
 	h.Broadcast(BroadcastMessage{
 		OrgID:   orgID,
+		Users:   users,
 		Message: msg,
 	})
+}
+
+// contactAudience resolves the users allowed to receive msg. ok is false when
+// the message names no contact (or no rule is installed) and needs no
+// narrowing.
+func (h *Hub) contactAudience(orgID uuid.UUID, msg WSMessage) (map[uuid.UUID]bool, bool) {
+	h.audienceMu.RLock()
+	fn := h.audience
+	h.audienceMu.RUnlock()
+	if fn == nil {
+		return nil, false
+	}
+	contactID, ok := payloadContactID(msg.Payload)
+	if !ok {
+		return nil, false
+	}
+	allowed := fn(orgID, contactID, h.OnlineUserIDs(orgID))
+	users := make(map[uuid.UUID]bool, len(allowed))
+	for _, id := range allowed {
+		users[id] = true
+	}
+	return users, true
+}
+
+// payloadContactID reads a contact id from a broadcast payload.
+func payloadContactID(payload any) (uuid.UUID, bool) {
+	var raw any
+	switch p := payload.(type) {
+	case map[string]any:
+		raw = p["contact_id"]
+	case map[string]string:
+		raw = p["contact_id"]
+	default:
+		return uuid.Nil, false
+	}
+	switch v := raw.(type) {
+	case uuid.UUID:
+		return v, v != uuid.Nil
+	case *uuid.UUID:
+		if v == nil {
+			return uuid.Nil, false
+		}
+		return *v, true
+	case string:
+		id, err := uuid.Parse(v)
+		return id, err == nil
+	}
+	return uuid.Nil, false
+}
+
+// DisconnectUser closes every connection a user has — in one organization, or
+// in all of them when orgID is nil (follow-up to SEC-04/SEC-08).
+//
+// Revoking sessions stopped new requests, but a socket opened before the
+// revocation stayed open and kept receiving every broadcast. Unregistering
+// closes the client's send channel, which ends its write pump and closes the
+// connection; the client must sign in again to reconnect.
+func (h *Hub) DisconnectUser(orgID *uuid.UUID, userID uuid.UUID) int {
+	h.mu.RLock()
+	var victims []*Client
+	for org, orgClients := range h.clients {
+		if orgID != nil && org != *orgID {
+			continue
+		}
+		for client := range orgClients[userID] {
+			victims = append(victims, client)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, client := range victims {
+		h.unregister <- client
+	}
+	return len(victims)
 }
 
 // BroadcastToContact sends a message to clients viewing a specific contact
@@ -351,6 +456,12 @@ func (c *Client) wants(msg BroadcastMessage) bool {
 }
 
 // BroadcastToTopic delivers to the clients watching one topic (plan 10, S10).
+// A message naming a contact still goes only to users who can see it: a
+// subscription is client-controlled, so it is not a permission.
 func (h *Hub) BroadcastToTopic(orgID uuid.UUID, topic string, msg WSMessage) {
-	h.Broadcast(BroadcastMessage{OrgID: orgID, Topic: topic, Message: msg})
+	users, ok := h.contactAudience(orgID, msg)
+	if ok && len(users) == 0 {
+		return
+	}
+	h.Broadcast(BroadcastMessage{OrgID: orgID, Topic: topic, Users: users, Message: msg})
 }
