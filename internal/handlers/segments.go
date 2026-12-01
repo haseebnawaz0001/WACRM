@@ -14,6 +14,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/segments"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // Segments returns the segment service.
@@ -140,27 +141,36 @@ func (a *App) saveSegment(r *fastglue.Request, orgID, userID uuid.UUID, id *uuid
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load contact fields", nil, "")
 	}
 
-	segment, err := a.Segments().Save(context.Background(), registry, segments.SaveInput{
-		OrgID:       orgID,
-		ID:          id,
-		Name:        req.Name,
-		Description: req.Description,
-		Filter:      filter,
-		Visibility:  req.Visibility,
-		ActorID:     userID,
-	})
-	if err != nil {
-		// A rejected filter, a duplicate name or a cycle are all the caller's
-		// mistake, and each message names what is wrong.
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
-	}
-
 	action := models.AuditActionCreated
 	if id != nil {
 		action = models.AuditActionUpdated
 	}
-	a.logAudit(orgID, userID, models.ResourceSegments, segment.ID, action, nil,
-		map[string]any{"name": segment.Name})
+	var segment *models.Segment
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		segment, err = segments.New(tx).Save(context.Background(), registry, segments.SaveInput{
+			OrgID:       orgID,
+			ID:          id,
+			Name:        req.Name,
+			Description: req.Description,
+			Filter:      filter,
+			Visibility:  req.Visibility,
+			ActorID:     userID,
+		})
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceSegments, segment.ID, action, nil,
+			map[string]any{"name": segment.Name})
+	})
+	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to save segment")
+		}
+		// A rejected filter, a duplicate name or a cycle are all the caller's
+		// mistake, and each message names what is wrong.
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
+	}
 
 	return r.SendEnvelope(map[string]any{"segment": toSegmentResponse(*segment)})
 }
@@ -228,16 +238,23 @@ func (a *App) DeleteSegment(r *fastglue.Request) error {
 			map[string]any{"dependents": rules}, "")
 	}
 
-	if err := a.Segments().Delete(context.Background(), orgID, segmentID); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := segments.New(tx).Delete(context.Background(), orgID, segmentID); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceSegments, segmentID, models.AuditActionDeleted, nil, nil)
+	})
+	if err != nil {
 		if errors.Is(err, segments.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Segment not found", nil, "")
+		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to delete segment")
 		}
 		// A segment another segment or campaign points at cannot simply go:
 		// the message names the dependents so the caller can unpick them.
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceSegments, segmentID, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 

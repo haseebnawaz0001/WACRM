@@ -15,12 +15,19 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // Automations returns the rule service, wired to this organization's filter
 // fields so a condition on a custom field is recognised rather than rejected.
 func (a *App) Automations() *automation.Service {
-	svc := automation.New(a.DB)
+	return a.automationsOn(a.DB)
+}
+
+// automationsOn is Automations bound to db, so a handler can make a rule change
+// and its audit row in one transaction (SEC-34).
+func (a *App) automationsOn(db *gorm.DB) *automation.Service {
+	svc := automation.New(db)
 	svc.BuildRegistry = func(_ context.Context, orgID uuid.UUID) (*contactquery.Registry, error) {
 		return a.contactRegistry(orgID)
 	}
@@ -125,6 +132,16 @@ func sendAutomationError(r *fastglue.Request, err error) error {
 	return r.SendErrorEnvelope(fasthttp.StatusBadRequest, strings.TrimPrefix(err.Error(), "automation: "), nil, "")
 }
 
+// sendAutomationWriteError reports a failed rule change: a failed audit write
+// is a server error (SEC-34); anything else is the rule's own problem.
+func (a *App) sendAutomationWriteError(r *fastglue.Request, err error, verb string) error {
+	if errors.Is(err, errAuditWrite) {
+		a.Log.Error("Failed to "+verb+" automation", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to "+verb+" automation", nil, "")
+	}
+	return sendAutomationError(r, err)
+}
+
 type automationRequest struct {
 	Name          string                  `json:"name"`
 	Description   string                  `json:"description"`
@@ -223,13 +240,19 @@ func (a *App) CreateAutomation(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
-	rule, err := a.Automations().Create(context.Background(), orgID, req.input(userID))
+	var rule *models.AutomationRule
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		rule, err = a.automationsOn(tx).Create(context.Background(), orgID, req.input(userID))
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceAutomations, rule.ID, models.AuditActionCreated, nil,
+			map[string]any{"name": rule.Name, "trigger": rule.TriggerType})
+	})
 	if err != nil {
-		return sendAutomationError(r, err)
+		return a.sendAutomationWriteError(r, err, "create")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceAutomations, rule.ID, models.AuditActionCreated, nil,
-		map[string]any{"name": rule.Name, "trigger": rule.TriggerType})
 	return r.SendEnvelope(map[string]any{"automation": a.automationDetail(rule)})
 }
 
@@ -267,16 +290,22 @@ func (a *App) UpdateAutomation(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
-	rule, err := a.Automations().Update(context.Background(), orgID, ruleID, req.input(userID))
+	var rule *models.AutomationRule
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		rule, err = a.automationsOn(tx).Update(context.Background(), orgID, ruleID, req.input(userID))
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceAutomations, rule.ID, models.AuditActionUpdated, nil,
+			map[string]any{"name": rule.Name, "trigger": rule.TriggerType})
+	})
 	if err != nil {
 		if errors.Is(err, automation.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Automation not found", nil, "")
 		}
-		return sendAutomationError(r, err)
+		return a.sendAutomationWriteError(r, err, "update")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceAutomations, rule.ID, models.AuditActionUpdated, nil,
-		map[string]any{"name": rule.Name, "trigger": rule.TriggerType})
 	return r.SendEnvelope(map[string]any{"automation": a.automationDetail(rule)})
 }
 
@@ -291,15 +320,19 @@ func (a *App) DeleteAutomation(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid automation id", nil, "")
 	}
 
-	if err := a.Automations().Delete(context.Background(), orgID, ruleID); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := a.automationsOn(tx).Delete(context.Background(), orgID, ruleID); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceAutomations, ruleID, models.AuditActionDeleted, nil, nil)
+	})
+	if err != nil {
 		if errors.Is(err, automation.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Automation not found", nil, "")
 		}
 		a.Log.Error("Failed to delete automation", "error", err, "rule_id", ruleID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete automation", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceAutomations, ruleID, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 
@@ -327,18 +360,24 @@ func (a *App) setAutomationEnabled(r *fastglue.Request, orgID, userID uuid.UUID,
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid automation id", nil, "")
 	}
 
-	rule, err := a.Automations().SetEnabled(context.Background(), orgID, ruleID, enabled)
+	var rule *models.AutomationRule
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		rule, err = a.automationsOn(tx).SetEnabled(context.Background(), orgID, ruleID, enabled)
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceAutomations, ruleID, models.AuditActionUpdated, nil,
+			map[string]any{"enabled": enabled})
+	})
 	if err != nil {
 		// Every failure here used to come back as "Automation not found",
 		// which is only one of the things that can go wrong.
 		if errors.Is(err, automation.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Automation not found", nil, "")
 		}
-		return sendAutomationError(r, err)
+		return a.sendAutomationWriteError(r, err, "update")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceAutomations, ruleID, models.AuditActionUpdated, nil,
-		map[string]any{"enabled": enabled})
 	return r.SendEnvelope(map[string]any{"automation": a.automationDetail(rule)})
 }
 

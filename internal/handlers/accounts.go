@@ -378,16 +378,19 @@ func (a *App) DeleteAccount(r *fastglue.Request) error {
 		return nil
 	}
 
-	if err := a.DB.Delete(account).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(account).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"account", id, models.AuditActionDeleted, account, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete account", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete account", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateWhatsAppAccountCache(account.PhoneID)
-
-	a.logAudit(orgID, userID,
-		"account", id, models.AuditActionDeleted, account, nil)
 
 	return r.SendEnvelope(map[string]string{"message": "Account deleted successfully"})
 }
@@ -1041,17 +1044,22 @@ func (a *App) RegisterPhoneNumber(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, err.Error(), nil, "")
 	}
 
-	if err := a.DB.Save(account).Error; err != nil {
+	// Meta has registered the number by now; the local record and its audit
+	// row commit together (SEC-34).
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(account).Error; err != nil {
+			return err
+		}
+		tx.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
+		return a.logAuditTx(tx, orgID, userID,
+			"account", account.ID, models.AuditActionUpdated, &oldAccount, account)
+	}); err != nil {
+		a.Log.Error("Failed to update account status", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update account status", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateWhatsAppAccountCache(account.PhoneID)
-
-	// Log audit!
-	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(account, "id = ?", account.ID)
-	a.logAudit(orgID, userID,
-		"account", account.ID, models.AuditActionUpdated, &oldAccount, account)
 
 	return r.SendEnvelope(map[string]interface{}{
 		"success": true,

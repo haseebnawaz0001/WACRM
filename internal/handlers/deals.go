@@ -226,13 +226,21 @@ func (a *App) CreateDeal(r *fastglue.Request) error {
 	}
 	in.ExpectedCloseDate = req.ExpectedCloseDate
 
-	deal, err := a.Deals().Create(context.Background(), in)
+	var deal *models.Deal
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if deal, err = deals.New(tx).Create(context.Background(), in); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionCreated, nil,
+			map[string]any{"title": deal.Title, "value": deal.Value, "stage_id": deal.StageID})
+	})
 	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to create deal")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionCreated, nil,
-		map[string]any{"title": deal.Title, "value": deal.Value, "stage_id": deal.StageID})
 
 	a.broadcastDeal(orgID, deal)
 	return r.SendEnvelope(map[string]any{"deal": a.toDealResponse(orgID, *deal)})
@@ -315,16 +323,24 @@ func (a *App) UpdateDeal(r *fastglue.Request) error {
 		in.ExpectedCloseDate = &req.ExpectedCloseDate
 	}
 
-	deal, err := a.Deals().Update(context.Background(), orgID, dealID, in, crmActorForUser(userID))
+	var deal *models.Deal
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if deal, err = deals.New(tx).Update(context.Background(), orgID, dealID, in, crmActorForUser(userID)); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionUpdated, nil,
+			map[string]any{"title": deal.Title, "value": deal.Value})
+	})
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Deal not found", nil, "")
 		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to update deal")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionUpdated, nil,
-		map[string]any{"title": deal.Title, "value": deal.Value})
 
 	a.broadcastDeal(orgID, deal)
 	return r.SendEnvelope(map[string]any{"deal": a.toDealResponse(orgID, *deal)})
@@ -344,15 +360,19 @@ func (a *App) DeleteDeal(r *fastglue.Request) error {
 		return nil
 	}
 
-	if err := a.Deals().Delete(context.Background(), orgID, dealID, crmActorForUser(userID)); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deals.New(tx).Delete(context.Background(), orgID, dealID, crmActorForUser(userID)); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceDeals, dealID, models.AuditActionDeleted, nil, nil)
+	})
+	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Deal not found", nil, "")
 		}
 		a.Log.Error("Failed to delete deal", "error", err, "deal_id", dealID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete deal", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceDeals, dealID, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 
@@ -394,16 +414,24 @@ func (a *App) MoveDeal(r *fastglue.Request) error {
 		in.AfterID = &parsed
 	}
 
-	deal, err := a.Deals().Move(context.Background(), orgID, dealID, in, crmActorForUser(userID))
+	var deal *models.Deal
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if deal, err = deals.New(tx).Move(context.Background(), orgID, dealID, in, crmActorForUser(userID)); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionUpdated, nil,
+			map[string]any{"stage_id": deal.StageID, "status": deal.Status})
+	})
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Deal not found", nil, "")
 		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to move deal")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceDeals, deal.ID, models.AuditActionUpdated, nil,
-		map[string]any{"stage_id": deal.StageID, "status": deal.Status})
 
 	a.broadcastDeal(orgID, deal)
 	return r.SendEnvelope(map[string]any{"deal": a.toDealResponse(orgID, *deal)})

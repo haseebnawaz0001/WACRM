@@ -247,13 +247,16 @@ func (a *App) CreateInvite(r *fastglue.Request) error {
 	}
 	invite.TokenHash = hashInviteToken(token)
 
-	if err := a.DB.Omit("Role", "Organization").Create(&invite).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("Role", "Organization").Create(&invite).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, "invite", invite.ID, models.AuditActionCreated, nil,
+			map[string]any{"email": invite.Email, "role_id": invite.RoleID, "max_uses": invite.MaxUses, "expires_at": invite.ExpiresAt})
+	}); err != nil {
 		a.Log.Error("Failed to create invite", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create invite", nil, "")
 	}
-
-	a.logAudit(orgID, userID, "invite", invite.ID, models.AuditActionCreated, nil,
-		map[string]any{"email": invite.Email, "role_id": invite.RoleID, "max_uses": invite.MaxUses, "expires_at": invite.ExpiresAt})
 
 	return r.SendEnvelope(map[string]any{
 		"invite": inviteToResponse(&invite, time.Now()),
@@ -272,17 +275,25 @@ func (a *App) RevokeInvite(r *fastglue.Request) error {
 		return nil
 	}
 	now := time.Now()
-	res := a.DB.Model(&models.OrganizationInvite{}).
-		Where("id = ? AND organization_id = ?", id, orgID).
-		Updates(map[string]any{"revoked": true, "revoked_at": now})
-	if res.Error != nil {
-		a.Log.Error("Failed to revoke invite", "error", res.Error)
+	var revoked int64
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.OrganizationInvite{}).
+			Where("id = ? AND organization_id = ?", id, orgID).
+			Updates(map[string]any{"revoked": true, "revoked_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if revoked = res.RowsAffected; revoked == 0 {
+			return nil
+		}
+		return a.logAuditTx(tx, orgID, userID, "invite", id, models.AuditActionDeleted, nil, nil)
+	}); err != nil {
+		a.Log.Error("Failed to revoke invite", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to cancel invite", nil, "")
 	}
-	if res.RowsAffected == 0 {
+	if revoked == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Invite not found", nil, "")
 	}
-	a.logAudit(orgID, userID, "invite", id, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]string{"message": "Invite cancelled"})
 }
 

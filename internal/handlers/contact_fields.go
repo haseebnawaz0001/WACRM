@@ -152,12 +152,15 @@ func (a *App) CreateContactField(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, "A field with this key already exists", nil, "")
 	}
 
-	if err := a.DB.Create(def).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(def).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionCreated, nil, contactFieldAuditSnapshot(def))
+	}); err != nil {
 		a.Log.Error("Failed to create contact field", "error", err, "key", def.Key)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create contact field", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceContactFields, def.ID, models.AuditActionCreated, nil, contactFieldAuditSnapshot(def))
 	return r.SendEnvelope(map[string]any{"field": toContactFieldResponse(*def)})
 }
 

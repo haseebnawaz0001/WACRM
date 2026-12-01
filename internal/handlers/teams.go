@@ -179,16 +179,18 @@ func (a *App) CreateTeam(r *fastglue.Request) error {
 		UpdatedByID:         &userID,
 	}
 
-	if err := a.DB.Create(&team).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&team).Error; err != nil {
+			return err
+		}
+		// Preload relations for response
+		tx.Preload("CreatedBy").Preload("UpdatedBy").First(&team, "id = ?", team.ID)
+		return a.logAuditTx(tx, orgID, userID,
+			"team", team.ID, models.AuditActionCreated, nil, &team)
+	}); err != nil {
 		a.Log.Error("Failed to create team", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create team", nil, "")
 	}
-
-	// Preload relations for response
-	a.DB.Preload("CreatedBy").Preload("UpdatedBy").First(&team, "id = ?", team.ID)
-
-	a.logAudit(orgID, userID,
-		"team", team.ID, models.AuditActionCreated, nil, &team)
 
 	return r.SendEnvelope(map[string]any{"team": buildTeamResponse(&team, false)})
 }
@@ -248,7 +250,15 @@ func (a *App) UpdateTeam(r *fastglue.Request) error {
 	team.PerAgentTimeoutSecs = req.PerAgentTimeoutSecs
 	team.UpdatedByID = &userID
 
-	if err := a.DB.Save(&team).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&team).Error; err != nil {
+			return err
+		}
+		// Preload relations for response
+		tx.Preload("CreatedBy").Preload("UpdatedBy").Preload("Members").Preload("Members.User").First(&team, "id = ?", team.ID)
+		return a.logAuditTx(tx, orgID, userID,
+			"team", team.ID, models.AuditActionUpdated, &oldTeam, &team)
+	}); err != nil {
 		a.Log.Error("Failed to update team", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update team", nil, "")
 	}
@@ -256,12 +266,6 @@ func (a *App) UpdateTeam(r *fastglue.Request) error {
 	if a.Assigner != nil {
 		a.Assigner.InvalidateTeamCache(teamID)
 	}
-
-	// Preload relations for response
-	a.DB.Preload("CreatedBy").Preload("UpdatedBy").Preload("Members").Preload("Members.User").First(&team, "id = ?", team.ID)
-
-	a.logAudit(orgID, userID,
-		"team", team.ID, models.AuditActionUpdated, &oldTeam, &team)
 
 	return r.SendEnvelope(map[string]any{"team": buildTeamResponse(&team, false)})
 }

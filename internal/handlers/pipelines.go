@@ -13,6 +13,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // ListPipelines returns the organization's boards with their stages.
@@ -60,25 +61,33 @@ func (a *App) CreatePipeline(r *fastglue.Request) error {
 		currency = strings.ToUpper(*req.Currency)
 	}
 
-	pipeline, err := a.Deals().CreatePipeline(context.Background(), orgID, name, currency, &userID)
+	var pipeline *models.Pipeline
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		svc := deals.New(tx)
+		var err error
+		if pipeline, err = svc.CreatePipeline(context.Background(), orgID, name, currency, &userID); err != nil {
+			return err
+		}
+		// Labels are an edit rather than part of creation, so the create path has
+		// one job and the validation lives in one place.
+		if req.ObjectLabelSingular != nil || req.ObjectLabelPlural != nil {
+			pipeline, err = svc.UpdatePipeline(context.Background(), orgID, pipeline.ID, deals.PipelineInput{
+				ObjectLabelSingular: req.ObjectLabelSingular,
+				ObjectLabelPlural:   req.ObjectLabelPlural,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, pipeline.ID, models.AuditActionCreated, nil,
+			map[string]any{"name": pipeline.Name})
+	})
 	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to create pipeline")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	// Labels are an edit rather than part of creation, so the create path has
-	// one job and the validation lives in one place.
-	if req.ObjectLabelSingular != nil || req.ObjectLabelPlural != nil {
-		pipeline, err = a.Deals().UpdatePipeline(context.Background(), orgID, pipeline.ID, deals.PipelineInput{
-			ObjectLabelSingular: req.ObjectLabelSingular,
-			ObjectLabelPlural:   req.ObjectLabelPlural,
-		})
-		if err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
-		}
-	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, pipeline.ID, models.AuditActionCreated, nil,
-		map[string]any{"name": pipeline.Name})
 	return r.SendEnvelope(map[string]any{"pipeline": pipeline})
 }
 
@@ -116,23 +125,32 @@ func (a *App) UpdatePipeline(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
-	pipeline, err := a.Deals().UpdatePipeline(context.Background(), orgID, pipelineID, deals.PipelineInput{
-		Name:                req.Name,
-		ObjectLabelSingular: req.ObjectLabelSingular,
-		ObjectLabelPlural:   req.ObjectLabelPlural,
-		Currency:            req.Currency,
-		IsDefault:           req.IsDefault,
-		Position:            req.Position,
+	var pipeline *models.Pipeline
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		pipeline, err = deals.New(tx).UpdatePipeline(context.Background(), orgID, pipelineID, deals.PipelineInput{
+			Name:                req.Name,
+			ObjectLabelSingular: req.ObjectLabelSingular,
+			ObjectLabelPlural:   req.ObjectLabelPlural,
+			Currency:            req.Currency,
+			IsDefault:           req.IsDefault,
+			Position:            req.Position,
+		})
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, pipeline.ID, models.AuditActionUpdated, nil,
+			map[string]any{"name": pipeline.Name})
 	})
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
 		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to update pipeline")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, pipeline.ID, models.AuditActionUpdated, nil,
-		map[string]any{"name": pipeline.Name})
 	return r.SendEnvelope(map[string]any{"pipeline": pipeline})
 }
 
@@ -149,16 +167,31 @@ func (a *App) DeletePipeline(r *fastglue.Request) error {
 
 	// Archiving is the safe retirement: it keeps closed deals reportable.
 	if string(r.RequestCtx.QueryArgs().Peek("archive")) == "true" {
-		pipeline, archiveErr := a.Deals().ArchivePipeline(context.Background(), orgID, pipelineID, true)
+		var pipeline *models.Pipeline
+		archiveErr := a.DB.Transaction(func(tx *gorm.DB) error {
+			var err error
+			if pipeline, err = deals.New(tx).ArchivePipeline(context.Background(), orgID, pipelineID, true); err != nil {
+				return err
+			}
+			return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionUpdated, nil,
+				map[string]any{"archived": true})
+		})
 		if archiveErr != nil {
+			if errors.Is(archiveErr, errAuditWrite) {
+				return a.sendAuditFailure(r, archiveErr, "Failed to archive pipeline")
+			}
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
 		}
-		a.logAudit(orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionUpdated, nil,
-			map[string]any{"archived": true})
 		return r.SendEnvelope(map[string]any{"pipeline": pipeline})
 	}
 
-	if err := a.Deals().DeletePipeline(context.Background(), orgID, pipelineID); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deals.New(tx).DeletePipeline(context.Background(), orgID, pipelineID); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionDeleted, nil, nil)
+	})
+	if err != nil {
 		switch {
 		case errors.Is(err, deals.ErrNotFound):
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
@@ -168,8 +201,6 @@ func (a *App) DeletePipeline(r *fastglue.Request) error {
 		a.Log.Error("Failed to delete pipeline", "error", err, "pipeline_id", pipelineID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete pipeline", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 
@@ -209,16 +240,24 @@ func (a *App) CreateStage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
-	stage, err := a.Deals().CreateStage(context.Background(), orgID, pipelineID, req.input())
+	var stage *models.PipelineStage
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if stage, err = deals.New(tx).CreateStage(context.Background(), orgID, pipelineID, req.input()); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, stage.ID, models.AuditActionCreated, nil,
+			map[string]any{"stage": stage.Name})
+	})
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
 		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to create stage")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, stage.ID, models.AuditActionCreated, nil,
-		map[string]any{"stage": stage.Name})
 	return r.SendEnvelope(map[string]any{"stage": stage})
 }
 
@@ -238,16 +277,24 @@ func (a *App) UpdateStage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid request body", nil, "")
 	}
 
-	stage, err := a.Deals().UpdateStage(context.Background(), orgID, stageID, req.input())
+	var stage *models.PipelineStage
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if stage, err = deals.New(tx).UpdateStage(context.Background(), orgID, stageID, req.input()); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, stage.ID, models.AuditActionUpdated, nil,
+			map[string]any{"stage": stage.Name})
+	})
 	if err != nil {
 		if errors.Is(err, deals.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Stage not found", nil, "")
 		}
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to update stage")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, stage.ID, models.AuditActionUpdated, nil,
-		map[string]any{"stage": stage.Name})
 	return r.SendEnvelope(map[string]any{"stage": stage})
 }
 
@@ -278,12 +325,19 @@ func (a *App) ReorderStages(r *fastglue.Request) error {
 		order = append(order, parsed)
 	}
 
-	if err := a.Deals().ReorderStages(context.Background(), orgID, pipelineID, order); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deals.New(tx).ReorderStages(context.Background(), orgID, pipelineID, order); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionUpdated, nil,
+			map[string]any{"reordered": len(order)})
+	})
+	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to reorder stages")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, pipelineID, models.AuditActionUpdated, nil,
-		map[string]any{"reordered": len(order)})
 
 	pipeline, err := a.Deals().GetPipeline(context.Background(), orgID, pipelineID)
 	if err != nil {
@@ -317,18 +371,24 @@ func (a *App) DeleteStage(r *fastglue.Request) error {
 			map[string]any{"dependents": dependents}, "")
 	}
 
-	if err := a.Deals().DeleteStage(context.Background(), orgID, stageID, moveTo); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deals.New(tx).DeleteStage(context.Background(), orgID, stageID, moveTo); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourcePipelines, stageID, models.AuditActionDeleted, nil, nil)
+	})
+	if err != nil {
 		switch {
 		case errors.Is(err, deals.ErrNotFound):
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Stage not found", nil, "")
 		case errors.Is(err, deals.ErrStageHasDeals):
 			// 409 with the reason: the UI turns this into "move them where?".
 			return r.SendErrorEnvelope(fasthttp.StatusConflict, err.Error(), nil, "")
+		case errors.Is(err, errAuditWrite):
+			return a.sendAuditFailure(r, err, "Failed to delete stage")
 		}
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourcePipelines, stageID, models.AuditActionDeleted, nil, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 
@@ -341,9 +401,9 @@ func (a *App) DeleteStage(r *fastglue.Request) error {
 func (a *App) boardFilterFrom(r *fastglue.Request, orgID, userID uuid.UUID) (deals.BoardFilter, error) {
 	args := r.RequestCtx.QueryArgs()
 	f := deals.BoardFilter{
-		Status:    strings.ToLower(string(args.Peek("status"))),
-		Search:    string(args.Peek("search")),
-		Scope:     a.dealScope(orgID, userID),
+		Status: strings.ToLower(string(args.Peek("status"))),
+		Search: string(args.Peek("search")),
+		Scope:  a.dealScope(orgID, userID),
 	}
 	// Dates in the organization's calendar (COR-12); unreadable ones are ignored.
 	f.CloseFrom, f.CloseTo, _ = a.dateRange(r, orgID, "close_from", "close_to")

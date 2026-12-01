@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,13 +73,17 @@ func (a *App) DeleteTask(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Task not found", nil, "")
 	}
 
-	if err := a.DB.Delete(&models.Task{}, "id = ? AND organization_id = ?", taskID, orgID).Error; err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&models.Task{}, "id = ? AND organization_id = ?", taskID, orgID).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, taskID, models.AuditActionDeleted,
+			map[string]any{"title": task.Title, "status": task.Status}, nil)
+	})
+	if err != nil {
 		a.Log.Error("Failed to delete task", "error", err, "task_id", taskID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete task", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, taskID, models.AuditActionDeleted,
-		map[string]any{"title": task.Title, "status": task.Status}, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
 
@@ -139,44 +144,65 @@ func (a *App) BulkTasks(r *fastglue.Request) error {
 	}
 
 	actor := crmevents.UserActor(userID, "")
-	svc := a.Tasks()
 	ctx := context.Background()
 
-	applied := 0
-	failures := map[string]string{}
+	var applied int
+	var failures map[string]string
 
-	for _, id := range req.IDs {
-		task, getErr := svc.Get(ctx, orgID, id)
-		if getErr != nil || !a.canSeeTask(orgID, userID, task) {
-			failures[id.String()] = "not found"
-			continue
+	// The whole batch and its audit row commit together (SEC-34). Each task
+	// runs in its own savepoint, so one that fails is rolled back on its own
+	// and the rest still apply.
+	errUnknownAction := errors.New("unknown bulk action")
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		svc := tasks.New(tx)
+		applied = 0
+		failures = map[string]string{}
+
+		for _, id := range req.IDs {
+			task, getErr := svc.Get(ctx, orgID, id)
+			if getErr != nil || !a.canSeeTask(orgID, userID, task) {
+				failures[id.String()] = "not found"
+				continue
+			}
+
+			actionErr := tx.Transaction(func(sp *gorm.DB) error {
+				item := tasks.New(sp)
+				var err error
+				switch req.Action {
+				case "complete":
+					_, err = item.Complete(ctx, orgID, id, actor)
+				case "cancel":
+					_, err = item.Cancel(ctx, orgID, id, actor)
+				case "reassign":
+					_, err = item.Reassign(ctx, orgID, id, *req.OwnerID, actor)
+				case "reschedule":
+					_, err = item.Update(ctx, orgID, id, tasks.UpdateInput{DueAt: dueAt}, actor)
+				case "delete":
+					err = sp.Delete(&models.Task{}, "id = ? AND organization_id = ?", id, orgID).Error
+				default:
+					err = errUnknownAction
+				}
+				return err
+			})
+			if errors.Is(actionErr, errUnknownAction) {
+				return actionErr
+			}
+			if actionErr != nil {
+				failures[id.String()] = actionErr.Error()
+				continue
+			}
+			applied++
 		}
 
-		var actionErr error
-		switch req.Action {
-		case "complete":
-			_, actionErr = svc.Complete(ctx, orgID, id, actor)
-		case "cancel":
-			_, actionErr = svc.Cancel(ctx, orgID, id, actor)
-		case "reassign":
-			_, actionErr = svc.Reassign(ctx, orgID, id, *req.OwnerID, actor)
-		case "reschedule":
-			_, actionErr = svc.Update(ctx, orgID, id, tasks.UpdateInput{DueAt: dueAt}, actor)
-		case "delete":
-			actionErr = a.DB.Delete(&models.Task{}, "id = ? AND organization_id = ?", id, orgID).Error
-		default:
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Unknown bulk action", nil, "")
-		}
-
-		if actionErr != nil {
-			failures[id.String()] = actionErr.Error()
-			continue
-		}
-		applied++
+		return a.logAuditTx(tx, orgID, userID, models.ResourceTasks, uuid.Nil, models.AuditActionUpdated, nil,
+			map[string]any{"action": req.Action, "requested": len(req.IDs), "applied": applied})
+	})
+	if errors.Is(err, errUnknownAction) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Unknown bulk action", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceTasks, uuid.Nil, models.AuditActionUpdated, nil,
-		map[string]any{"action": req.Action, "requested": len(req.IDs), "applied": applied})
+	if err != nil {
+		return a.sendAuditFailure(r, err, "Failed to update tasks")
+	}
 
 	return r.SendEnvelope(map[string]any{
 		"applied":  applied,

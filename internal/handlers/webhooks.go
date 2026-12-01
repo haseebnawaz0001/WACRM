@@ -12,6 +12,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/safehttp"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // validateWebhookURL validates an outbound webhook URL. The rules live in
@@ -248,16 +249,19 @@ func (a *App) CreateWebhook(r *fastglue.Request) error {
 		IsActive:       true,
 	}
 
-	if err := a.DB.Create(&webhook).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&webhook).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"webhook", webhook.ID, models.AuditActionCreated, nil, webhookAuditSnapshot(&webhook))
+	}); err != nil {
 		a.Log.Error("Failed to create webhook", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create webhook", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateWebhooksCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"webhook", webhook.ID, models.AuditActionCreated, nil, webhookAuditSnapshot(&webhook))
 
 	return r.SendEnvelope(webhookToResponse(webhook))
 }
@@ -326,16 +330,19 @@ func (a *App) UpdateWebhook(r *fastglue.Request) error {
 
 	webhook.IsActive = req.IsActive
 
-	if err := a.DB.Save(webhook).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(webhook).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"webhook", webhook.ID, models.AuditActionUpdated, oldSnap, webhookAuditSnapshot(webhook))
+	}); err != nil {
 		a.Log.Error("Failed to update webhook", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update webhook", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateWebhooksCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"webhook", webhook.ID, models.AuditActionUpdated, oldSnap, webhookAuditSnapshot(webhook))
 
 	return r.SendEnvelope(webhookToResponse(*webhook))
 }
@@ -357,16 +364,19 @@ func (a *App) DeleteWebhook(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Webhook not found", nil, "")
 	}
 
-	if err := a.DB.Delete(&webhook).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&webhook).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			"webhook", webhookID, models.AuditActionDeleted, webhookAuditSnapshot(&webhook), nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete webhook", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete webhook", nil, "")
 	}
 
 	// Invalidate cache
 	a.InvalidateWebhooksCache(orgID)
-
-	a.logAudit(orgID, userID,
-		"webhook", webhookID, models.AuditActionDeleted, webhookAuditSnapshot(&webhook), nil)
 
 	return r.SendEnvelope(map[string]string{"message": "Webhook deleted successfully"})
 }

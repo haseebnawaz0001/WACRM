@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/notify"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // Inbox views (plan 03).
@@ -404,10 +406,26 @@ func (a *App) AssignConversation(r *fastglue.Request) error {
 		teamID = &parsed
 	}
 
-	conv, err := a.Conversations().Assign(context.Background(), orgID, contactID,
-		assignee, teamID, crmevents.UserActor(userID, ""))
+	// Who handed this conversation to whom, recorded with the assignment
+	// itself (SEC-34). Assignment decides who is accountable for a customer,
+	// and "updated" does not say that (plan 10, 4.10).
+	var conv *models.Conversation
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		conv, err = a.conversationsOn(tx).Assign(context.Background(), orgID, contactID,
+			assignee, teamID, crmevents.UserActor(userID, ""))
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceChat, conv.ID, models.AuditActionAssigned, nil,
+			map[string]any{
+				"contact_id":  contactID.String(),
+				"assignee_id": uuidOrEmpty(assignee),
+				"team_id":     uuidOrEmpty(teamID),
+			})
+	})
 	if err != nil {
-		if err == conversation.ErrNotFound {
+		if errors.Is(err, conversation.ErrNotFound) {
 			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "No active conversation", nil, "")
 		}
 		if membership.IsForeign(err) {
@@ -416,16 +434,6 @@ func (a *App) AssignConversation(r *fastglue.Request) error {
 		a.Log.Error("Failed to assign conversation", "error", err, "contact_id", contactID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to assign conversation", nil, "")
 	}
-
-	// Who handed this conversation to whom. Assignment decides who is
-	// accountable for a customer, and "updated" does not say that (plan 10,
-	// 4.10).
-	a.logAudit(orgID, userID, models.ResourceChat, conv.ID, models.AuditActionAssigned, nil,
-		map[string]any{
-			"contact_id":  contactID.String(),
-			"assignee_id": uuidOrEmpty(assignee),
-			"team_id":     uuidOrEmpty(teamID),
-		})
 
 	// Tell them. Being handed a customer and finding out only when you next
 	// happen to open the inbox is how a conversation sits unanswered for an

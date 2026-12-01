@@ -148,14 +148,17 @@ func (a *App) SetCampaignAudience(r *fastglue.Request) error {
 		updates["param_mappings"] = asJSON
 	}
 
-	if err := a.DB.Model(&models.BulkMessageCampaign{}).Where("id = ?", campaign.ID).
-		Updates(updates).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", campaign.ID).
+			Updates(updates).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceCampaigns, campaign.ID, models.AuditActionUpdated, nil,
+			map[string]any{"audience_type": updates["audience_type"], "segment_id": updates["segment_id"]})
+	}); err != nil {
 		a.Log.Error("Failed to set campaign audience", "error", err, "campaign_id", campaign.ID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to set the audience", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceCampaigns, campaign.ID, models.AuditActionUpdated, nil,
-		map[string]any{"audience_type": updates["audience_type"], "segment_id": updates["segment_id"]})
 
 	reloaded, err := findByIDAndOrg[models.BulkMessageCampaign](a.DB, r, campaignID, orgID, "Campaign")
 	if err != nil {

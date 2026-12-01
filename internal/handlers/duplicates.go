@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
 )
 
 // Dedupe returns the duplicate-detection service.
@@ -156,14 +158,19 @@ func (a *App) ScanDuplicates(r *fastglue.Request) error {
 		return err
 	}
 
-	found, err := a.Dedupe().Scan(context.Background(), orgID)
+	var found int
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if found, err = dedupe.New(tx).Scan(context.Background(), orgID); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContacts, uuid.Nil, models.AuditActionUpdated, nil,
+			map[string]any{"duplicate_scan": found})
+	})
 	if err != nil {
 		a.Log.Error("Duplicate scan failed", "error", err, "org_id", orgID)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "The scan could not be run", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceContacts, uuid.Nil, models.AuditActionUpdated, nil,
-		map[string]any{"duplicate_scan": found})
 	return r.SendEnvelope(map[string]any{"found": found})
 }
 
@@ -181,12 +188,19 @@ func (a *App) DismissDuplicate(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid candidate id", nil, "")
 	}
 
-	if err := a.Dedupe().Dismiss(context.Background(), orgID, candidateID, userID); err != nil {
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := dedupe.New(tx).Dismiss(context.Background(), orgID, candidateID, userID); err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContacts, candidateID, models.AuditActionUpdated, nil,
+			map[string]any{"duplicate": "dismissed"})
+	})
+	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to dismiss candidate")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Candidate not found", nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceContacts, candidateID, models.AuditActionUpdated, nil,
-		map[string]any{"duplicate": "dismissed"})
 	return r.SendEnvelope(map[string]any{"dismissed": true})
 }
 
@@ -217,20 +231,29 @@ func (a *App) MergeContacts(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid secondary contact id", nil, "")
 	}
 
-	record, err := a.Dedupe().Merge(context.Background(), dedupe.MergeInput{
-		OrgID:       orgID,
-		PrimaryID:   primaryID,
-		SecondaryID: secondaryID,
-		ActorID:     userID,
+	var record *models.ContactMerge
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		record, err = dedupe.New(tx).Merge(context.Background(), dedupe.MergeInput{
+			OrgID:       orgID,
+			PrimaryID:   primaryID,
+			SecondaryID: secondaryID,
+			ActorID:     userID,
+		})
+		if err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceContacts, primaryID, models.AuditActionMerged, nil,
+			map[string]any{"merged_from": secondaryID.String()})
 	})
 	if err != nil {
+		if errors.Is(err, errAuditWrite) {
+			return a.sendAuditFailure(r, err, "Failed to merge contacts")
+		}
 		// "Already merged", "same contact" and "not found" are all answers the
 		// caller needs to read, not a 500.
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
 	}
-
-	a.logAudit(orgID, userID, models.ResourceContacts, primaryID, models.AuditActionMerged, nil,
-		map[string]any{"merged_from": secondaryID.String()})
 
 	return r.SendEnvelope(map[string]any{"merge": record})
 }

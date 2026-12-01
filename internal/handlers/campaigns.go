@@ -193,13 +193,16 @@ func (a *App) CreateCampaign(r *fastglue.Request) error {
 		UpdatedByID:     &userID,
 	}
 
-	if err := a.DB.Create(&campaign).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&campaign).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceCampaigns, campaign.ID, models.AuditActionCreated, nil, &campaign)
+	}); err != nil {
 		a.Log.Error("Failed to create campaign", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create campaign", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		models.ResourceCampaigns, campaign.ID, models.AuditActionCreated, nil, &campaign)
 
 	a.Log.Info("Campaign created", "campaign_id", campaign.ID, "name", campaign.Name)
 
@@ -335,28 +338,29 @@ func (a *App) UpdateCampaign(r *fastglue.Request) error {
 		updates["whats_app_account"] = req.WhatsAppAccount
 	}
 
-	if err := a.DB.Model(&models.BulkMessageCampaign{}).
-		Where("id = ? AND organization_id = ?", id, orgID).
-		Updates(updates).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND organization_id = ?", id, orgID).
+			Updates(updates).Error; err != nil {
+			return err
+		}
+		// Reload campaign, scoped to the org, with only this org's template.
+		// Creator and UpdatedBy are not org-filtered: a user who belongs to
+		// several orgs keeps one home organization_id, and both were set from
+		// the authenticated caller anyway.
+		if err := tx.Where("id = ? AND organization_id = ?", id, orgID).
+			Preload("Template", "organization_id = ?", orgID).
+			Preload("Creator").
+			Preload("UpdatedBy").
+			First(campaign).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceCampaigns, campaign.ID, models.AuditActionUpdated, &oldCampaign, campaign)
+	}); err != nil {
 		a.Log.Error("Failed to update campaign", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
 	}
-
-	// Reload campaign, scoped to the org, with only this org's template.
-	// Creator and UpdatedBy are not org-filtered: a user who belongs to
-	// several orgs keeps one home organization_id, and both were set from
-	// the authenticated caller anyway.
-	if err := a.DB.Where("id = ? AND organization_id = ?", id, orgID).
-		Preload("Template", "organization_id = ?", orgID).
-		Preload("Creator").
-		Preload("UpdatedBy").
-		First(campaign).Error; err != nil {
-		a.Log.Error("Failed to reload campaign", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update campaign", nil, "")
-	}
-
-	a.logAudit(orgID, userID,
-		models.ResourceCampaigns, campaign.ID, models.AuditActionUpdated, &oldCampaign, campaign)
 
 	response := CampaignResponse{
 		ID:                  campaign.ID,
@@ -411,20 +415,20 @@ func (a *App) DeleteCampaign(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot delete running campaign", nil, "")
 	}
 
-	// Delete recipients first
-	if err := a.DB.Where("campaign_id = ?", id).Delete(&models.BulkMessageRecipient{}).Error; err != nil {
-		a.Log.Error("Failed to delete campaign recipients", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete campaign", nil, "")
-	}
-
-	// Delete campaign
-	if err := a.DB.Delete(campaign).Error; err != nil {
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		// Delete recipients first
+		if err := tx.Where("campaign_id = ?", id).Delete(&models.BulkMessageRecipient{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(campaign).Error; err != nil {
+			return err
+		}
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceCampaigns, id, models.AuditActionDeleted, campaign, nil)
+	}); err != nil {
 		a.Log.Error("Failed to delete campaign", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete campaign", nil, "")
 	}
-
-	a.logAudit(orgID, userID,
-		models.ResourceCampaigns, id, models.AuditActionDeleted, campaign, nil)
 
 	a.Log.Info("Campaign deleted", "campaign_id", id)
 
@@ -502,19 +506,38 @@ func (a *App) StartCampaign(r *fastglue.Request) error {
 	// Move to processing only if nobody else did first. A double click, or a
 	// click racing the scheduler, would otherwise enqueue every recipient
 	// twice (COR-03). The status read above is only for the error message.
+	//
+	// Who sent this to how many people, and when, is recorded in the same
+	// transaction as the move (SEC-34). It is the first question asked after a
+	// campaign goes out wrongly, and until now the log only showed the edits
+	// that preceded it (plan 10, 4.10).
 	now := time.Now()
-	result := a.DB.Model(&models.BulkMessageCampaign{}).
-		Where("id = ? AND organization_id = ? AND status IN ?", id, orgID, startableCampaignStatuses).
-		Updates(map[string]any{
-			"status": models.CampaignStatusProcessing,
-			// A resumed campaign keeps the time it first went out.
-			"started_at": gorm.Expr("COALESCE(started_at, ?)", now),
-		})
-	if result.Error != nil {
-		a.Log.Error("Failed to start campaign", "error", result.Error)
+	var started int64
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND organization_id = ? AND status IN ?", id, orgID, startableCampaignStatuses).
+			Updates(map[string]any{
+				"status": models.CampaignStatusProcessing,
+				// A resumed campaign keeps the time it first went out.
+				"started_at": gorm.Expr("COALESCE(started_at, ?)", now),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if started = result.RowsAffected; started == 0 {
+			return nil
+		}
+		return a.logAuditTx(tx, orgID, userID, models.ResourceCampaigns, id, models.AuditActionStarted, nil,
+			map[string]any{
+				"name":       campaign.Name,
+				"recipients": len(recipients),
+				"started_at": now,
+			})
+	}); err != nil {
+		a.Log.Error("Failed to start campaign", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to start campaign", nil, "")
 	}
-	if result.RowsAffected == 0 {
+	if started == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, "Campaign is already running or has changed state", nil, "")
 	}
 
@@ -541,24 +564,29 @@ func (a *App) StartCampaign(r *fastglue.Request) error {
 	if err := a.Queue.EnqueueRecipients(r.RequestCtx, jobs); err != nil {
 		a.Log.Error("Failed to enqueue recipients", "error", err)
 		// Put it back to where it was. Any jobs that did reach the stream
-		// find the campaign not processing and send nothing.
-		a.DB.Model(&models.BulkMessageCampaign{}).
-			Where("id = ? AND status = ?", id, models.CampaignStatusProcessing).
-			Update("status", campaign.Status)
+		// find the campaign not processing and send nothing. The start is
+		// already in the audit log, so the revert is recorded beside it.
+		if revertErr := a.DB.Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&models.BulkMessageCampaign{}).
+				Where("id = ? AND status = ?", id, models.CampaignStatusProcessing).
+				Update("status", campaign.Status)
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			return a.logAuditTx(tx, orgID, userID, models.ResourceCampaigns, id, models.AuditActionUpdated, nil, nil,
+				map[string]any{
+					"field":     "status",
+					"old_value": models.CampaignStatusProcessing,
+					"new_value": campaign.Status,
+					"reason":    "recipients could not be queued",
+				})
+		}); revertErr != nil {
+			a.Log.Error("Failed to revert campaign after queueing failed", "error", revertErr, "campaign_id", id)
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to queue recipients", nil, "")
 	}
 
 	a.Log.Info("Recipients enqueued for processing", "campaign_id", id, "count", len(jobs))
-
-	// Who sent this to how many people, and when. It is the first question
-	// asked after a campaign goes out wrongly, and until now the log only
-	// showed the edits that preceded it (plan 10, 4.10).
-	a.logAudit(orgID, userID, models.ResourceCampaigns, id, models.AuditActionStarted, nil,
-		map[string]any{
-			"name":       campaign.Name,
-			"recipients": len(recipients),
-			"started_at": now,
-		})
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Campaign started",
@@ -834,30 +862,29 @@ func (a *App) ImportRecipients(r *fastglue.Request) error {
 		}
 	}
 
-	if err := a.DB.Create(&recipients).Error; err != nil {
+	// The recipients, the new total and the audit row commit together (SEC-34).
+	var totalCount int64
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&recipients).Error; err != nil {
+			return err
+		}
+		// Update total recipients count
+		tx.Model(&models.BulkMessageRecipient{}).Where("campaign_id = ?", id).Count(&totalCount)
+		tx.Model(campaign).Update("total_recipients", totalCount)
+
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceCampaigns, id, models.AuditActionUpdated, nil, nil,
+			map[string]any{
+				"field":     "recipients_added",
+				"old_value": nil,
+				"new_value": fmt.Sprintf("%d recipients added", len(req.Recipients)),
+			})
+	}); err != nil {
 		a.Log.Error("Failed to add recipients", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to add recipients", nil, "")
 	}
 
-	// Update total recipients count
-	var totalCount int64
-	a.DB.Model(&models.BulkMessageRecipient{}).Where("campaign_id = ?", id).Count(&totalCount)
-	a.DB.Model(campaign).Update("total_recipients", totalCount)
-
 	a.Log.Info("Recipients added to campaign", "campaign_id", id, "count", len(req.Recipients))
-
-	// Log recipient addition as audit
-	phoneNumbers := make([]string, len(req.Recipients))
-	for i, rec := range req.Recipients {
-		phoneNumbers[i] = rec.PhoneNumber
-	}
-	a.logAudit(orgID, userID,
-		models.ResourceCampaigns, id, models.AuditActionUpdated, nil, nil,
-		map[string]any{
-			"field":     "recipients_added",
-			"old_value": nil,
-			"new_value": fmt.Sprintf("%d recipients added", len(req.Recipients)),
-		})
 
 	return r.SendEnvelope(map[string]any{
 		"message":          "Recipients added successfully",
@@ -949,27 +976,34 @@ func (a *App) DeleteCampaignRecipient(r *fastglue.Request) error {
 	var recipient models.BulkMessageRecipient
 	a.DB.Where("id = ? AND campaign_id = ?", recipientUUID, campaignUUID).First(&recipient)
 
-	// Delete recipient
-	result := a.DB.Where("id = ? AND campaign_id = ?", recipientUUID, campaignUUID).Delete(&models.BulkMessageRecipient{})
-	if result.Error != nil {
-		a.Log.Error("Failed to delete recipient", "error", result.Error)
+	// Delete recipient, its count and its audit row together (SEC-34).
+	var deleted int64
+	if err := a.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("id = ? AND campaign_id = ?", recipientUUID, campaignUUID).Delete(&models.BulkMessageRecipient{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if deleted = result.RowsAffected; deleted == 0 {
+			return nil
+		}
+		// Update campaign recipient count
+		tx.Model(campaign).Update("total_recipients", gorm.Expr("total_recipients - 1"))
+
+		return a.logAuditTx(tx, orgID, userID,
+			models.ResourceCampaigns, campaignUUID, models.AuditActionUpdated, nil, nil,
+			map[string]any{
+				"field":     "recipient_removed",
+				"old_value": recipient.PhoneNumber,
+				"new_value": nil,
+			})
+	}); err != nil {
+		a.Log.Error("Failed to delete recipient", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete recipient", nil, "")
 	}
 
-	if result.RowsAffected == 0 {
+	if deleted == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Recipient not found", nil, "")
 	}
-
-	// Update campaign recipient count
-	a.DB.Model(campaign).Update("total_recipients", gorm.Expr("total_recipients - 1"))
-
-	a.logAudit(orgID, userID,
-		models.ResourceCampaigns, campaignUUID, models.AuditActionUpdated, nil, nil,
-		map[string]any{
-			"field":     "recipient_removed",
-			"old_value": recipient.PhoneNumber,
-			"new_value": nil,
-		})
 
 	return r.SendEnvelope(map[string]any{
 		"message": "Recipient deleted successfully",
