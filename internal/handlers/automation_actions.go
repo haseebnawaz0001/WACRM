@@ -136,7 +136,7 @@ func toStringMap(params map[string]any) map[string]string {
 // queue, so the team's assignment strategy and business hours apply.
 type automationAssigner struct{ app *App }
 
-func (t automationAssigner) AssignToTeam(_ context.Context, orgID, contactID, teamID uuid.UUID) (string, error) {
+func (t automationAssigner) AssignToTeam(ctx context.Context, orgID, contactID, teamID uuid.UUID) (string, error) {
 	contact, account, err := t.app.automationTarget(orgID, contactID)
 	if err != nil {
 		return "", err
@@ -151,7 +151,7 @@ func (t automationAssigner) AssignToTeam(_ context.Context, orgID, contactID, te
 	// The outcome is whatever actually happened — queued, assigned, suppressed
 	// out of hours, or already being handled. Reporting "queued" regardless is
 	// how a rule whose transfer was silently suppressed looks like it worked.
-	outcome := t.app.createTransferToTeam(account, contact, teamID, "Automation",
+	outcome := t.app.createTransferToTeamCtx(ctx, account, contact, teamID, "Automation",
 		models.TransferSourceAutomation)
 	if outcome == transfers.Failed {
 		return outcome.String(), fmt.Errorf("the transfer could not be created")

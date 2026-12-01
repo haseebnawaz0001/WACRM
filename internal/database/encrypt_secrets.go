@@ -23,9 +23,8 @@ import (
 //   - With an empty key it does nothing.
 //
 // Covered: WhatsApp account access token, app secret and PIN; SSO client
-// secrets; the organization's Meta app secret. Not covered, because their
-// readers do not decrypt today and encrypting them would break sending: the
-// chatbot AI API key and outgoing webhook signing secrets.
+// secrets; the organization's Meta app secret; the chatbot AI API key; and
+// outgoing webhook signing secrets (their readers decrypt since batch J).
 func EncryptPlaintextSecrets(db *gorm.DB, key string, log logf.Logger) error {
 	if key == "" {
 		return nil
@@ -115,6 +114,38 @@ func EncryptPlaintextSecrets(db *gorm.DB, key string, log logf.Logger) error {
 			continue
 		}
 		encrypted++
+	}
+
+	// Single-column secrets: the chatbot AI provider key and outgoing webhook
+	// signing secrets.
+	for _, t := range []struct {
+		table, column, label string
+	}{
+		{"chatbot_settings", "ai_api_key", "chatbot AI API key"},
+		{"webhooks", "secret", "webhook signing secret"},
+	} {
+		var rows []struct {
+			ID    uuid.UUID
+			Value string
+		}
+		if err := db.Raw(`SELECT id, ` + t.column + ` AS value FROM ` + t.table +
+			` WHERE COALESCE(` + t.column + `, '') <> ''`).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("load %s: %w", t.label, err)
+		}
+		for _, row := range rows {
+			if !check(row.Value) {
+				continue
+			}
+			enc, err := crypto.Encrypt(row.Value, key)
+			if err != nil {
+				return err
+			}
+			if err := db.Exec(`UPDATE `+t.table+` SET `+t.column+` = ? WHERE id = ?`, enc, row.ID).Error; err != nil {
+				log.Error("Could not encrypt "+t.label, "id", row.ID, "error", err)
+				continue
+			}
+			encrypted++
+		}
 	}
 
 	if encrypted > 0 {

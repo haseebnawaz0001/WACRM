@@ -99,7 +99,7 @@ func TestAgentRespondedSince_TrueWhenMessageAfterTimestamp(t *testing.T) {
 	// Agent sent a message 5 minutes ago (after since)
 	createTestAgentMessage(t, app, org.ID, contact.ID, agent.ID, account.Name, time.Now().Add(-5*time.Minute))
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{
 		ContactID: contact.ID,
 		AgentID:   &agent.ID,
@@ -114,7 +114,7 @@ func TestAgentRespondedSince_FalseWhenNoMessages(t *testing.T) {
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 	agent := testutil.CreateTestUser(t, app.DB, org.ID)
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{
 		ContactID: contact.ID,
 		AgentID:   &agent.ID,
@@ -126,7 +126,7 @@ func TestAgentRespondedSince_FalseWhenNoMessages(t *testing.T) {
 func TestAgentRespondedSince_FalseWhenNoAgent(t *testing.T) {
 	app := newSLATestApp(t)
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{
 		ContactID: uuid.New(),
 		AgentID:   nil,
@@ -145,7 +145,7 @@ func TestAgentRespondedSince_FalseWhenMessageBeforeTimestamp(t *testing.T) {
 	// Agent sent a message 20 minutes ago
 	createTestAgentMessage(t, app, org.ID, contact.ID, agent.ID, account.Name, time.Now().Add(-20*time.Minute))
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{
 		ContactID: contact.ID,
 		AgentID:   &agent.ID,
@@ -182,8 +182,8 @@ func TestSLAAutoCloseSkippedWhenAgentActive(t *testing.T) {
 		},
 	}
 
-	proc := NewSLAProcessor(app, time.Minute)
-	proc.autoCloseExpiredTransfers(org.ID, settings, time.Now())
+	proc := NewSLAProcessor(app)
+	proc.autoCloseExpiredTransfers(scopeOf(settings), time.Now())
 
 	// Reload transfer — should still be active with extended expiry
 	var updated models.AgentTransfer
@@ -218,8 +218,8 @@ func TestSLAAutoCloseFiresWhenNoAgentResponse(t *testing.T) {
 		},
 	}
 
-	proc := NewSLAProcessor(app, time.Minute)
-	proc.autoCloseExpiredTransfers(org.ID, settings, time.Now())
+	proc := NewSLAProcessor(app)
+	proc.autoCloseExpiredTransfers(scopeOf(settings), time.Now())
 
 	// Reload transfer — should be expired
 	var updated models.AgentTransfer
@@ -262,8 +262,8 @@ func TestSLAEscalationSkippedWhenAgentActive(t *testing.T) {
 		},
 	}
 
-	proc := NewSLAProcessor(app, time.Minute)
-	proc.escalateTransfers(org.ID, settings, time.Now())
+	proc := NewSLAProcessor(app)
+	proc.escalateTransfers(scopeOf(settings), time.Now())
 
 	// Reload transfer — should still be at escalation level 0 with extended deadline
 	var updated models.AgentTransfer
@@ -299,8 +299,8 @@ func TestSLAEscalationFiresWhenNoAgentResponse(t *testing.T) {
 		},
 	}
 
-	proc := NewSLAProcessor(app, time.Minute)
-	proc.escalateTransfers(org.ID, settings, time.Now())
+	proc := NewSLAProcessor(app)
+	proc.escalateTransfers(scopeOf(settings), time.Now())
 
 	// Reload transfer — should be escalated to level 1
 	var updated models.AgentTransfer
@@ -323,7 +323,7 @@ func TestAgentRespondedSince_IgnoresAPISendsAttributedToTheAgent(t *testing.T) {
 	since := time.Now().Add(-10 * time.Minute)
 	createTestAPIMessage(t, app, org.ID, contact.ID, agent.ID, account.Name, time.Now().Add(-5*time.Minute))
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{ContactID: contact.ID, AgentID: &agent.ID}
 
 	assert.False(t, proc.agentRespondedSince(transfer, since),
@@ -357,7 +357,7 @@ func TestAgentRespondedSince_IgnoresNonAgentSenders(t *testing.T) {
 		require.NoError(t, app.DB.Create(msg).Error)
 	}
 
-	proc := NewSLAProcessor(app, time.Minute)
+	proc := NewSLAProcessor(app)
 	transfer := models.AgentTransfer{ContactID: contact.ID, AgentID: &agent.ID}
 
 	assert.False(t, proc.agentRespondedSince(transfer, time.Now().Add(-10*time.Minute)),

@@ -6,129 +6,93 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/shridarpatil/whatomate/internal/websocket"
+	"gorm.io/gorm"
 )
 
-// SLAProcessor handles periodic SLA checks and escalations
+// SLAProcessor handles SLA checks and escalations. It has no loop of its own:
+// the scheduler runs RunOnce under its leader lock, as part of the chatbot
+// idle job (RunChatbotIdle). The ticker it used to run in every replica, and
+// its Start/Stop, were dead code and are gone (DUP-11).
 type SLAProcessor struct {
-	app      *App
-	interval time.Duration
-	stopCh   chan struct{}
+	app *App
 }
 
 // NewSLAProcessor creates a new SLA processor
-func NewSLAProcessor(app *App, interval time.Duration) *SLAProcessor {
-	return &SLAProcessor{
-		app:      app,
-		interval: interval,
-		stopCh:   make(chan struct{}),
-	}
+func NewSLAProcessor(app *App) *SLAProcessor {
+	return &SLAProcessor{app: app}
 }
 
-// Start begins the SLA processing loop
-func (p *SLAProcessor) Start(ctx context.Context) {
-	p.app.Log.Info("SLA processor started", "interval", p.interval)
-
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			p.app.Log.Info("SLA processor stopped by context")
-			return
-		case <-p.stopCh:
-			p.app.Log.Info("SLA processor stopped")
-			return
-		case <-ticker.C:
-			p.processStaleTransfers()
-		}
-	}
-}
-
-// Stop stops the SLA processor
-func (p *SLAProcessor) Stop() {
-	select {
-	case <-p.stopCh:
-	default:
-		close(p.stopCh)
-	}
-}
-
-// processStaleTransfers checks for transfers that need escalation or auto-close
-func (p *SLAProcessor) processStaleTransfers() {
+// processStaleTransfers runs one SLA pass over every settings scope.
+//
+// Per account, not per organization (COR-22). chatbot_settings has a row per
+// WhatsApp account plus an organization default; the pass used to keep the
+// first row per organization and apply it to every account, so the other
+// accounts' thresholds, escalation contacts and messages never applied. Each
+// scope now applies its own settings to its own transfers and contacts, and
+// each transfer is still evaluated once, because the scopes do not overlap.
+func (p *SLAProcessor) processStaleTransfers(ctx context.Context) {
 	now := time.Now()
 
-	// Get all organizations with SLA enabled (use cache)
-	settings, err := p.app.getSLAEnabledSettingsCached()
+	scopes, err := p.app.chatbotSettingsScopes(ctx)
 	if err != nil {
 		p.app.Log.Error("Failed to load SLA settings", "error", err)
 		return
 	}
-
-	// One pass per organization, not per settings row (plan 03).
-	//
-	// chatbot_settings is keyed by organization *and* WhatsApp account, so an
-	// organization with three numbers had every SLA deadline evaluated three
-	// times each tick — three escalation notifications for one late reply, and
-	// three auto-close attempts racing each other.
-	seen := make(map[uuid.UUID]bool, len(settings))
-	for _, s := range settings {
-		if seen[s.OrganizationID] {
+	for _, sc := range scopes {
+		if !sc.settings.SLA.Enabled {
 			continue
 		}
-		seen[s.OrganizationID] = true
-		p.processOrganizationSLA(s, now)
+		p.processScopeSLA(sc, now)
 	}
 }
 
 // RunOnce performs one SLA pass. It is the entry point for the scheduler,
 // which holds the leader lock (plan 00, F4 / plan 03).
-//
-// The processor used to run its own ticker in every replica: three servers
-// meant three passes a minute over the same rows, so a customer waiting on a
-// late reply could be sent three warning messages and an agent three
-// escalation notifications for one breach.
 func (p *SLAProcessor) RunOnce(ctx context.Context) error {
-	p.processStaleTransfers()
+	p.processStaleTransfers(ctx)
 	return ctx.Err()
 }
 
-// processOrganizationSLA processes SLA for a single organization
-func (p *SLAProcessor) processOrganizationSLA(settings models.ChatbotSettings, now time.Time) {
-	orgID := settings.OrganizationID
+// processScopeSLA processes SLA for the conversations one settings row
+// governs.
+func (p *SLAProcessor) processScopeSLA(sc settingsScope, now time.Time) {
+	settings := sc.settings
 
 	// 1. Auto-close expired transfers
 	if settings.SLA.AutoCloseHours > 0 {
-		p.autoCloseExpiredTransfers(orgID, settings, now)
+		p.autoCloseExpiredTransfers(sc, now)
 	}
 
 	// 2. Escalate transfers past escalation deadline
 	if settings.SLA.EscalationMinutes > 0 {
-		p.escalateTransfers(orgID, settings, now)
+		p.escalateTransfers(sc, now)
 	}
 
 	// 3. Mark SLA breached for transfers past response deadline
 	if settings.SLA.ResponseMinutes > 0 {
-		p.markSLABreached(orgID, now)
+		p.markSLABreached(sc, now)
 	}
 
 	// 4. Handle client inactivity (reminders and auto-close)
 	if settings.ClientInactivity.ReminderEnabled {
-		p.processClientInactivity(orgID, settings, now)
+		p.processClientInactivity(sc, now)
 	}
 }
 
 // autoCloseExpiredTransfers closes transfers that have exceeded their expiry time
-func (p *SLAProcessor) autoCloseExpiredTransfers(orgID uuid.UUID, settings models.ChatbotSettings, now time.Time) {
+func (p *SLAProcessor) autoCloseExpiredTransfers(sc settingsScope, now time.Time) {
+	settings := sc.settings
+	orgID := settings.OrganizationID
 	var expiring []models.AgentTransfer
-	if err := p.app.DB.Where(
+	if err := sc.apply(p.app.DB.Where(
 		"organization_id = ? AND status = ? AND expires_at IS NOT NULL AND expires_at < ?",
 		orgID, models.TransferStatusActive, now,
-	).Find(&expiring).Error; err != nil {
+	), "whats_app_account").Find(&expiring).Error; err != nil {
 		p.app.Log.Error("Failed to find expired transfers", "error", err, "org_id", orgID)
 		return
 	}
@@ -195,12 +159,14 @@ func (p *SLAProcessor) autoCloseExpiredTransfers(orgID uuid.UUID, settings model
 }
 
 // escalateTransfers escalates transfers past their escalation deadline
-func (p *SLAProcessor) escalateTransfers(orgID uuid.UUID, settings models.ChatbotSettings, now time.Time) {
+func (p *SLAProcessor) escalateTransfers(sc settingsScope, now time.Time) {
+	settings := sc.settings
+	orgID := settings.OrganizationID
 	var transfers []models.AgentTransfer
-	if err := p.app.DB.Where(
+	if err := sc.apply(p.app.DB.Where(
 		"organization_id = ? AND status = ? AND sla_escalation_at IS NOT NULL AND sla_escalation_at < ? AND escalation_level < 2",
 		orgID, models.TransferStatusActive, now,
-	).Find(&transfers).Error; err != nil {
+	), "whats_app_account").Find(&transfers).Error; err != nil {
 		p.app.Log.Error("Failed to find transfers for escalation", "error", err, "org_id", orgID)
 		return
 	}
@@ -288,16 +254,17 @@ func (p *SLAProcessor) escalateTransfers(orgID uuid.UUID, settings models.Chatbo
 }
 
 // markSLABreached marks transfers as SLA breached when past response deadline
-func (p *SLAProcessor) markSLABreached(orgID uuid.UUID, now time.Time) {
+func (p *SLAProcessor) markSLABreached(sc settingsScope, now time.Time) {
+	orgID := sc.settings.OrganizationID
 	// Read the rows before flipping the flag, so each breach can be announced
 	// once with the contact it belongs to. A bulk UPDATE alone tells us how
 	// many there were and nothing about who they are — which is why breaches
 	// reached nobody outside the SLA screen.
 	var breaching []models.AgentTransfer
-	if err := p.app.DB.Where(
+	if err := sc.apply(p.app.DB.Where(
 		"organization_id = ? AND status = ? AND sla_breached = ? AND sla_response_deadline IS NOT NULL AND sla_response_deadline < ? AND agent_id IS NULL",
 		orgID, models.TransferStatusActive, false, now,
-	).Limit(500).Find(&breaching).Error; err != nil {
+	), "whats_app_account").Limit(500).Find(&breaching).Error; err != nil {
 		p.app.Log.Error("Failed to load breaching transfers", "error", err, "org_id", orgID)
 		return
 	}
@@ -532,13 +499,15 @@ func (a *App) UpdateSLAOnFirstResponse(transfer *models.AgentTransfer) {
 }
 
 // processClientInactivity handles client inactivity reminders and auto-close for chatbot conversations only
-func (p *SLAProcessor) processClientInactivity(orgID uuid.UUID, settings models.ChatbotSettings, now time.Time) {
+func (p *SLAProcessor) processClientInactivity(sc settingsScope, now time.Time) {
+	settings := sc.settings
+	orgID := settings.OrganizationID
 	// Find contacts where chatbot has sent a message and is waiting for client response
 	var contacts []models.Contact
-	if err := p.app.DB.Where(
+	if err := sc.apply(p.app.DB.Where(
 		"organization_id = ? AND chatbot_last_message_at IS NOT NULL",
 		orgID,
-	).Find(&contacts).Error; err != nil {
+	), "whats_app_account").Find(&contacts).Error; err != nil {
 		p.app.Log.Error("Failed to find contacts for client inactivity check", "error", err, "org_id", orgID)
 		return
 	}
@@ -639,13 +608,25 @@ func (p *SLAProcessor) autoCloseChatbotSession(contact models.Contact, settings 
 		}
 	}
 
-	// Clear chatbot tracking fields to close the session
-	if err := p.app.DB.Model(&contact).Updates(map[string]any{
-		"chatbot_last_message_at": nil,
-		"chatbot_reminder_sent":   false,
-	}).Error; err != nil {
+	// End the session itself, not just the tracking (COR-20). Clearing only
+	// the contact's tracking columns left chatbot_sessions active, so the
+	// customer's next message, days later, resumed a stale prompt instead of
+	// starting over. Sessions.End clears the tracking too.
+	var n int
+	err := p.app.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		n, err = chatbot.NewSessions(tx).EndForContactTx(tx, contact.OrganizationID, contact.ID,
+			models.SessionStatusTimeout, chatbot.ReasonClientInactive)
+		return err
+	})
+	if err != nil {
 		p.app.Log.Error("Failed to close chatbot session for client inactivity", "error", err, "contact_id", contact.ID)
 		return
+	}
+	if n == 0 {
+		// No live session (the bot sent a one-off reply): the tracking is
+		// all there is to clear.
+		p.app.ClearContactChatbotTracking(contact.ID)
 	}
 
 	p.app.Log.Info("Chatbot session closed due to client inactivity",

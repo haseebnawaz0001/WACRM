@@ -134,57 +134,45 @@ func ResolveParams(bodyContent string, params map[string]any) []string {
 	return result
 }
 
-// ReplaceWithStringParams replaces {{1}}, {{2}}, {{name}}, etc. placeholders with actual values
-// from a map[string]string.
+// ReplaceWithStringParams renders a template body's {{1}} / {{name}}
+// placeholders with the values that will be sent for them.
+//
+// It is the one body renderer (review DUP-06): the send path and the
+// campaign preview both use it, so what an agent previews is what the
+// customer receives. Each placeholder is looked up by name first and then by
+// position (1-indexed), so a template with named placeholders filled from a
+// positional list still renders. A placeholder with no value is left as
+// written rather than blanked, so a missing parameter is visible.
 func ReplaceWithStringParams(content string, params map[string]string) string {
 	if content == "" || len(params) == 0 {
 		return content
 	}
 
 	result := content
-	paramNames := ExtParamNames(content)
-	for i, name := range paramNames {
-		// Try to get value by name first (works for both named and positional)
-		if val, ok := params[name]; ok {
-			result = strings.ReplaceAll(result, fmt.Sprintf("{{%s}}", name), val)
+	for i, name := range ExtParamNames(content) {
+		val, ok := params[name]
+		if !ok {
+			val, ok = params[fmt.Sprintf("%d", i+1)]
+		}
+		if !ok {
 			continue
 		}
-		// Fall back to positional key (1-indexed)
-		key := fmt.Sprintf("%d", i+1)
-		if val, ok := params[key]; ok {
-			result = strings.ReplaceAll(result, fmt.Sprintf("{{%s}}", name), val)
-		}
+		result = ParameterPattern.ReplaceAllStringFunc(result, func(m string) string {
+			if strings.TrimSpace(m[2:len(m)-2]) == name {
+				return val
+			}
+			return m
+		})
 	}
 	return result
 }
 
-// ReplaceWithJSONBParams replaces both positional ({{1}}) and named ({{name}}) placeholders
-// using a map[string]any parameter source. bodyContent is used to extract parameter
-// names (typically the template's body content), and content is the string to perform
-// replacements on.
-func ReplaceWithJSONBParams(bodyContent, content string, params map[string]any) string {
-	if len(params) == 0 {
-		return content
+// StringParams converts stored (JSONB) parameter values to the strings
+// ReplaceWithStringParams takes.
+func StringParams(params map[string]any) map[string]string {
+	out := make(map[string]string, len(params))
+	for k, v := range params {
+		out[k] = fmt.Sprintf("%v", v)
 	}
-
-	paramNames := ExtParamNames(bodyContent)
-	if len(paramNames) == 0 {
-		return content
-	}
-
-	for i, name := range paramNames {
-		// Try named key first
-		var val string
-		if v, ok := params[name]; ok {
-			val = fmt.Sprintf("%v", v)
-		} else if v, ok := params[fmt.Sprintf("%d", i+1)]; ok {
-			// Fall back to positional key
-			val = fmt.Sprintf("%v", v)
-		}
-
-		// Replace both named and positional placeholders
-		content = strings.ReplaceAll(content, fmt.Sprintf("{{%s}}", name), val)
-		content = strings.ReplaceAll(content, fmt.Sprintf("{{%d}}", i+1), val)
-	}
-	return content
+	return out
 }

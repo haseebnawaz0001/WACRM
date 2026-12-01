@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,9 +90,17 @@ func (m *mockWhatsAppServer) handleMessages(w http.ResponseWriter, r *http.Reque
 
 	m.sentMessages = append(m.sentMessages, body)
 
+	// Like Meta, every send gets its own id: messages are unique per
+	// WhatsApp id (COR-04). The first send keeps nextMessageID so tests that
+	// send once can assert on it.
+	id := m.nextMessageID
+	if n := len(m.sentMessages); n > 1 {
+		id = fmt.Sprintf("%s-%d", m.nextMessageID, n)
+	}
+
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"messages": []map[string]string{{"id": m.nextMessageID}},
+		"messages": []map[string]string{{"id": id}},
 	})
 }
 

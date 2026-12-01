@@ -9,6 +9,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/contactquery"
 	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -212,7 +213,7 @@ func (a *App) evaluatePreviewItem(item FlowPreviewItem, env previewEnv) FlowPrev
 			data = env.session
 		}
 		res.OK = true
-		res.Text = processTemplate(item.Template, data)
+		res.Text = templating.Process(item.Template, data)
 
 	case flowPreviewTiming:
 		res.OK = true

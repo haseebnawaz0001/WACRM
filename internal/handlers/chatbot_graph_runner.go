@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"regexp"
@@ -14,12 +12,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/customfields"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/safehttp"
 	"github.com/shridarpatil/whatomate/internal/schedule"
+	"github.com/shridarpatil/whatomate/internal/templating"
+	"gorm.io/gorm"
 )
 
 // maxChatGraphIterations bounds non-blocking node chains within a single
@@ -36,6 +37,11 @@ var errChatGraphRunaway = errors.New("chat graph: too many non-blocking nodes in
 // as its outcome, so a later blocking node in the same run doesn't see
 // stale input.
 type chatNodeCtx struct {
+	// ctx is the inbound's context. Services the flow calls open their
+	// transactions with it, so an Origin on it reaches every event they
+	// publish.
+	ctx context.Context
+
 	account          *models.WhatsAppAccount
 	contact          *models.Contact
 	session          *models.ChatbotSession
@@ -56,8 +62,41 @@ type chatNodeCtx struct {
 // The CRM namespace is authoritative and session data is layered on top,
 // except under the reserved roots: a flow that stored a variable called
 // "contact" must not be able to rewrite who the conversation is with.
+//
+// Every chatbot text — node messages, prompts, button labels, API calls,
+// transfer notes, completion messages, and the keyword, greeting, fallback
+// and out-of-hours replies — renders against this, so `{{contact.name}}`
+// means the same thing everywhere (review DUP-06 / COR-27 / COR-28).
 func (c *chatNodeCtx) vars() map[string]any {
-	return flowVars(c.crm, c.session.SessionData)
+	var session map[string]any
+	if c.session != nil {
+		session = c.session.SessionData
+	}
+	out := flowVars(c.crm, session)
+	// The number the customer writes from. The CRM namespace's phone_number
+	// alias normally answers this; it is kept for a run whose CRM context
+	// could not be built.
+	if _, ok := out["phone_number"]; !ok && c.session != nil && c.session.PhoneNumber != "" {
+		out["phone_number"] = c.session.PhoneNumber
+	}
+	return out
+}
+
+// render renders chatbot text: values as-is, missing ones empty (the
+// documented default in package templating).
+func (c *chatNodeCtx) render(text string) string {
+	if text == "" {
+		return ""
+	}
+	return templating.Process(text, c.vars())
+}
+
+// context returns the run's context, never nil.
+func (c *chatNodeCtx) context() context.Context {
+	if c == nil || c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
 }
 
 // nodeOutcome is the return value of a node executor.
@@ -94,6 +133,47 @@ func (a *App) runChatGraph(
 	buttonID string,
 	flowResponseData map[string]any,
 ) error {
+	turn := a.newChatTurn(context.Background(), account, contact)
+	turn.session = session
+	return a.runChatGraphTurn(turn, flow, userInput, buttonID, flowResponseData)
+}
+
+// newChatTurn starts the per-inbound state the chatbot answers with,
+// including the CRM namespace, built once (plan 10, S6). A failure to build it
+// is not fatal: a flow that cannot see the contact record still runs on
+// session data.
+//
+// It is the only place the chatbot builds variables: crmcontext.Build (through
+// flowCRMNamespace) is the one context builder, and session data is merged on
+// top of it in vars() (review DUP-06). The legacy flat names
+// (phone_number, contact_name) come from crmcontext's aliases rather than
+// being seeded into session data, which was a second alias mechanism.
+func (a *App) newChatTurn(ctx context.Context, account *models.WhatsAppAccount, contact *models.Contact) *chatNodeCtx {
+	turn := &chatNodeCtx{ctx: ctx, account: account, contact: contact}
+	if contact != nil {
+		crm, err := a.flowCRMNamespaceCtx(ctx, contact.OrganizationID, crmcontext.Opts{
+			ContactID:     contact.ID,
+			IncludeFields: true,
+		})
+		if err != nil {
+			a.Log.Warn("chatbot could not build the CRM context", "contact", contact.ID, "error", err)
+		} else {
+			turn.crm = crm
+		}
+	}
+	return turn
+}
+
+// runChatGraphTurn runs the graph for one inbound on an existing turn.
+func (a *App) runChatGraphTurn(
+	ctx *chatNodeCtx,
+	flow *models.ChatbotFlow,
+	userInput string,
+	buttonID string,
+	flowResponseData map[string]any,
+) error {
+	session := ctx.session
+	account := ctx.account
 	graph, err := parseChatGraph(flow.Graph)
 	if err != nil {
 		return fmt.Errorf("parse chat graph: %w", err)
@@ -102,39 +182,12 @@ func (a *App) runChatGraph(
 		return errors.New("flow has no v2 graph; legacy executor should have run")
 	}
 
-	ctx := &chatNodeCtx{
-		account:          account,
-		contact:          contact,
-		session:          session,
-		userInput:        userInput,
-		buttonID:         buttonID,
-		flowResponseData: flowResponseData,
-	}
-
-	// Seed built-in template variables so {{phone_number}} / {{contact_name}}
-	// work in any outgoing message without needing an upstream api_call.
+	ctx.userInput = userInput
+	ctx.buttonID = buttonID
+	ctx.flowResponseData = flowResponseData
+	ctx.consumed = false
 	if session.SessionData == nil {
 		session.SessionData = models.JSONB{}
-	}
-	session.SessionData["phone_number"] = session.PhoneNumber
-	if contact != nil {
-		session.SessionData["contact_name"] = contact.ProfileName
-	}
-
-	// The CRM namespace, once per run (plan 10, S6). A failure here is not
-	// fatal: a flow that cannot see the contact record still runs on session
-	// data, which is exactly where it was before.
-	if contact != nil {
-		crm, err := a.flowCRMNamespace(contact.OrganizationID, crmcontext.Opts{
-			ContactID:     contact.ID,
-			IncludeFields: true,
-		})
-		if err != nil {
-			a.Log.Warn("chat graph could not build the CRM context",
-				"session", session.ID, "contact", contact.ID, "error", err)
-		} else {
-			ctx.crm = crm
-		}
 	}
 
 	if session.CurrentStep == "" {
@@ -167,7 +220,7 @@ func (a *App) runChatGraph(
 				if next == "" {
 					session.Status = models.SessionStatusCompleted
 					a.finishChatFlow(flow, ctx)
-					return a.persistChatSession(session)
+					return a.persistChatSessionCtx(ctx.context(), session)
 				}
 				session.CurrentStep = next
 				continue
@@ -184,7 +237,7 @@ func (a *App) runChatGraph(
 
 		if res.yield {
 			// Stay at this node; next inbound resumes here.
-			return a.persistChatSession(session)
+			return a.persistChatSessionCtx(ctx.context(), session)
 		}
 
 		// goto_flow may have switched the session to a different flow.
@@ -217,7 +270,7 @@ func (a *App) runChatGraph(
 			// No matching edge → terminal.
 			session.Status = models.SessionStatusCompleted
 			a.finishChatFlow(flow, ctx)
-			return a.persistChatSession(session)
+			return a.persistChatSessionCtx(ctx.context(), session)
 		}
 		session.CurrentStep = next
 	}
@@ -281,7 +334,7 @@ func (a *App) execChatMessage(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 	if text == "" {
 		return nodeOutcome{outcome: "default"}, nil
 	}
-	text = processTemplate(text, ctx.vars())
+	text = ctx.render(text)
 	if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, text); err != nil {
 		return nodeOutcome{}, fmt.Errorf("send message: %w", err)
 	}
@@ -318,7 +371,7 @@ func (a *App) execChatButtons(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 	if body == "" {
 		body = node.Label
 	}
-	body = processTemplate(body, ctx.vars())
+	body = ctx.render(body)
 	buttons := buttonsFromConfig(node.Config)
 	if len(buttons) == 0 {
 		return nodeOutcome{}, fmt.Errorf("buttons node %q has no buttons configured", node.ID)
@@ -328,7 +381,7 @@ func (a *App) execChatButtons(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 	for _, b := range buttons {
 		for _, key := range []string{"title", "url", "phone_number"} {
 			if s, ok := b[key].(string); ok && s != "" {
-				b[key] = processTemplate(s, ctx.vars())
+				b[key] = ctx.render(s)
 			}
 		}
 	}
@@ -366,7 +419,7 @@ func (a *App) execChatPrompt(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, err
 		if body == "" {
 			return nodeOutcome{}, fmt.Errorf("prompt node %q has no body configured", node.ID)
 		}
-		rendered := processTemplate(body, ctx.vars())
+		rendered := ctx.render(body)
 		if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, rendered); err != nil {
 			return nodeOutcome{}, fmt.Errorf("send prompt: %w", err)
 		}
@@ -423,10 +476,12 @@ func (a *App) saveAnswerToContactField(node *ChatNode, ctx *chatNodeCtx, value s
 	if fieldKey == "" || value == "" {
 		return
 	}
-	tx := a.DB.WithContext(context.Background())
-	if _, err := customfields.New(a.DB).SetValues(tx, ctx.account.OrganizationID,
+	// The chatbot wrote it, and the field_changed event says so (batch I).
+	tx := a.DB.WithContext(ctx.context())
+	if _, err := customfields.New(a.DB).Set(tx, ctx.account.OrganizationID,
 		ctx.contact.ID, models.FieldEntityContact,
-		map[string]any{fieldKey: value}, nil); err != nil {
+		map[string]any{fieldKey: value}, nil,
+		customfields.SetOptions{Actor: crmevents.BotActor()}); err != nil {
 		a.Log.Error("save_to_field failed", "node", node.ID, "field", fieldKey,
 			"contact", ctx.contact.ID, "error", err)
 	}
@@ -445,7 +500,7 @@ func (a *App) handleChatPromptInvalid(node *ChatNode, ctx *chatNodeCtx) (nodeOut
 	if errorMsg == "" {
 		errorMsg = "Invalid input. Please try again."
 	}
-	errorMsg = processTemplate(errorMsg, ctx.vars())
+	errorMsg = ctx.render(errorMsg)
 	if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, errorMsg); err != nil {
 		return nodeOutcome{}, fmt.Errorf("send validation error: %w", err)
 	}
@@ -489,10 +544,8 @@ func (a *App) execChatAPICall(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 		ctx.session.SessionData = models.JSONB{}
 	}
 	sessionData := ctx.session.SessionData
-	sessionData["phone_number"] = ctx.session.PhoneNumber
 
-	replaceVar := func(s string) string { return processTemplate(s, sessionData) }
-	respBody, statusCode, err := a.executeConfiguredAPI(cfgJSONB, replaceVar)
+	respBody, statusCode, err := a.executeConfiguredAPI(ctx.context(), cfgJSONB, ctx.vars())
 	if err != nil {
 		a.Log.Error("api_call node request failed",
 			"node", node.ID, "session", ctx.session.ID, "error", err)
@@ -513,7 +566,7 @@ func (a *App) execChatAPICall(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 					mappingStrings[varName] = pathStr
 				}
 			}
-			extracted := extractResponseMapping(jsonResp, mappingStrings)
+			extracted := templating.ExtractResponseMapping(jsonResp, mappingStrings)
 			maps.Copy(sessionData, extracted)
 		}
 	}
@@ -528,7 +581,7 @@ func (a *App) execChatAPICall(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 	// api_fetch's bundled "fetch + send" behavior so the converter can
 	// keep collapsing api_fetch steps onto a single api_call node.
 	if tmpl := stringFromConfig(node.Config, "message_template"); tmpl != "" {
-		rendered := processTemplate(tmpl, sessionData)
+		rendered := ctx.render(tmpl)
 		if rendered != "" {
 			if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, rendered); err != nil {
 				a.Log.Error("api_call node failed to send message_template",
@@ -657,7 +710,7 @@ func (a *App) execChatSetVariable(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome
 			ctx.session.SessionData[name] = raw
 			continue
 		}
-		ctx.session.SessionData[name] = processTemplate(tmpl, ctx.session.SessionData)
+		ctx.session.SessionData[name] = ctx.render(tmpl)
 	}
 	return nodeOutcome{outcome: "default"}, nil
 }
@@ -696,10 +749,10 @@ func (a *App) execChatAIResponse(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome,
 		if ctx.session.SessionData == nil {
 			ctx.session.SessionData = models.JSONB{}
 		}
-		userMessage = processTemplate(tmpl, ctx.session.SessionData)
+		userMessage = ctx.render(tmpl)
 	}
 
-	answer, err := a.generateAIResponse(settings, ctx.session, userMessage)
+	answer, err := a.generateAIResponse(ctx.context(), settings, ctx.session, userMessage, ctx.vars())
 	if err != nil {
 		a.Log.Error("ai_response node generateAIResponse failed",
 			"node", node.ID, "session", ctx.session.ID, "error", err)
@@ -736,7 +789,7 @@ func (a *App) execChatAIResponse(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome,
 //	}
 func (a *App) execChatTransfer(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error) {
 	if body := stringFromConfig(node.Config, "body", "message", "text"); body != "" {
-		message := processTemplate(body, ctx.vars())
+		message := ctx.render(body)
 		if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, message); err != nil {
 			a.Log.Error("transfer node failed to send body",
 				"node", node.ID, "session", ctx.session.ID, "error", err)
@@ -747,13 +800,22 @@ func (a *App) execChatTransfer(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, e
 
 	notes := ""
 	if rawNotes := stringFromConfig(node.Config, "notes"); rawNotes != "" {
-		notes = processTemplate(rawNotes, ctx.session.SessionData)
+		notes = ctx.render(rawNotes)
+	}
+
+	// The flow is complete before the handoff: ending the session here (as
+	// completed, with chatbot.flow_completed) means the transfer finds no
+	// active session to cancel, and the customer's history says the flow
+	// finished and then a person took over.
+	ctx.session.Status = models.SessionStatusCompleted
+	if err := a.persistChatSessionCtx(ctx.context(), ctx.session); err != nil {
+		a.Log.Error("transfer node failed to complete the session", "node", node.ID, "session", ctx.session.ID, "error", err)
 	}
 
 	teamIDStr := stringFromConfig(node.Config, "team_id")
 	if teamIDStr != "" && teamIDStr != "_general" {
 		if parsed, err := uuid.Parse(teamIDStr); err == nil {
-			a.createTransferToTeam(ctx.account, ctx.contact, parsed, notes, models.TransferSourceFlow)
+			a.createTransferToTeamCtx(ctx.context(), ctx.account, ctx.contact, parsed, notes, models.TransferSourceFlow)
 		} else {
 			a.Log.Warn("transfer node has invalid team_id, falling back to queue",
 				"node", node.ID, "team_id", teamIDStr, "error", err)
@@ -784,14 +846,7 @@ func (a *App) execChatTransfer(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, e
 //	  "body":    "{\"event\":\"flow_completed\"}"
 //	}
 func (a *App) execChatWebhook(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error) {
-	if ctx.session.SessionData == nil {
-		ctx.session.SessionData = models.JSONB{}
-	}
-	sessionData := ctx.session.SessionData
-	sessionData["phone_number"] = ctx.session.PhoneNumber
-
-	replaceVar := func(s string) string { return processTemplate(s, sessionData) }
-	_, statusCode, err := a.executeConfiguredAPI(models.JSONB(node.Config), replaceVar)
+	_, statusCode, err := a.executeConfiguredAPI(ctx.context(), models.JSONB(node.Config), ctx.vars())
 	switch {
 	case err != nil:
 		a.Log.Warn("webhook node request errored (continuing)",
@@ -909,9 +964,9 @@ func (a *App) execChatWhatsAppFlow(node *ChatNode, ctx *chatNodeCtx) (nodeOutcom
 		return nodeOutcome{outcome: "default"}, nil
 	}
 
-	body := processTemplate(stringFromConfig(node.Config, "body", "message", "text"), ctx.session.SessionData)
-	header := processTemplate(stringFromConfig(node.Config, "header"), ctx.session.SessionData)
-	cta := processTemplate(stringFromConfig(node.Config, "cta"), ctx.session.SessionData)
+	body := ctx.render(stringFromConfig(node.Config, "body", "message", "text"))
+	header := ctx.render(stringFromConfig(node.Config, "header"))
+	cta := ctx.render(stringFromConfig(node.Config, "cta"))
 
 	// Look up the first screen — same pattern as the legacy executor so
 	// existing WhatsAppFlow rows continue to work.
@@ -950,7 +1005,7 @@ func (a *App) execChatWhatsAppFlow(node *ChatNode, ctx *chatNodeCtx) (nodeOutcom
 // Config: { "message": "..." } (optional)
 func (a *App) execChatEnd(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error) {
 	if msg := stringFromConfig(node.Config, "message"); msg != "" {
-		msg = processTemplate(msg, ctx.session.SessionData)
+		msg = ctx.render(msg)
 		if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, msg); err != nil {
 			return nodeOutcome{}, fmt.Errorf("send end message: %w", err)
 		}
@@ -963,35 +1018,60 @@ func (a *App) execChatEnd(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error)
 // Variables, current node, and the __path__ trail all live in SessionData
 // + dedicated columns. Called after every yield and on the completion path.
 func (a *App) persistChatSession(s *models.ChatbotSession) error {
+	return a.persistChatSessionCtx(context.Background(), s)
+}
+
+// persistChatSessionCtx is persistChatSession with the run's context.
+//
+// A session the run completed is ended through chatbot.Sessions, the one path
+// that ends a session (review DUP-11): the state is saved, the session ends
+// (tracking cleared, chatbot.session_ended published) and
+// chatbot.flow_completed is published, all in one transaction.
+func (a *App) persistChatSessionCtx(ctx context.Context, s *models.ChatbotSession) error {
 	s.LastActivityAt = time.Now()
 
-	// completed_at is stamped exactly once, which is also what makes it safe
-	// to key the completion event off: persist is called after every yield.
-	justCompleted := s.Status == models.SessionStatusCompleted && s.CompletedAt == nil
-	if justCompleted {
-		now := time.Now()
-		s.CompletedAt = &now
-	}
-	if err := a.DB.Save(s).Error; err != nil {
-		a.Log.Error("persist chat session", "session", s.ID, "error", err)
-		return err
+	completing := s.Status == models.SessionStatusCompleted && s.CompletedAt == nil
+	if !completing {
+		if err := a.DB.WithContext(ctx).Save(s).Error; err != nil {
+			a.Log.Error("persist chat session", "session", s.ID, "error", err)
+			return err
+		}
+		return nil
 	}
 
-	if justCompleted {
-		a.publishFlowCompleted(s)
+	err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Everything but the status: the status changes in End, which only
+		// ends a session that is still active.
+		if err := tx.Omit("Status", "CompletedAt").Save(s).Error; err != nil {
+			return err
+		}
+		ended, err := chatbot.NewSessions(tx).EndTx(tx, s.ID, models.SessionStatusCompleted, chatbot.ReasonFlowCompleted)
+		if err != nil {
+			return err
+		}
+		if !ended {
+			return nil
+		}
+		now := time.Now()
+		s.CompletedAt = &now
+		return crmevents.PublishTx(tx, flowCompletedEvent(s))
+	})
+	if err != nil {
+		a.Log.Error("persist chat session", "session", s.ID, "error", err)
+		return err
 	}
 	return nil
 }
 
-// publishFlowCompleted announces that a chatbot flow finished (plan 10, S7).
+// flowCompletedEvent announces that a chatbot flow finished (plan 10, S7).
 //
 // A qualification flow that collects a company and an email has done CRM work,
 // and nothing outside the chatbot could tell it had happened: the session row
 // changed status and that was all. This is the event a rule listens to when it
 // wants to act on what the flow collected.
-func (a *App) publishFlowCompleted(s *models.ChatbotSession) {
+func flowCompletedEvent(s *models.ChatbotSession) crmevents.Event {
 	event := crmevents.New(s.OrganizationID, "chatbot.flow_completed",
-		crmevents.SystemActor(), map[string]any{
+		crmevents.BotActor(), map[string]any{
 			"session_id": s.ID.String(),
 		})
 	if s.CurrentFlowID != nil {
@@ -1000,7 +1080,7 @@ func (a *App) publishFlowCompleted(s *models.ChatbotSession) {
 	if s.ContactID != uuid.Nil {
 		event = event.ForContact(s.ContactID)
 	}
-	a.PublishEvent(event)
+	return event
 }
 
 // appendChatPath records the executed node + outcome in SessionData["__path__"].
@@ -1080,7 +1160,7 @@ func (a *App) finishChatFlow(flow *models.ChatbotFlow, ctx *chatNodeCtx) {
 	a.syncPanelFieldsToContact(flow, ctx)
 
 	if msg := strings.TrimSpace(flow.CompletionMessage); msg != "" {
-		rendered := processTemplate(msg, ctx.session.SessionData)
+		rendered := ctx.render(msg)
 		if err := a.sendAndSaveTextMessage(ctx.account, ctx.contact, rendered); err != nil {
 			a.Log.Error("send flow completion message", "flow", flow.ID,
 				"session", ctx.session.ID, "error", err)
@@ -1135,29 +1215,31 @@ func (a *App) postFlowCompletion(flow *models.ChatbotFlow, ctx *chatNodeCtx) {
 		return
 	}
 
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		a.Log.Error("build flow completion request", "flow", flow.ID, "error", err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range stringMapFromConfig(flow.CompletionConfig, "headers") {
-		req.Header.Set(k, v)
+	headers := stringMapFromConfig(flow.CompletionConfig, "headers")
+	sendHeaders := make(map[string]string, len(headers)+1)
+	sendHeaders["Content-Type"] = "application/json"
+	for k, v := range headers {
+		sendHeaders[k] = v
 	}
 
 	client := a.HTTPClient
 	if client == nil {
 		client = safehttp.NewClient(15 * time.Second)
 	}
-	resp, err := client.Do(req)
+	// The body is built with json.Marshal, so nothing needs escaping; the
+	// send goes through the shared builder for the body cap and a URL-free
+	// error (review DUP-07).
+	resp, err := safehttp.Rendered{
+		Method:  http.MethodPost,
+		URL:     url,
+		Headers: sendHeaders,
+		Body:    string(body),
+	}.Do(ctx.context(), client, safehttp.Options{MaxBody: 8 * 1024})
 	if err != nil {
 		a.Log.Error("flow completion webhook failed", "flow", flow.ID, "error", err)
 		return
 	}
-	defer resp.Body.Close() //nolint:errcheck
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8*1024))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if !resp.OK() {
 		a.Log.Warn("flow completion webhook returned non-2xx",
 			"flow", flow.ID, "status", resp.StatusCode)
 	}
@@ -1194,7 +1276,7 @@ func (a *App) storeFlowAnswers(flow *models.ChatbotFlow, ctx *chatNodeCtx) {
 	}
 	metadata["flow_responses"] = responses
 
-	if err := a.DB.Model(&models.Contact{}).Where("id = ?", ctx.contact.ID).
+	if err := a.DB.WithContext(ctx.context()).Model(&models.Contact{}).Where("id = ?", ctx.contact.ID).
 		Update("metadata", metadata).Error; err != nil {
 		a.Log.Error("store flow answers on contact", "flow", flow.ID,
 			"contact", ctx.contact.ID, "error", err)

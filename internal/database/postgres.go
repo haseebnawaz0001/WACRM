@@ -450,6 +450,95 @@ func getIndexes() []string {
 					ON whatsapp_accounts(phone_id) WHERE deleted_at IS NULL;
 			END IF;
 		END $$`,
+		// batch J (code review)
+		// COR-04: a WhatsApp message is recorded once. Meta redelivers
+		// webhooks and two replicas can each get a copy; the recorder inserts
+		// with ON CONFLICT DO NOTHING against this index, so the second copy
+		// is a no-op and the chatbot does not answer it twice. Existing
+		// duplicates would fail CREATE UNIQUE INDEX and stop startup, so it is
+		// created only when there are none; ReportBatchJDuplicates logs them.
+		// The duplicate scan is skipped once the index exists.
+		`DO $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_messages_org_wamid_unique') THEN
+				IF NOT EXISTS (
+					SELECT 1 FROM messages
+					WHERE whats_app_message_id IS NOT NULL AND whats_app_message_id <> ''
+					GROUP BY organization_id, whats_app_message_id HAVING COUNT(*) > 1
+				) THEN
+					CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_org_wamid_unique
+						ON messages(organization_id, whats_app_message_id)
+						WHERE whats_app_message_id IS NOT NULL AND whats_app_message_id <> '';
+				END IF;
+			END IF;
+		END $$`,
+		// COR-04: one active chatbot session per contact and account. Session
+		// creation inserts with ON CONFLICT DO NOTHING against this index, so
+		// two inbounds racing to start a session share one.
+		`DO $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_chatbot_sessions_one_active') THEN
+				IF NOT EXISTS (
+					SELECT 1 FROM chatbot_sessions
+					WHERE status = 'active' AND deleted_at IS NULL
+					GROUP BY organization_id, contact_id, whats_app_account HAVING COUNT(*) > 1
+				) THEN
+					CREATE UNIQUE INDEX IF NOT EXISTS idx_chatbot_sessions_one_active
+						ON chatbot_sessions(organization_id, contact_id, whats_app_account)
+						WHERE status = 'active' AND deleted_at IS NULL;
+				END IF;
+			END IF;
+		END $$`,
+	}
+}
+
+// ReportBatchJDuplicates logs the rows that keep the batch J unique indexes
+// (COR-04) from being created: messages recorded twice under one WhatsApp id,
+// and contacts with more than one active chatbot session on an account. Until
+// they are resolved the indexes are not created and duplicate deliveries are
+// caught only by the in-process checks.
+func ReportBatchJDuplicates(db *gorm.DB, log logf.Logger) {
+	var hasMsgIdx, hasSessIdx int64
+	db.Raw(`SELECT COUNT(*) FROM pg_indexes WHERE indexname = 'idx_messages_org_wamid_unique'`).Scan(&hasMsgIdx)
+	db.Raw(`SELECT COUNT(*) FROM pg_indexes WHERE indexname = 'idx_chatbot_sessions_one_active'`).Scan(&hasSessIdx)
+
+	if hasMsgIdx == 0 {
+		var dups []struct {
+			OrganizationID    string
+			WhatsAppMessageID string
+			Copies            int64
+		}
+		if err := db.Raw(`SELECT organization_id::text AS organization_id, whats_app_message_id, COUNT(*) AS copies
+			FROM messages WHERE whats_app_message_id IS NOT NULL AND whats_app_message_id <> ''
+			GROUP BY organization_id, whats_app_message_id HAVING COUNT(*) > 1 LIMIT 100`).Scan(&dups).Error; err != nil {
+			log.Warn("Could not check messages for duplicate WhatsApp ids", "error", err)
+		} else if len(dups) > 0 {
+			for _, d := range dups {
+				log.Error("A WhatsApp message is recorded more than once; the unique message-id index was not created. Remove the extra copies.",
+					"organization_id", d.OrganizationID, "whatsapp_message_id", d.WhatsAppMessageID, "copies", d.Copies)
+			}
+		}
+	}
+
+	if hasSessIdx == 0 {
+		var dups []struct {
+			OrganizationID  string
+			ContactID       string
+			WhatsAppAccount string
+			Sessions        int64
+		}
+		if err := db.Raw(`SELECT organization_id::text AS organization_id, contact_id::text AS contact_id,
+				whats_app_account, COUNT(*) AS sessions
+			FROM chatbot_sessions WHERE status = 'active' AND deleted_at IS NULL
+			GROUP BY organization_id, contact_id, whats_app_account HAVING COUNT(*) > 1 LIMIT 100`).Scan(&dups).Error; err != nil {
+			log.Warn("Could not check chatbot sessions for duplicates", "error", err)
+		} else {
+			for _, d := range dups {
+				log.Error("A contact has more than one active chatbot session; the one-active-session index was not created. End the extra sessions.",
+					"organization_id", d.OrganizationID, "contact_id", d.ContactID,
+					"whatsapp_account", d.WhatsAppAccount, "sessions", d.Sessions)
+			}
+		}
 	}
 }
 

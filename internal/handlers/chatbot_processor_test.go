@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
@@ -353,7 +355,7 @@ func TestGetOrCreateSession_NewSession(t *testing.T) {
 	org, account := createProcessorTestOrg(t, app)
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 
-	session, isNew := app.getOrCreateSession(org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
+	session, isNew := app.getOrCreateSession(context.Background(), org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
 	assert.True(t, isNew)
 	require.NotNil(t, session)
 	assert.Equal(t, models.SessionStatusActive, session.Status)
@@ -386,7 +388,7 @@ func TestGetOrCreateSession_ExistingSession(t *testing.T) {
 	}
 	require.NoError(t, app.DB.Create(&existing).Error)
 
-	session, isNew := app.getOrCreateSession(org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
+	session, isNew := app.getOrCreateSession(context.Background(), org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
 	assert.False(t, isNew)
 	require.NotNil(t, session)
 	assert.Equal(t, existing.ID, session.ID)
@@ -411,7 +413,7 @@ func TestGetOrCreateSession_ExpiredSession(t *testing.T) {
 	}
 	require.NoError(t, app.DB.Create(&expired).Error)
 
-	session, isNew := app.getOrCreateSession(org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
+	session, isNew := app.getOrCreateSession(context.Background(), org.ID, contact.ID, account.Name, contact.PhoneNumber, 30)
 	assert.True(t, isNew)
 	require.NotNil(t, session)
 	assert.NotEqual(t, expired.ID, session.ID, "should create a new session, not return expired one")
@@ -555,11 +557,13 @@ func TestExitFlow_UpdatesSession(t *testing.T) {
 	}
 	require.NoError(t, app.DB.Create(session).Error)
 
-	app.exitFlow(session)
+	app.exitFlow(context.Background(), session)
 
 	var dbSession models.ChatbotSession
 	require.NoError(t, app.DB.First(&dbSession, session.ID).Error)
-	assert.Equal(t, models.SessionStatusCompleted, dbSession.Status)
+	// Cancelled, not completed: the flow could not be run, so the customer
+	// finished nothing (exitFlow goes through chatbot.Sessions, DUP-11).
+	assert.Equal(t, models.SessionStatusCancelled, dbSession.Status)
 	assert.Equal(t, "", dbSession.CurrentStep)
 	assert.Equal(t, 0, dbSession.StepRetries)
 	assert.NotNil(t, dbSession.CompletedAt)
@@ -575,7 +579,7 @@ func TestSaveIncomingMessage_TextMessage(t *testing.T) {
 	contact := testutil.CreateTestContact(t, app.DB, org.ID)
 
 	waMsgID := "wamid." + uuid.New().String()[:16]
-	app.saveIncomingMessage(account, contact, waMsgID, "text", "Hello from test", nil, "")
+	app.saveIncomingMessage(context.Background(), account, contact, waMsgID, "text", "Hello from test", nil, "")
 
 	// Verify message was saved
 	var msg models.Message
@@ -606,7 +610,7 @@ func TestSaveIncomingMessage_WithMedia(t *testing.T) {
 		MediaMimeType: "image/jpeg",
 		MediaFilename: "photo.jpg",
 	}
-	app.saveIncomingMessage(account, contact, waMsgID, "image", "Look at this", media, "")
+	app.saveIncomingMessage(context.Background(), account, contact, waMsgID, "image", "Look at this", media, "")
 
 	var msg models.Message
 	require.NoError(t, app.DB.Where("whats_app_message_id = ?", waMsgID).First(&msg).Error)
@@ -642,7 +646,7 @@ func TestSaveIncomingMessage_WithReplyContext(t *testing.T) {
 
 	// Save reply message
 	replyWAMID := "wamid.reply_" + uuid.New().String()[:8]
-	app.saveIncomingMessage(account, contact, replyWAMID, "text", "Reply to your message", nil, originalWAMID)
+	app.saveIncomingMessage(context.Background(), account, contact, replyWAMID, "text", "Reply to your message", nil, originalWAMID)
 
 	var replyMsg models.Message
 	require.NoError(t, app.DB.Where("whats_app_message_id = ?", replyWAMID).First(&replyMsg).Error)
@@ -662,7 +666,7 @@ func TestSaveIncomingMessage_LongContent(t *testing.T) {
 		longContent += "x"
 	}
 	waMsgID := "wamid." + uuid.New().String()[:16]
-	app.saveIncomingMessage(account, contact, waMsgID, "text", longContent, nil, "")
+	app.saveIncomingMessage(context.Background(), account, contact, waMsgID, "text", longContent, nil, "")
 
 	var dbContact models.Contact
 	require.NoError(t, app.DB.First(&dbContact, contact.ID).Error)
@@ -676,7 +680,7 @@ func TestSaveIncomingMessage_LongContent(t *testing.T) {
 // =============================================================================
 
 func TestProcessTemplateSessionData_Basic(t *testing.T) {
-	result := processTemplate("Hello {{name}}, your order is {{order_id}}", models.JSONB{
+	result := templating.Process("Hello {{name}}, your order is {{order_id}}", models.JSONB{
 		"name":     "John",
 		"order_id": "12345",
 	})
@@ -684,13 +688,13 @@ func TestProcessTemplateSessionData_Basic(t *testing.T) {
 }
 
 func TestProcessTemplateSessionData_NilData(t *testing.T) {
-	result := processTemplate("Hello {{name}}", nil)
+	result := templating.Process("Hello {{name}}", nil)
 	// processTemplate replaces unresolved variables with empty string
 	assert.Equal(t, "Hello ", result)
 }
 
 func TestProcessTemplateSessionData_MissingVariable(t *testing.T) {
-	result := processTemplate("Hello {{name}}", models.JSONB{})
+	result := templating.Process("Hello {{name}}", models.JSONB{})
 	// processTemplate replaces unresolved variables with empty string
 	assert.Equal(t, "Hello ", result)
 }

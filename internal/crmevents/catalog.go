@@ -172,6 +172,12 @@ var catalog = map[string]Spec{
 
 	// Chatbot. flow_completed is how a qualification flow tells the rest of
 	// the product it finished, which is when the CRM work starts.
+	// session_ended is published by every path that ends a session
+	// (internal/chatbot Sessions.End, review DUP-11), with the status and the
+	// reason. Not on the timeline (the session rows already are) and not a
+	// webhook: it is the bookkeeping record of why a conversation with the bot
+	// stopped.
+	"chatbot.session_ended":  {Type: "chatbot.session_ended"},
 	"chatbot.flow_completed": {Type: "chatbot.flow_completed", RecordActivity: true, Webhook: true, Label: "Chatbot Flow Completed", Description: "A contact reached the end of a chatbot flow", Trigger: &Trigger{Group: "chatbot", Filters: []Filter{{Key: "flow_ids", Reads: "flow_id"}}}},
 
 	// Campaigns (plan 10, §4.5). A reply to a campaign is the moment a blast

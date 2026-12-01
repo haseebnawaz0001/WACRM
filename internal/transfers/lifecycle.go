@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/membership"
 	"github.com/shridarpatil/whatomate/internal/models"
@@ -97,13 +98,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) error {
 		}
 
 		if in.EndChatbotSession {
-			if err := tx.Model(&models.ChatbotSession{}).
-				Where("organization_id = ? AND contact_id = ? AND status = ?",
-					t.OrganizationID, t.ContactID, models.SessionStatusActive).
-				Updates(map[string]any{
-					"status":       models.SessionStatusCancelled,
-					"completed_at": time.Now(),
-				}).Error; err != nil {
+			// The one path that ends a session (DUP-11).
+			if _, err := chatbot.NewSessions(tx).EndForContactTx(tx, t.OrganizationID, t.ContactID,
+				models.SessionStatusCancelled, chatbot.ReasonTransferred); err != nil {
 				return err
 			}
 		}

@@ -135,19 +135,18 @@ func TestReplaceWithStringParams_Empty(t *testing.T) {
 	assert.Equal(t, "hello", ReplaceWithStringParams("hello", map[string]string{}))
 }
 
-func TestReplaceWithJSONBParams(t *testing.T) {
-	bodyContent := "Hello {{name}}, order {{order_id}}"
+func TestReplaceWithStringParams_FromStored(t *testing.T) {
 	content := "Hello {{name}}, order {{order_id}}"
 	params := map[string]any{
 		"name":     "John",
 		"order_id": "ORD-123",
 	}
-	result := ReplaceWithJSONBParams(bodyContent, content, params)
+	result := ReplaceWithStringParams(content, StringParams(params))
 	assert.Equal(t, "Hello John, order ORD-123", result)
 }
 
-func TestReplaceWithJSONBParams_Empty(t *testing.T) {
-	result := ReplaceWithJSONBParams("Hello {{name}}", "Hello {{name}}", map[string]any{})
+func TestReplaceWithStringParams_FromStored_Empty(t *testing.T) {
+	result := ReplaceWithStringParams("Hello {{name}}", StringParams(map[string]any{}))
 	assert.Equal(t, "Hello {{name}}", result)
 }
 

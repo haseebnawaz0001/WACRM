@@ -1071,55 +1071,51 @@ func TestResolveTemplateParams_EmptyParams(t *testing.T) {
 }
 
 func TestReplaceTemplateContent_NamedParams(t *testing.T) {
-	bodyContent := "Hello {{name}}, your order {{order_id}} is ready!"
 	content := "Hello {{name}}, your order {{order_id}} is ready!"
 	params := models.JSONB{
 		"name":     "John",
 		"order_id": "ORD-123",
 	}
 
-	result := templateutil.ReplaceWithJSONBParams(bodyContent, content, params)
+	result := templateutil.ReplaceWithStringParams(content, templateutil.StringParams(params))
 
 	assert.Equal(t, "Hello John, your order ORD-123 is ready!", result)
 }
 
 func TestReplaceTemplateContent_PositionalParams(t *testing.T) {
-	bodyContent := "Hello {{1}}, your order {{2}} is ready!"
 	content := "Hello {{1}}, your order {{2}} is ready!"
 	params := models.JSONB{
 		"1": "John",
 		"2": "ORD-123",
 	}
 
-	result := templateutil.ReplaceWithJSONBParams(bodyContent, content, params)
+	result := templateutil.ReplaceWithStringParams(content, templateutil.StringParams(params))
 
 	assert.Equal(t, "Hello John, your order ORD-123 is ready!", result)
 }
 
 func TestReplaceTemplateContent_NamedParamsWithPositionalInput(t *testing.T) {
 	// Template has named placeholders but user provides positional params
-	bodyContent := "Hello {{name}}, your order {{order_id}} is ready!"
 	content := "Hello {{name}}, your order {{order_id}} is ready!"
 	params := models.JSONB{
 		"1": "John",
 		"2": "ORD-123",
 	}
 
-	result := templateutil.ReplaceWithJSONBParams(bodyContent, content, params)
+	result := templateutil.ReplaceWithStringParams(content, templateutil.StringParams(params))
 
 	assert.Equal(t, "Hello John, your order ORD-123 is ready!", result)
 }
 
 func TestReplaceTemplateContent_NoParams(t *testing.T) {
 	// Template without any parameters
-	bodyContent := "Hello, your order is ready!"
 	content := "Hello, your order is ready!"
 	params := models.JSONB{
 		"1": "John",
 		"2": "ORD-123",
 	}
 
-	result := templateutil.ReplaceWithJSONBParams(bodyContent, content, params)
+	result := templateutil.ReplaceWithStringParams(content, templateutil.StringParams(params))
 
 	assert.Equal(t, "Hello, your order is ready!", result)
 }

@@ -14,11 +14,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/entityrefs"
 	"github.com/shridarpatil/whatomate/internal/models"
-	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -489,7 +490,6 @@ func (s *Service) addIdentity(tx *gorm.DB, orgID, contactID uuid.UUID, identityT
 // the primary has its own, and reports what it ended for the merge snapshot.
 func endDuplicateWork(tx *gorm.DB, orgID, primaryID, secondaryID uuid.UUID) (map[string]any, error) {
 	ended := map[string]any{}
-	now := time.Now().UTC()
 
 	var primaryTransfers int64
 	if err := tx.Model(&models.AgentTransfer{}).
@@ -518,15 +518,14 @@ func endDuplicateWork(tx *gorm.DB, orgID, primaryID, secondaryID uuid.UUID) (map
 		return nil, err
 	}
 	if primarySessions > 0 {
-		result := tx.Model(&models.ChatbotSession{}).
-			Where("organization_id = ? AND contact_id = ? AND status = ?",
-				orgID, secondaryID, models.SessionStatusActive).
-			Updates(map[string]any{"status": models.SessionStatusCancelled, "completed_at": now})
-		if result.Error != nil {
-			return nil, result.Error
+		// The one path that ends a session (DUP-11).
+		n, err := chatbot.NewSessions(tx).EndForContactTx(tx, orgID, secondaryID,
+			models.SessionStatusCancelled, chatbot.ReasonMerged)
+		if err != nil {
+			return nil, err
 		}
-		if result.RowsAffected > 0 {
-			ended["chatbot_sessions_ended"] = result.RowsAffected
+		if n > 0 {
+			ended["chatbot_sessions_ended"] = int64(n)
 		}
 	}
 

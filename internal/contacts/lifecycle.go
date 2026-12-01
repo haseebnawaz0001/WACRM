@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/chatbot"
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/phoneutil"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"gorm.io/gorm"
 )
 
@@ -101,6 +103,12 @@ type ResolveOpts struct {
 
 	// DefaultCountryCode expands local "0"-prefixed numbers during lookup.
 	DefaultCountryCode string
+
+	// WhatsAppAccount is the account the contact arrived on. A contact
+	// created here is stored with it, so the contact.created event names the
+	// account the way the handlers' own (now removed, COR-11) duplicate
+	// publish used to.
+	WhatsAppAccount string
 }
 
 // ConversationCloser resolves the contact's open conversation.
@@ -351,9 +359,25 @@ func (s *Service) create(db *gorm.DB, orgID uuid.UUID, id Identity, opts Resolve
 		BSUID:           id.BSUID,
 		ProfileName:     opts.ProfileName,
 		Source:          opts.Source,
+		WhatsAppAccount: opts.WhatsAppAccount,
 	}
 
-	if err := db.Create(contact).Error; err != nil {
+	// The row, its system fields and contact.created commit together (COR-11):
+	// a crash between them used to leave a contact with no lifecycle stage, or
+	// one no automation or webhook ever heard about.
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(contact).Error; err != nil {
+			return err
+		}
+		// A savepoint, so a system field that cannot be written (a retired
+		// option, a concurrent writer) is skipped without aborting the
+		// transaction that creates the contact.
+		_ = tx.Transaction(func(sp *gorm.DB) error {
+			return s.seedSystemFields(sp, orgID, contact, opts.Source)
+		})
+		return s.publishTx(tx, orgID, contact, "contact.created", opts.Actor)
+	})
+	if err != nil {
 		// Another worker may have created it between our lookup and insert.
 		if existing, lookupErr := s.lookup(db, orgID, id, opts.DefaultCountryCode); lookupErr == nil && existing != nil {
 			if !existing.DeletedAt.Valid {
@@ -363,9 +387,6 @@ func (s *Service) create(db *gorm.DB, orgID uuid.UUID, id Identity, opts Resolve
 		return nil, "", err
 	}
 
-	s.seedSystemFields(db, orgID, contact, opts.Source)
-
-	s.publish(db, orgID, contact, "contact.created", opts.Actor)
 	return contact, OutcomeCreated, nil
 }
 
@@ -387,21 +408,24 @@ func (s *Service) create(db *gorm.DB, orgID uuid.UUID, id Identity, opts Resolve
 //
 // A failure is logged by the caller's error path, not returned: the contact
 // exists and the message that created it must not be lost over a default.
-func (s *Service) seedSystemFields(db *gorm.DB, orgID uuid.UUID, contact *models.Contact, source string) {
-	s.setSystemField(db, orgID, contact.ID, models.FieldKeyLifecycleStage, models.LifecycleNew)
-	if source != "" {
-		s.setSystemField(db, orgID, contact.ID, models.FieldKeySource, source)
+func (s *Service) seedSystemFields(db *gorm.DB, orgID uuid.UUID, contact *models.Contact, source string) error {
+	if err := s.setSystemField(db, orgID, contact.ID, models.FieldKeyLifecycleStage, models.LifecycleNew); err != nil {
+		return err
 	}
+	if source != "" {
+		return s.setSystemField(db, orgID, contact.ID, models.FieldKeySource, source)
+	}
+	return nil
 }
 
 // setSystemField writes one built-in dropdown value for a new contact.
-func (s *Service) setSystemField(db *gorm.DB, orgID, contactID uuid.UUID, key, value string) {
+func (s *Service) setSystemField(db *gorm.DB, orgID, contactID uuid.UUID, key, value string) error {
 	var def models.CustomFieldDefinition
 	if err := db.Where("organization_id = ? AND entity_type = ? AND key = ?",
 		orgID, models.FieldEntityContact, key).
 		First(&def).Error; err != nil {
 		// Organizations seeded before plan 01 may not have the field yet.
-		return
+		return nil
 	}
 
 	// Both built-ins are dropdowns and system fields cannot be re-typed, so
@@ -412,7 +436,7 @@ func (s *Service) setSystemField(db *gorm.DB, orgID, contactID uuid.UUID, key, v
 	// editor cannot show and no filter can select.
 	if def.Type != models.FieldTypeDropdown || !def.HasOption(value) {
 		s.logf("contacts: field %q does not offer %q, leaving it unset", key, value)
-		return
+		return nil
 	}
 
 	row := models.CustomFieldValue{
@@ -422,8 +446,9 @@ func (s *Service) setSystemField(db *gorm.DB, orgID, contactID uuid.UUID, key, v
 		FieldID:        def.ID,
 		ValueOption:    ptrString(value),
 	}
-	// Ignore a conflict: a concurrent writer setting it first is fine.
-	_ = db.Where("organization_id = ? AND entity_type = ? AND entity_id = ? AND field_id = ?",
+	// A conflict is a concurrent writer setting it first, which is fine; the
+	// caller runs this in a savepoint and ignores the error.
+	return db.Where("organization_id = ? AND entity_type = ? AND entity_id = ? AND field_id = ?",
 		orgID, models.FieldEntityContact, contactID, def.ID).
 		FirstOrCreate(&row).Error
 }
@@ -476,8 +501,6 @@ func (s *Service) Delete(ctx context.Context, orgID, contactID uuid.UUID, reason
 // deleted, and refusing to finish because a chatbot session would not cancel
 // would leave the product in a worse state than a stale session does.
 func (s *Service) endWorkInFlight(ctx context.Context, db *gorm.DB, orgID, contactID uuid.UUID, actor crmevents.Actor) {
-	now := time.Now().UTC()
-
 	// A live session is a half-asked question. Cancelling it means the next
 	// message from that number starts a conversation rather than being read as
 	// an answer to a prompt nobody remembers.
@@ -486,23 +509,27 @@ func (s *Service) endWorkInFlight(ctx context.Context, db *gorm.DB, orgID, conta
 	// ends the session — as *completed*, which is the right word for a
 	// conversation somebody finished and the wrong one for a contact that was
 	// deleted out from under it.
-	if err := db.Model(&models.ChatbotSession{}).
-		Where("organization_id = ? AND contact_id = ? AND status = ?",
-			orgID, contactID, models.SessionStatusActive).
-		Updates(map[string]any{
-			"status":       models.SessionStatusCancelled,
-			"completed_at": now,
-		}).Error; err != nil {
-		s.logf("contacts: cancelling chatbot sessions for deleted contact %s: %v", contactID, err)
-	}
-
+	//
 	// A transfer whose contact no longer exists cannot be picked up. Expiring
-	// it frees the queue position and the unique active-transfer index.
-	if err := db.Model(&models.AgentTransfer{}).
-		Where("organization_id = ? AND contact_id = ? AND status = ?",
-			orgID, contactID, models.TransferStatusActive).
-		Update("status", models.TransferStatusExpired).Error; err != nil {
-		s.logf("contacts: expiring transfers for deleted contact %s: %v", contactID, err)
+	// it frees the queue position and the unique active-transfer index. It
+	// goes through the transfer service, the one in-flight cleanup path, so the
+	// expiry is mirrored onto the conversation and announced (batch I).
+	//
+	// Sessions end through chatbot.Sessions, the one path that ends a session
+	// (DUP-11): tracking cleared and chatbot.session_ended published with it.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if _, err := chatbot.NewSessions(s.DB).EndForContactTx(tx, orgID, contactID,
+			models.SessionStatusCancelled, chatbot.ReasonContactDeleted); err != nil {
+			s.logf("contacts: cancelling chatbot sessions for deleted contact %s: %v", contactID, err)
+			return err
+		}
+		if _, err := transfers.ExpireForContactTx(tx, orgID, contactID, ""); err != nil {
+			s.logf("contacts: expiring transfers for deleted contact %s: %v", contactID, err)
+			return err
+		}
+		return nil
+	}); err != nil {
+		s.logf("contacts: ending work in flight for deleted contact %s: %v", contactID, err)
 	}
 
 	// The conversation is closed through the conversation service so there is
@@ -549,7 +576,20 @@ func (s *Service) publish(db *gorm.DB, orgID uuid.UUID, contact *models.Contact,
 	if actor.Type == "" {
 		actor = crmevents.SystemActor()
 	}
-	event := crmevents.New(orgID, eventType, actor, map[string]any{
+	_ = crmevents.PublishTx(db, contactEvent(orgID, contact, eventType, actor))
+}
+
+// publishTx is publish for a caller that must fail with the event: the
+// contact and its contact.created commit together or not at all.
+func (s *Service) publishTx(tx *gorm.DB, orgID uuid.UUID, contact *models.Contact, eventType string, actor crmevents.Actor) error {
+	if actor.Type == "" {
+		actor = crmevents.SystemActor()
+	}
+	return crmevents.PublishTx(tx, contactEvent(orgID, contact, eventType, actor))
+}
+
+func contactEvent(orgID uuid.UUID, contact *models.Contact, eventType string, actor crmevents.Actor) crmevents.Event {
+	return crmevents.New(orgID, eventType, actor, map[string]any{
 		"contact_id":       contact.ID.String(),
 		"contact_phone":    contact.PhoneNumber,
 		"contact_name":     contact.ProfileName,
@@ -557,6 +597,4 @@ func (s *Service) publish(db *gorm.DB, orgID uuid.UUID, contact *models.Contact,
 		// The contact.created trigger's "sources" filter reads this (COR-06).
 		"source": contact.Source,
 	}).ForContact(contact.ID)
-
-	_ = crmevents.PublishTx(db, event)
 }

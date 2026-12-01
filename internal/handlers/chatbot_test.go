@@ -2366,9 +2366,12 @@ func TestApp_ListChatbotSessions(t *testing.T) {
 		user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithAdminRole(t, app.DB, org.ID))
 		contact := testutil.CreateTestContact(t, app.DB, org.ID)
 
+		// A contact has one active session at a time (COR-04), so the second
+		// active session belongs to another contact.
+		other := testutil.CreateTestContact(t, app.DB, org.ID)
 		createSessionForChatbotTest(t, app, org.ID, contact.ID, "+1111111111", models.SessionStatusActive)
 		createSessionForChatbotTest(t, app, org.ID, contact.ID, "+1111111111", models.SessionStatusCompleted)
-		createSessionForChatbotTest(t, app, org.ID, contact.ID, "+1111111111", models.SessionStatusActive)
+		createSessionForChatbotTest(t, app, org.ID, other.ID, "+1111111111", models.SessionStatusActive)
 
 		req := testutil.NewGETRequest(t)
 		testutil.SetAuthContext(req, org.ID, user.ID)

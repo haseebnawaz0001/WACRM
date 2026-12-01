@@ -53,7 +53,12 @@ func flowVars(crm map[string]any, session map[string]any) map[string]any {
 // flowCRMNamespace builds the contact.*, conversation.*, org.* namespace a
 // flow sees, with the legacy aliases older flows still use.
 func (a *App) flowCRMNamespace(orgID uuid.UUID, opts crmcontext.Opts) (map[string]any, error) {
-	crm, err := a.CRMContext().Build(context.Background(), orgID, opts)
+	return a.flowCRMNamespaceCtx(context.Background(), orgID, opts)
+}
+
+// flowCRMNamespaceCtx is flowCRMNamespace with the caller's context.
+func (a *App) flowCRMNamespaceCtx(ctx context.Context, orgID uuid.UUID, opts crmcontext.Opts) (map[string]any, error) {
+	crm, err := a.CRMContext().Build(ctx, orgID, opts)
 	if err != nil {
 		return nil, err
 	}

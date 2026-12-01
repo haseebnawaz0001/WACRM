@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/crmcontext"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/templating"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,7 +161,7 @@ func TestPreviewFlowEvaluate_InjectedPayloadIsData(t *testing.T) {
 
 	tmpl := resp.Results[1]
 	assert.True(t, tmpl.OK)
-	assert.Equal(t, processTemplate("Hi {{x}} {{constructor.constructor('alert(1)')()}}",
+	assert.Equal(t, templating.Process("Hi {{x}} {{constructor.constructor('alert(1)')()}}",
 		map[string]any{"x": "<img src=x onerror=alert(1)>"}), tmpl.Text)
 	assert.Contains(t, tmpl.Text, "<img src=x onerror=alert(1)>", "the value is returned verbatim, as text")
 }
@@ -193,7 +194,7 @@ func TestPreviewFlowEvaluate_TemplatesUseRuntimeEngine(t *testing.T) {
 
 	crm, err := app.flowCRMNamespace(org.ID, crmOpts(contact.ID))
 	require.NoError(t, err)
-	assert.Equal(t, processTemplate(tmpl, flowVars(crm, vars)), resp.Results[0].Text)
+	assert.Equal(t, templating.Process(tmpl, flowVars(crm, vars)), resp.Results[0].Text)
 	assert.Equal(t, "VIP Dana: a b", resp.Results[0].Text)
 }
 

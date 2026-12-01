@@ -197,6 +197,7 @@ func runServer(args []string) {
 		lo.Error("Could not encrypt stored secrets", "error", err)
 	}
 	database.ReportDuplicatePhoneIDs(db, lo)
+	database.ReportBatchJDuplicates(db, lo)
 
 	// Connect to Redis
 	rdb, err := database.NewRedis(&cfg.Redis)

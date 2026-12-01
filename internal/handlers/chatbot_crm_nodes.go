@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 
@@ -71,7 +70,7 @@ func (a *App) execChatCRMAction(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, 
 			continue
 		}
 
-		if _, err := crmactions.Execute(context.Background(), deps, rc, spec.Type, spec.Config); err != nil {
+		if _, err := crmactions.Execute(ctx.context(), deps, rc, spec.Type, spec.Config); err != nil {
 			a.Log.Error("crm_action failed", "node", node.ID, "action", spec.Type,
 				"index", i, "session", ctx.session.ID, "error", err)
 			failed = true
@@ -135,7 +134,7 @@ func (a *App) contactMatchesCRMCondition(node *ChatNode, ctx *chatNodeCtx) (bool
 		return false, fmt.Errorf("crm_condition: build registry: %w", err)
 	}
 
-	matched, err := contactquery.MatchesContact(context.Background(), a.DB.Model(&models.Contact{}),
+	matched, err := contactquery.MatchesContact(ctx.context(), a.DB.Model(&models.Contact{}),
 		registry, orgID, ctx.contact.ID, a.OrgLocation(orgID), filter)
 	if err != nil {
 		return false, fmt.Errorf("crm_condition: evaluate: %w", err)
@@ -187,17 +186,18 @@ func (a *App) crmConditionFilter(node *ChatNode, orgID uuid.UUID) (contactquery.
 // The actor is the bot, not a user and not an automation: a contact's history
 // should say the chatbot added the tag, because that is what a person reading
 // the timeline needs to know to find the flow that did it.
+//
+// Vars are the turn's variables — the CRM namespace from crmcontext.Build
+// with session data on top — so a "create task" titled
+// `Call {{contact.name}} about {{contact.fields.plan}}` renders the same from
+// a flow or a keyword rule as from an automation (COR-27). It used to
+// hand-build a three-key contact map and ignore the namespace already built.
+//
+// Origin is whatever loop protection the turn's context carries, so an action
+// run here is covered the way an automation's is (batch C): the events it
+// publishes carry the Origin through crmactions.Execute.
 func (a *App) chatRunContext(ctx *chatNodeCtx) crmactions.RunContext {
-	vars := make(map[string]any, len(ctx.session.SessionData)+1)
-	for k, v := range ctx.session.SessionData {
-		vars[k] = v
-	}
-	vars["contact"] = map[string]any{
-		"id":           ctx.contact.ID.String(),
-		"profile_name": ctx.contact.ProfileName,
-		"phone_number": ctx.contact.PhoneNumber,
-	}
-
+	origin, _ := crmevents.OriginFrom(ctx.context())
 	return crmactions.RunContext{
 		OrgID:     ctx.account.OrganizationID,
 		ContactID: ctx.contact.ID,
@@ -205,7 +205,8 @@ func (a *App) chatRunContext(ctx *chatNodeCtx) crmactions.RunContext {
 		// somebody is a different answer to "who did this" than the product
 		// doing something on its own (plan 02).
 		Actor:    crmevents.Actor{Type: crmevents.ActorBot, Name: "Chatbot"},
-		Vars:     vars,
+		Origin:   origin,
+		Vars:     ctx.vars(),
 		Location: a.OrgLocation(ctx.account.OrganizationID),
 	}
 }
@@ -266,13 +267,11 @@ func keywordRuleActions(rule models.KeywordRule) []crmActionSpec {
 // says REFUND" — and until now it could only answer. Failures are logged, not
 // surfaced: the customer has already had their reply, and there is nothing
 // useful to tell them about a tag that did not stick.
-func (a *App) runKeywordActions(account *models.WhatsAppAccount, contact *models.Contact,
-	session *models.ChatbotSession, specs []crmActionSpec) {
-
+func (a *App) runKeywordActions(turn *chatNodeCtx, specs []crmActionSpec) {
 	if len(specs) == 0 {
 		return
 	}
-	rc := a.chatRunContext(&chatNodeCtx{account: account, contact: contact, session: session})
+	rc := a.chatRunContext(turn)
 	deps := a.crmActionDeps()
 
 	for _, spec := range specs {
@@ -280,9 +279,9 @@ func (a *App) runKeywordActions(account *models.WhatsAppAccount, contact *models
 			a.Log.Error("keyword rule references an unknown action", "action", spec.Type)
 			continue
 		}
-		if _, err := crmactions.Execute(context.Background(), deps, rc, spec.Type, spec.Config); err != nil {
+		if _, err := crmactions.Execute(turn.context(), deps, rc, spec.Type, spec.Config); err != nil {
 			a.Log.Error("keyword rule action failed", "action", spec.Type,
-				"contact", contact.ID, "error", err)
+				"contact", turn.contact.ID, "error", err)
 		}
 	}
 }
@@ -363,9 +362,11 @@ func (a *App) applyAPIFieldMapping(node *ChatNode, ctx *chatNodeCtx, respBody []
 		return
 	}
 
-	tx := a.DB.WithContext(context.Background())
-	if _, err := customfields.New(a.DB).SetValues(tx, ctx.account.OrganizationID,
-		ctx.contact.ID, models.FieldEntityContact, values, nil); err != nil {
+	// The chatbot wrote these, and the field_changed events say so (batch I).
+	tx := a.DB.WithContext(ctx.context())
+	if _, err := customfields.New(a.DB).Set(tx, ctx.account.OrganizationID,
+		ctx.contact.ID, models.FieldEntityContact, values, nil,
+		customfields.SetOptions{Actor: crmevents.BotActor()}); err != nil {
 		a.Log.Error("field_mapping: failed to write contact fields",
 			"node", node.ID, "contact", ctx.contact.ID, "error", err)
 	}
@@ -422,9 +423,11 @@ func (a *App) syncPanelFieldsToContact(flow *models.ChatbotFlow, ctx *chatNodeCt
 		return
 	}
 
-	tx := a.DB.WithContext(context.Background())
-	if _, err := customfields.New(a.DB).SetValues(tx, ctx.account.OrganizationID,
-		ctx.contact.ID, models.FieldEntityContact, values, nil); err != nil {
+	// The chatbot wrote these, and the field_changed events say so (batch I).
+	tx := a.DB.WithContext(ctx.context())
+	if _, err := customfields.New(a.DB).Set(tx, ctx.account.OrganizationID,
+		ctx.contact.ID, models.FieldEntityContact, values, nil,
+		customfields.SetOptions{Actor: crmevents.BotActor()}); err != nil {
 		a.Log.Error("panel save_to_field failed", "flow", flow.ID,
 			"contact", ctx.contact.ID, "error", err)
 	}

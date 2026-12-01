@@ -9,6 +9,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrDuplicate is returned when a message with the same WhatsApp id has
@@ -58,8 +59,17 @@ func (s *Service) RecordInbound(ctx context.Context, in Received) (*models.Messa
 
 	var conv *models.Conversation
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(msg).Error; err != nil {
-			return err
+		// Insert-or-ignore against the unique WhatsApp-message-id index
+		// (COR-04). Meta redelivers webhooks, and two replicas can each
+		// receive one copy: the second insert is a no-op and the caller is
+		// told, so the chatbot does not answer the same message twice. A
+		// check-then-insert raced.
+		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(msg)
+		if created.Error != nil {
+			return created.Error
+		}
+		if created.RowsAffected == 0 {
+			return ErrDuplicate
 		}
 		var err error
 		conv, err = s.conversations(tx).TouchInbound(ctx, in.Account.OrganizationID, in.Contact.ID,
@@ -124,8 +134,14 @@ func (s *Service) RecordEcho(ctx context.Context, in Received) (*models.Message,
 	preview := Preview(msg)
 
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(msg).Error; err != nil {
-			return err
+		// Insert-or-ignore, like RecordInbound (COR-04): the count above is
+		// only a fast path.
+		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(msg)
+		if created.Error != nil {
+			return created.Error
+		}
+		if created.RowsAffected == 0 {
+			return ErrDuplicate
 		}
 		conv, err := s.conversations(tx).RecordOutbound(ctx, in.Account.OrganizationID, in.Contact.ID,
 			models.SenderEcho, nil, at)
