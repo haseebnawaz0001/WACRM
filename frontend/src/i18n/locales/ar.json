@@ -4725,5 +4725,27 @@
   "contactPicker": {
     "placeholder": "ابحث بالاسم أو الرقم",
     "noMatches": "لا توجد جهات اتصال مطابقة"
+  },
+  "realtime": {
+    "view": "عرض",
+    "accept": "قبول",
+    "newMessage": "رسالة جديدة",
+    "aContact": "جهة اتصال",
+    "newTransfer": "تحويل جديد",
+    "newTransferDesc": "تم تحويل {name} إليك",
+    "transferAssigned": "تم إسناد التحويل",
+    "transferAssignedDesc": "تم إسناد {name} إليك",
+    "slaEscalation": "تصعيد اتفاقية مستوى الخدمة: {level}",
+    "slaLevelCritical": "حرج",
+    "slaLevelWarning": "تحذير",
+    "slaWaitingSince": "{name} ينتظر منذ {time}",
+    "incomingCall": "مكالمة واردة",
+    "callFrom": "مكالمة من {name}",
+    "incomingCallTransfer": "تحويل مكالمة وارد",
+    "callTransferWaiting": "مكالمة من {name} بانتظار موظف",
+    "permissionsUpdated": "تم تحديث الصلاحيات",
+    "permissionsUpdatedDesc": "تغيّرت صلاحياتك. ستُعاد تحميل الصفحة.",
+    "connectionRestored": "تمت استعادة الاتصال",
+    "dataRefreshed": "تم تحديث البيانات"
   }
 }

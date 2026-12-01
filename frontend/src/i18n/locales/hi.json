@@ -4725,5 +4725,27 @@
   "contactPicker": {
     "placeholder": "नाम या नंबर से खोजें",
     "noMatches": "कोई संपर्क नहीं मिला"
+  },
+  "realtime": {
+    "view": "देखें",
+    "accept": "स्वीकार करें",
+    "newMessage": "नया संदेश",
+    "aContact": "एक संपर्क",
+    "newTransfer": "नया ट्रांसफ़र",
+    "newTransferDesc": "{name} को आपको ट्रांसफ़र किया गया है",
+    "transferAssigned": "ट्रांसफ़र सौंपा गया",
+    "transferAssignedDesc": "{name} आपको सौंपा गया है",
+    "slaEscalation": "SLA एस्केलेशन: {level}",
+    "slaLevelCritical": "गंभीर",
+    "slaLevelWarning": "चेतावनी",
+    "slaWaitingSince": "{name} {time} से इंतज़ार कर रहा है",
+    "incomingCall": "आने वाली कॉल",
+    "callFrom": "{name} की कॉल",
+    "incomingCallTransfer": "आने वाला कॉल ट्रांसफ़र",
+    "callTransferWaiting": "{name} की कॉल किसी एजेंट का इंतज़ार कर रही है",
+    "permissionsUpdated": "अनुमतियाँ अपडेट हुईं",
+    "permissionsUpdatedDesc": "आपकी अनुमतियाँ बदल गई हैं। पेज फिर से लोड होगा।",
+    "connectionRestored": "कनेक्शन बहाल हुआ",
+    "dataRefreshed": "डेटा रीफ़्रेश हो गया है"
   }
 }

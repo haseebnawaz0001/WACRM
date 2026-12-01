@@ -4725,5 +4725,27 @@
   "contactPicker": {
     "placeholder": "Search by name or number",
     "noMatches": "No contacts match"
+  },
+  "realtime": {
+    "view": "View",
+    "accept": "Accept",
+    "newMessage": "New message",
+    "aContact": "A contact",
+    "newTransfer": "New transfer",
+    "newTransferDesc": "{name} has been transferred to you",
+    "transferAssigned": "Transfer assigned",
+    "transferAssignedDesc": "{name} has been assigned to you",
+    "slaEscalation": "SLA escalation: {level}",
+    "slaLevelCritical": "Critical",
+    "slaLevelWarning": "Warning",
+    "slaWaitingSince": "{name} has been waiting since {time}",
+    "incomingCall": "Incoming call",
+    "callFrom": "Call from {name}",
+    "incomingCallTransfer": "Incoming call transfer",
+    "callTransferWaiting": "Call from {name} waiting for an agent",
+    "permissionsUpdated": "Permissions updated",
+    "permissionsUpdatedDesc": "Your permissions have changed. The page will reload.",
+    "connectionRestored": "Connection restored",
+    "dataRefreshed": "Data has been refreshed"
   }
 }

@@ -274,11 +274,6 @@ func runServer(args []string) {
 		lo.Info("TTS initialized", "piper", cfg.TTS.PiperBinary, "model", cfg.TTS.PiperModel)
 	}
 
-	// Start campaign stats subscriber for real-time WebSocket updates from worker
-	if err := app.StartCampaignStatsSubscriber(); err != nil {
-		lo.Error("Failed to start campaign stats subscriber", "error", err)
-	}
-
 	// Parse allowed origins for CORS
 	allowedOrigins := middleware.ParseAllowedOrigins(cfg.Server.AllowedOrigins)
 
@@ -391,11 +386,6 @@ func runServer(args []string) {
 	<-quit
 
 	lo.Info("Shutting down...")
-
-	// Stop campaign stats subscriber
-	lo.Info("Stopping campaign stats subscriber...")
-	app.StopCampaignStatsSubscriber()
-	lo.Info("Campaign stats subscriber stopped")
 
 	// Stop the CRM event relay. Events still unpublished stay in the outbox
 	// and are picked up by whichever relay runs next.

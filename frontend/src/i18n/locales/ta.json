@@ -4725,5 +4725,27 @@
   "contactPicker": {
     "placeholder": "பெயர் அல்லது எண் மூலம் தேடு",
     "noMatches": "பொருந்தும் தொடர்புகள் இல்லை"
+  },
+  "realtime": {
+    "view": "பார்",
+    "accept": "ஏற்கவும்",
+    "newMessage": "புதிய செய்தி",
+    "aContact": "ஒரு தொடர்பு",
+    "newTransfer": "புதிய மாற்றம்",
+    "newTransferDesc": "{name} உங்களுக்கு மாற்றப்பட்டுள்ளார்",
+    "transferAssigned": "மாற்றம் ஒதுக்கப்பட்டது",
+    "transferAssignedDesc": "{name} உங்களுக்கு ஒதுக்கப்பட்டுள்ளார்",
+    "slaEscalation": "SLA விரிவாக்கம்: {level}",
+    "slaLevelCritical": "நெருக்கடி",
+    "slaLevelWarning": "எச்சரிக்கை",
+    "slaWaitingSince": "{name} {time} முதல் காத்திருக்கிறார்",
+    "incomingCall": "உள்வரும் அழைப்பு",
+    "callFrom": "{name} இடமிருந்து அழைப்பு",
+    "incomingCallTransfer": "உள்வரும் அழைப்பு மாற்றம்",
+    "callTransferWaiting": "{name} இடமிருந்து வரும் அழைப்பு ஒரு முகவருக்காகக் காத்திருக்கிறது",
+    "permissionsUpdated": "அனுமதிகள் புதுப்பிக்கப்பட்டன",
+    "permissionsUpdatedDesc": "உங்கள் அனுமதிகள் மாறியுள்ளன. பக்கம் மீண்டும் ஏற்றப்படும்.",
+    "connectionRestored": "இணைப்பு மீட்டமைக்கப்பட்டது",
+    "dataRefreshed": "தரவு புதுப்பிக்கப்பட்டது"
   }
 }

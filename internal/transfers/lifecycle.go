@@ -337,3 +337,10 @@ func publish(tx *gorm.DB, t *models.AgentTransfer, eventType string, actor crmev
 		About(crmevents.SubjectTransfer, t.ID)
 	return crmevents.PublishTx(tx, event)
 }
+
+// PublishAssignedTx publishes transfer.assigned for a transfer whose
+// assignment was changed outside this service (entityrefs.ReleaseUser returns
+// a departing user's transfers to the queue), in the caller's transaction.
+func PublishAssignedTx(tx *gorm.DB, t *models.AgentTransfer, actor crmevents.Actor) error {
+	return publish(tx, t, "transfer.assigned", actor, nil)
+}

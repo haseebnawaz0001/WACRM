@@ -29,7 +29,6 @@ type Worker struct {
 	Log       logf.Logger
 	WhatsApp  *whatsapp.Client
 	Consumer  *queue.RedisConsumer
-	Publisher *queue.Publisher
 }
 
 // Ensure Worker implements JobHandler interface
@@ -42,16 +41,13 @@ func New(cfg *config.Config, db *gorm.DB, rdb *redis.Client, log logf.Logger) (*
 		return nil, fmt.Errorf("failed to create consumer: %w", err)
 	}
 
-	publisher := queue.NewPublisher(rdb, log)
-
 	return &Worker{
-		Config:    cfg,
-		DB:        db,
-		Redis:     rdb,
-		Log:       log,
-		WhatsApp:  whatsapp.New(log),
-		Consumer:  consumer,
-		Publisher: publisher,
+		Config:   cfg,
+		DB:       db,
+		Redis:    rdb,
+		Log:      log,
+		WhatsApp: whatsapp.New(log),
+		Consumer: consumer,
 	}, nil
 }
 
@@ -508,68 +504,46 @@ func (w *Worker) settleMessageRow(rec *models.BulkMessageRecipient, status model
 	}
 }
 
-// publishCampaignStats publishes campaign stats for real-time updates
-func (w *Worker) publishCampaignStats(ctx context.Context, campaignID, organizationID uuid.UUID) {
-	var campaign models.BulkMessageCampaign
-	if err := w.DB.Where("id = ?", campaignID).First(&campaign).Error; err != nil {
-		return
+// publishCampaignStats announces the campaign's current counts through the
+// outbox relay, which updates open campaign pages (DUP-13). It used to be a
+// separate Redis pub/sub channel with its own subscriber.
+func (w *Worker) publishCampaignStats(ctx context.Context, campaignID uuid.UUID) {
+	if err := crmevents.PublishCampaignProgress(w.DB.WithContext(ctx), campaignID); err != nil {
+		w.Log.Error("Failed to publish campaign progress", "error", err, "campaign_id", campaignID)
 	}
-
-	_ = w.Publisher.PublishCampaignStats(ctx, &queue.CampaignStatsUpdate{
-		CampaignID:     campaignID.String(),
-		OrganizationID: organizationID,
-		Status:         campaign.Status,
-		SentCount:      campaign.SentCount,
-		DeliveredCount: campaign.DeliveredCount,
-		ReadCount:      campaign.ReadCount,
-		FailedCount:    campaign.FailedCount,
-	})
 }
 
 // checkCampaignCompletion checks if all recipients are processed and marks campaign as completed
-func (w *Worker) checkCampaignCompletion(ctx context.Context, campaignID, organizationID uuid.UUID) {
-	// Count recipients not yet settled. A "sending" recipient is still owed
-	// an outcome, so the campaign is not complete while one remains.
-	var pendingCount int64
-	w.DB.Model(&models.BulkMessageRecipient{}).
-		Where("campaign_id = ? AND status IN ?", campaignID,
-			[]models.MessageStatus{models.MessageStatusPending, models.MessageStatusSending}).
-		Count(&pendingCount)
-
-	// If no pending recipients, mark campaign as completed
-	if pendingCount == 0 {
-		var campaign models.BulkMessageCampaign
-		if err := w.DB.Where("id = ?", campaignID).First(&campaign).Error; err != nil {
-			return
+func (w *Worker) checkCampaignCompletion(ctx context.Context, campaignID, _ uuid.UUID) {
+	// A campaign is complete once no recipient is pending or sending: a
+	// "sending" recipient is still owed an outcome. The update is conditional
+	// on that and on the campaign still processing, so two workers finishing
+	// at once complete it once, and its final counts are published with it.
+	completed := false
+	err := w.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.BulkMessageCampaign{}).
+			Where("id = ? AND status = ?", campaignID, models.CampaignStatusProcessing).
+			Where("NOT EXISTS (SELECT 1 FROM bulk_message_recipients r WHERE r.campaign_id = ? AND r.status IN ? AND r.deleted_at IS NULL)",
+				campaignID, []models.MessageStatus{models.MessageStatusPending, models.MessageStatusSending}).
+			Updates(map[string]any{
+				"status":       models.CampaignStatusCompleted,
+				"completed_at": time.Now(),
+			})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
 		}
-
-		// Only complete if currently processing
-		if campaign.Status != models.CampaignStatusProcessing {
-			return
-		}
-
-		now := time.Now()
-		w.DB.Model(&campaign).Updates(map[string]any{
-			"status":       models.CampaignStatusCompleted,
-			"completed_at": now,
-		})
-
-		w.Log.Info("Campaign completed", "campaign_id", campaignID, "sent", campaign.SentCount, "failed", campaign.FailedCount)
-
-		// Publish completion status
-		_ = w.Publisher.PublishCampaignStats(ctx, &queue.CampaignStatsUpdate{
-			CampaignID:     campaignID.String(),
-			OrganizationID: organizationID,
-			Status:         models.CampaignStatusCompleted,
-			SentCount:      campaign.SentCount,
-			DeliveredCount: campaign.DeliveredCount,
-			ReadCount:      campaign.ReadCount,
-			FailedCount:    campaign.FailedCount,
-		})
-	} else {
-		// Publish current stats
-		w.publishCampaignStats(ctx, campaignID, organizationID)
+		completed = true
+		return crmevents.PublishCampaignProgress(tx, campaignID)
+	})
+	if err != nil {
+		w.Log.Error("Failed to check campaign completion", "error", err, "campaign_id", campaignID)
+		return
 	}
+	if completed {
+		w.Log.Info("Campaign completed", "campaign_id", campaignID)
+		return
+	}
+	w.publishCampaignStats(ctx, campaignID)
 }
 
 // decryptAccountSecrets decrypts the encrypted secrets on a WhatsApp account.

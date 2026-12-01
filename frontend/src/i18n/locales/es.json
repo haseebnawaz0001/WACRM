@@ -4725,5 +4725,27 @@
   "contactPicker": {
     "placeholder": "Buscar por nombre o número",
     "noMatches": "Ningún contacto coincide"
+  },
+  "realtime": {
+    "view": "Ver",
+    "accept": "Aceptar",
+    "newMessage": "Mensaje nuevo",
+    "aContact": "Un contacto",
+    "newTransfer": "Nueva transferencia",
+    "newTransferDesc": "{name} se te ha transferido",
+    "transferAssigned": "Transferencia asignada",
+    "transferAssignedDesc": "{name} se te ha asignado",
+    "slaEscalation": "Escalado de SLA: {level}",
+    "slaLevelCritical": "Crítico",
+    "slaLevelWarning": "Advertencia",
+    "slaWaitingSince": "{name} está esperando desde las {time}",
+    "incomingCall": "Llamada entrante",
+    "callFrom": "Llamada de {name}",
+    "incomingCallTransfer": "Transferencia de llamada entrante",
+    "callTransferWaiting": "Llamada de {name} esperando a un agente",
+    "permissionsUpdated": "Permisos actualizados",
+    "permissionsUpdatedDesc": "Tus permisos han cambiado. La página se volverá a cargar.",
+    "connectionRestored": "Conexión restablecida",
+    "dataRefreshed": "Los datos se han actualizado"
   }
 }

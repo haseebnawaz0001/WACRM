@@ -30,10 +30,9 @@ func testWorker(t *testing.T) *Worker {
 		WhatsApp: whatsapp.New(log),
 	}
 
-	// Set up Publisher if Redis is available
+	// Set up Redis if available
 	if rdb := testutil.SetupTestRedis(t); rdb != nil {
 		w.Redis = rdb
-		w.Publisher = queue.NewPublisher(rdb, log)
 	}
 
 	return w

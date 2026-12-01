@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/entityrefs"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/transfers"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"golang.org/x/crypto/bcrypt"
@@ -834,18 +835,25 @@ func (a *App) releaseUserWork(orgID, userID, actingUserID uuid.UUID) entityrefs.
 	err := a.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
 		cleanup, err = entityrefs.ReleaseUser(tx, orgID, userID, actingUserID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Each returned transfer is announced in the same transaction, which
+		// is also how open transfer lists hear about it (DUP-13).
+		for _, transferID := range cleanup.TransferIDs {
+			var transfer models.AgentTransfer
+			if err := tx.Where("id = ?", transferID).First(&transfer).Error; err != nil {
+				return err
+			}
+			if err := transfers.PublishAssignedTx(tx, &transfer, crmActorForUser(actingUserID)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		a.Log.Error("Failed to release user work", "error", err, "user_id", userID)
 		return entityrefs.UserCleanup{}
-	}
-
-	for _, transferID := range cleanup.TransferIDs {
-		var transfer models.AgentTransfer
-		if err := a.DB.Preload("Contact").Where("id = ?", transferID).First(&transfer).Error; err == nil {
-			a.broadcastTransferAssigned(&transfer)
-		}
 	}
 
 	if cleanup.TransfersReturned > 0 || cleanup.ConversationsUnassigned > 0 {

@@ -13,10 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/contacts"
+	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/utils"
-	"github.com/shridarpatil/whatomate/internal/websocket"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"gorm.io/gorm"
@@ -1242,56 +1242,30 @@ func (a *App) incrementCampaignStat(campaignID string, status string) {
 		return
 	}
 
-	var campaign models.BulkMessageCampaign
-	campaign.ID = campaignUUID
-
-	// atomic update and return updated record
-	result := a.DB.Model(&campaign).
-		Clauses(clause.Returning{}).
-		Update(column, gorm.Expr(column+" + 1"))
-
-	if result.Error != nil {
-		a.Log.Error("Failed to increment campaign stat", "error", result.Error, "campaign_id", campaignID, "column", column)
-		return
-	}
-
-	// Broadcast stats update via WebSocket
-	if a.WSHub != nil && result.RowsAffected > 0 {
-		a.WSHub.BroadcastToOrg(campaign.OrganizationID, websocket.WSMessage{
-			Type: websocket.TypeCampaignStatsUpdate,
-			Payload: map[string]any{
-				"campaign_id":     campaignID,
-				"status":          campaign.Status,
-				"sent_count":      campaign.SentCount,
-				"delivered_count": campaign.DeliveredCount,
-				"read_count":      campaign.ReadCount,
-				"failed_count":    campaign.FailedCount,
-			},
-		})
+	// The increment and the progress event that updates open campaign pages
+	// commit together, through the outbox relay (DUP-13).
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var campaign models.BulkMessageCampaign
+		campaign.ID = campaignUUID
+		result := tx.Model(&campaign).
+			Clauses(clause.Returning{}).
+			Update(column, gorm.Expr(column+" + 1"))
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		return crmevents.PublishTx(tx, crmevents.CampaignProgress(&campaign))
+	})
+	if err != nil {
+		a.Log.Error("Failed to increment campaign stat", "error", err, "campaign_id", campaignID, "column", column)
 	}
 }
 
-// announceCampaignStats tells the campaign's organization its current counts,
-// so an open campaign page updates without a reload.
+// announceCampaignStats publishes the campaign's current counts through the
+// outbox relay, so an open campaign page updates without a reload (DUP-13).
 func (a *App) announceCampaignStats(ctx context.Context, campaignID uuid.UUID) {
-	if a.WSHub == nil {
-		return
+	if err := crmevents.PublishCampaignProgress(a.DB.WithContext(ctx), campaignID); err != nil {
+		a.Log.Error("Failed to publish campaign progress", "error", err, "campaign_id", campaignID)
 	}
-	var campaign models.BulkMessageCampaign
-	if err := a.DB.WithContext(ctx).Where("id = ?", campaignID).First(&campaign).Error; err != nil {
-		return
-	}
-	a.WSHub.BroadcastToOrg(campaign.OrganizationID, websocket.WSMessage{
-		Type: websocket.TypeCampaignStatsUpdate,
-		Payload: map[string]any{
-			"campaign_id":     campaign.ID.String(),
-			"status":          campaign.Status,
-			"sent_count":      campaign.SentCount,
-			"delivered_count": campaign.DeliveredCount,
-			"read_count":      campaign.ReadCount,
-			"failed_count":    campaign.FailedCount,
-		},
-	})
 }
 
 // recalculateCampaignStats recalculates all campaign stats from messages table

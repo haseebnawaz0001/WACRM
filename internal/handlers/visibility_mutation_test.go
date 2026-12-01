@@ -1,6 +1,7 @@
 package handlers_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/crmevents"
 	"github.com/shridarpatil/whatomate/internal/handlers"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/internal/websocket"
@@ -384,27 +386,55 @@ func TestTransferBroadcast_CarriesNoContactDetailsAndRespectsVisibility(t *testi
 		// who could pick it up, which is the rule working as intended.
 		"agent_id": owner.ID.String(),
 	})
+	// Transfer updates reach browsers through the outbox relay (DUP-13), so
+	// run the relay and the fan-out subscriber the way the server does.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, app.StartCRMEventSubscriber(ctx))
+
 	testutil.SetAuthContext(req, org.ID, admin.ID)
 	require.NoError(t, app.CreateAgentTransfer(req))
 	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req), string(testutil.GetResponseBody(req)))
+	// Hand this contact's transfer event to the fan-out sink, as the relay
+	// would, without draining every other test's outbox rows first.
+	var row models.CRMEventOutbox
+	require.NoError(t, app.DB.Where("contact_id = ? AND type = ?", contact.ID, "transfer.created").First(&row).Error)
+	sink := &crmevents.WSFanoutSink{Redis: app.Redis}
+	require.NoError(t, sink.Handle(ctx, crmevents.EventFromOutbox(row)))
 
+	// The admin may first get this contact's other realtime messages; wait
+	// for the transfer one.
 	var msg websocket.WSMessage
-	select {
-	case data := <-adminClient.SendChan():
-		require.NoError(t, json.Unmarshal(data, &msg))
-		raw := string(data)
-		assert.NotContains(t, raw, contact.PhoneNumber)
-		assert.NotContains(t, raw, "Secret Name")
-		assert.NotContains(t, raw, "private note")
-	case <-time.After(2 * time.Second):
-		t.Fatal("the admin got no transfer broadcast")
+	deadline := time.After(3 * time.Second)
+	for msg.Type != websocket.TypeTransferUpdated {
+		select {
+		case data := <-adminClient.SendChan():
+			require.NoError(t, json.Unmarshal(data, &msg))
+			raw := string(data)
+			assert.NotContains(t, raw, contact.PhoneNumber)
+			assert.NotContains(t, raw, "Secret Name")
+			assert.NotContains(t, raw, "private note")
+		case <-deadline:
+			t.Fatal("the admin got no transfer update")
+		}
 	}
-	assert.Equal(t, websocket.TypeAgentTransfer, msg.Type)
+	payload, _ := msg.Payload.(map[string]any)
+	assert.Equal(t, "transfer.created", payload["event"])
+	assert.Equal(t, contact.ID.String(), payload["contact_id"])
+	assert.NotEmpty(t, payload["subject_id"], "the transfer id travels so the client can fetch it")
 
-	select {
-	case data := <-outsiderClient.SendChan():
-		t.Fatalf("a user who cannot see the contact got %s", data)
-	case <-time.After(300 * time.Millisecond):
+	timeout := time.After(300 * time.Millisecond)
+	for {
+		select {
+		case data := <-outsiderClient.SendChan():
+			var other websocket.WSMessage
+			require.NoError(t, json.Unmarshal(data, &other))
+			assert.NotEqual(t, websocket.TypeTransferUpdated, other.Type,
+				"a user who cannot see the contact got %s", data)
+			assert.NotContains(t, string(data), contact.ID.String())
+		case <-timeout:
+			return
+		}
 	}
 }
 
