@@ -3,6 +3,7 @@ package calling
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -709,16 +710,46 @@ func (m *Manager) lateCallerTrack(session *CallSession) *webrtc.TrackRemote {
 	return session.CallerRemoteTrack
 }
 
+// agentTrackTimeout is how long a connected agent's microphone track may take
+// to arrive. A variable so tests can shorten it.
+var agentTrackTimeout = 10 * time.Second
+
+// detachAgentPC takes the agent's peer connection off the session, if the
+// session still holds this transfer as connected, so the claim can be rolled
+// back. It returns the connection for the caller to close.
+func detachAgentPC(session *CallSession, transferID uuid.UUID) *webrtc.PeerConnection {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.closed ||
+		session.TransferID != transferID ||
+		session.TransferStatus != models.CallTransferStatusConnected {
+		return nil
+	}
+	pc := session.AgentPC
+	session.AgentPC = nil
+	session.AgentAudioTrack = nil
+	return pc
+}
+
 // completeTransferConnection waits for the agent's audio track and starts the audio bridge.
 func (m *Manager) completeTransferConnection(session *CallSession, transferID, agentID uuid.UUID, agentTrackReady chan *webrtc.TrackRemote) {
-	// Wait for agent's mic track (up to 10 seconds)
+	// Wait for agent's mic track
 	var agentRemoteTrack *webrtc.TrackRemote
 	select {
 	case track := <-agentTrackReady:
 		agentRemoteTrack = track
-	case <-time.After(10 * time.Second):
-		m.log.Error("Timeout waiting for agent audio track", "transfer_id", transferID)
-		m.EndTransfer(transferID)
+	case <-time.After(agentTrackTimeout):
+		// The agent connected but their microphone never arrived. Ending the
+		// transfer hung up on a caller nobody had spoken to; offer it to
+		// agents again instead, the same way a failed connect is rolled back.
+		m.log.Error("Timeout waiting for agent audio track, offering the transfer again",
+			"transfer_id", transferID, "agent_id", agentID)
+		if pc := detachAgentPC(session, transferID); pc != nil {
+			// Detach the state handler first so closing cannot end the transfer.
+			pc.OnConnectionStateChange(func(webrtc.PeerConnectionState) {})
+			_ = pc.Close()
+		}
+		m.rollbackTransferClaim(session, transferID, errors.New("agent audio track did not arrive"))
 		return
 	}
 
