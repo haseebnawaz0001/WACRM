@@ -36,6 +36,8 @@ const {
   stepForward,
   goToStep,
   apiMocker,
+  previewContactId,
+  orgTimezone,
 } = useFlowGraphSimulation(graphRef, flowDataRef)
 
 const chatScrollRef = ref<InstanceType<typeof ScrollArea> | null>(null)
@@ -248,7 +250,9 @@ function handleGoToStep(stepName: string) {
       <DebugPanel
         :state="state"
         :steps="debugSteps as any"
+        v-model:contact-id="previewContactId"
         :can-undo="canUndo"
+        :timezone="orgTimezone"
         @start="handleStart"
         @pause="handlePause"
         @resume="handleResume"
