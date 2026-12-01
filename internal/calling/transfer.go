@@ -128,9 +128,10 @@ func (m *Manager) initiateTransfer(session *CallSession, waAccount string, teamT
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(perAgentTimeout)*time.Second)
 
+		assignedAccepted := make(chan struct{})
 		session.mu.Lock()
 		session.TransferCancel = cancel
-		session.TransferAccepted = make(chan struct{})
+		session.TransferAccepted = assignedAccepted
 		session.mu.Unlock()
 
 		payload := map[string]any{
@@ -150,7 +151,7 @@ func (m *Manager) initiateTransfer(session *CallSession, waAccount string, teamT
 		// Wait for assigned agent to accept or timeout
 		go func() {
 			select {
-			case <-session.TransferAccepted:
+			case <-assignedAccepted:
 				cancel()
 				return
 			case <-ctx.Done():

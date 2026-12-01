@@ -82,7 +82,77 @@ type CallSession struct {
 	WARemoteTrack  *webrtc.TrackRemote         // WhatsApp's remote audio track
 	SDPAnswerReady chan string                 // webhook delivers SDP answer here
 
+	// Lifecycle, guarded by mu. done is closed exactly once, when the session
+	// is torn down; goroutines that wait on session channels select on it
+	// instead of relying on those channels being closed. DTMFBuffer in
+	// particular is never closed, because handleDTMFTrack and
+	// consumeAudioWithDTMF send on it from pion's read loops and a send on a
+	// closed channel panics the whole process.
+	done             chan struct{}
+	closed           bool
+	maxDurationTimer *time.Timer
+
 	mu sync.Mutex
+}
+
+// doneLocked returns the session's done channel, creating it on first use.
+// Sessions built as struct literals (tests, outgoing calls) start without
+// one. Caller must hold s.mu.
+func (s *CallSession) doneLocked() chan struct{} {
+	if s.done == nil {
+		s.done = make(chan struct{})
+		if s.closed {
+			close(s.done)
+		}
+	}
+	return s.done
+}
+
+// Done returns a channel that is closed once the session has been torn down.
+func (s *CallSession) Done() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.doneLocked()
+}
+
+// isClosed reports whether the session has been torn down.
+func (s *CallSession) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// markClosedLocked marks the session torn down and closes done. It returns
+// false when the session was already closed. Caller must hold s.mu.
+func (s *CallSession) markClosedLocked() bool {
+	if s.closed {
+		return false
+	}
+	ch := s.doneLocked()
+	s.closed = true
+	close(ch)
+	if s.maxDurationTimer != nil {
+		s.maxDurationTimer.Stop()
+		s.maxDurationTimer = nil
+	}
+	return true
+}
+
+// consumeSignals returns the current BridgeStarted channel and the done
+// channel under the lock. BridgeStarted is replaced on hold, transfer and IVR
+// restart, so reading it bare from a reader goroutine is a data race.
+func (s *CallSession) consumeSignals() (<-chan struct{}, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.BridgeStarted, s.doneLocked()
+}
+
+// dtmfChans returns the DTMF buffer and the done channel, read under the lock
+// so a concurrent cleanup or IVR restart cannot race the field reads.
+func (s *CallSession) dtmfChans() (chan byte, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.DTMFBuffer, s.doneLocked()
 }
 
 // IVRNodeType identifies the kind of applet in an IVR flow graph.
@@ -364,6 +434,12 @@ func (m *Manager) cleanupSession(callID string) {
 	// Snapshot state and resources under lock, then release before calling external methods
 	session.mu.Lock()
 
+	// Mark the session dead in the same critical section that snapshots its
+	// resources: anything that checks closed under this lock afterwards (for
+	// example ConnectAgentToTransfer storing AgentPC) knows nobody will
+	// release what it stores, and anything stored before is snapshotted here.
+	session.markClosedLocked()
+
 	// Transfer state snapshot for DB updates
 	transferID := session.TransferID
 	transferStatus := session.TransferStatus
@@ -391,8 +467,6 @@ func (m *Manager) cleanupSession(callID string) {
 	session.WAPeerConn = nil
 	peerConn := session.PeerConnection
 	session.PeerConnection = nil
-	dtmfBuffer := session.DTMFBuffer
-	session.DTMFBuffer = nil
 	callerRec := session.CallerRecorder
 	session.CallerRecorder = nil
 	agentRec := session.AgentRecorder
@@ -460,11 +534,6 @@ func (m *Manager) cleanupSession(callID string) {
 		if err := peerConn.Close(); err != nil {
 			m.log.Error("Failed to close peer connection", "error", err, "call_id", callID)
 		}
-	}
-
-	// Close DTMF buffer channel
-	if dtmfBuffer != nil {
-		close(dtmfBuffer)
 	}
 
 	// Finalize recording (async — don't block cleanup)

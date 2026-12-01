@@ -331,9 +331,12 @@ func (m *Manager) createPeerConnection() (*webrtc.PeerConnection, error) {
 func (m *Manager) consumeAudioTrack(session *CallSession, track *webrtc.TrackRemote) {
 	buf := make([]byte, 1500)
 	for {
+		bridgeStarted, done := session.consumeSignals()
 		select {
-		case <-session.BridgeStarted:
+		case <-bridgeStarted:
 			// Bridge is taking over reading from this track
+			return
+		case <-done:
 			return
 		default:
 		}
@@ -362,8 +365,11 @@ func (m *Manager) consumeAudioWithDTMF(session *CallSession, track *webrtc.Track
 	)
 
 	for {
+		bridgeStarted, done := session.consumeSignals()
 		select {
-		case <-session.BridgeStarted:
+		case <-bridgeStarted:
+			return
+		case <-done:
 			return
 		default:
 		}

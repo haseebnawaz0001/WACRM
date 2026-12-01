@@ -561,8 +561,11 @@ func (m *Manager) startOutgoingBridge(
 	agentLocal *webrtc.TrackLocalStaticRTP,
 	waLocal *webrtc.TrackLocalStaticRTP,
 ) {
-	// Signal that bridge is taking over
+	// Signal that bridge is taking over. safeClose is check-then-close, so it
+	// is only race-free under the session lock.
+	session.mu.Lock()
 	safeClose(session.BridgeStarted)
+	session.mu.Unlock()
 
 	bridge := m.setupAudioBridge(session)
 

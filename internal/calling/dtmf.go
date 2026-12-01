@@ -36,9 +36,23 @@ func decodeDTMFEvent(eventID byte, endBit bool, lastEvent *byte, lastEndBit *boo
 }
 
 // sendDTMFDigit sends a decoded digit to the session's DTMF buffer (non-blocking).
+//
+// The buffer is read under the session lock and is never closed (cleanup
+// closes the session's done channel instead), so a digit that arrives while
+// the call is hanging up is dropped rather than panicking on a closed channel.
 func sendDTMFDigit(session *CallSession, digit byte, log logf.Logger) {
+	buf, done := session.dtmfChans()
+	if buf == nil {
+		return
+	}
 	select {
-	case session.DTMFBuffer <- digit:
+	case <-done:
+		return
+	default:
+	}
+	select {
+	case buf <- digit:
+	case <-done:
 	default:
 		log.Warn("DTMF buffer full, dropping digit",
 			"call_id", session.ID,
