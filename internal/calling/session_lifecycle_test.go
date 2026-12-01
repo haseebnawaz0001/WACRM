@@ -111,3 +111,66 @@ func TestCleanupSession_IsIdempotent(t *testing.T) {
 	}
 	require.Nil(t, m.GetSession(s.ID))
 }
+
+// MaxCallDuration was defaulted but never enforced (COR-15).
+func TestTrackSession_EndsCallAtMaxDuration(t *testing.T) {
+	m := lifecycleManager()
+	m.config.MaxCallDuration = 1
+	m.packetCounter = func(*CallSession) uint64 { return 0 }
+	s := registerTestSession(m, "call-max")
+
+	m.trackSession(s)
+
+	require.Eventually(t, func() bool { return m.GetSession(s.ID) == nil },
+		3*time.Second, 20*time.Millisecond, "session should be torn down at MaxCallDuration")
+	assert.True(t, s.isClosed())
+}
+
+// The limit applies even while a transfer is waiting, which the normal
+// cleanup path deliberately skips to keep hold music playing.
+func TestForceCleanup_IgnoresWaitingTransfer(t *testing.T) {
+	m := lifecycleManager()
+	s := registerTestSession(m, "call-waiting")
+	s.TransferStatus = models.CallTransferStatusWaiting
+
+	m.cleanupSession(s.ID)
+	require.NotNil(t, m.GetSession(s.ID), "normal cleanup keeps a waiting transfer alive")
+
+	m.forceCleanupSession(s.ID)
+	m.forceCleanupSession(s.ID)
+	assert.Nil(t, m.GetSession(s.ID))
+	assert.True(t, s.isClosed())
+}
+
+func TestSweepIdleSessions(t *testing.T) {
+	m := lifecycleManager()
+	var mu sync.Mutex
+	counts := map[string]uint64{}
+	m.packetCounter = func(s *CallSession) uint64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return counts[s.ID]
+	}
+
+	start := time.Now()
+	idle := registerTestSession(m, "call-idle")
+	idle.StartedAt = start
+	active := registerTestSession(m, "call-active")
+	active.StartedAt = start
+
+	// First sweep records a baseline.
+	mu.Lock()
+	counts["call-active"] = 10
+	mu.Unlock()
+	m.sweepIdleSessions(start.Add(time.Minute))
+
+	// Past the idle timeout: only the session that kept receiving survives.
+	mu.Lock()
+	counts["call-active"] = 20
+	mu.Unlock()
+	m.sweepIdleSessions(start.Add(mediaIdleTimeout + time.Second))
+
+	require.Eventually(t, func() bool { return m.GetSession("call-idle") == nil },
+		2*time.Second, 10*time.Millisecond)
+	assert.NotNil(t, m.GetSession("call-active"))
+}

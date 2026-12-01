@@ -91,6 +91,8 @@ type CallSession struct {
 	done             chan struct{}
 	closed           bool
 	maxDurationTimer *time.Timer
+	lastPacketCount  uint64    // inbound RTP packets at the last media sweep
+	lastMediaAt      time.Time // when the sweep last saw new inbound RTP
 
 	mu sync.Mutex
 }
@@ -219,6 +221,9 @@ type Manager struct {
 	redis    *redis.Client
 	assigner *assignment.Assigner
 	matcher  ContactMatcher
+
+	sweepOnce     sync.Once                    // starts the idle-media sweep
+	packetCounter func(*CallSession) uint64 // test hook; nil reads pion stats
 }
 
 // ContactMatcher answers whether a contact matches a saved filter.
@@ -300,6 +305,7 @@ func (m *Manager) HandleIncomingCall(account *models.WhatsAppAccount, contact *m
 	m.mu.Lock()
 	m.sessions[session.ID] = session
 	m.mu.Unlock()
+	m.trackSession(session)
 
 	m.log.Info("Call session created",
 		"call_id", session.ID,
@@ -409,6 +415,19 @@ func (m *Manager) getOrgRingback(orgID uuid.UUID) string {
 
 // cleanupSession removes a session and releases WebRTC resources
 func (m *Manager) cleanupSession(callID string) {
+	m.cleanupSessionImpl(callID, false)
+}
+
+// forceCleanupSession tears a session down even while a transfer is waiting
+// for an agent. Used when a lifetime limit is hit and the caller-side
+// connection must not be kept alive for hold music any longer.
+func (m *Manager) forceCleanupSession(callID string) {
+	m.cleanupSessionImpl(callID, true)
+}
+
+// cleanupSessionImpl is idempotent: the session is removed from the map
+// under m.mu, so only the first caller finds it and releases resources.
+func (m *Manager) cleanupSessionImpl(callID string, force bool) {
 	m.mu.Lock()
 	session, exists := m.sessions[callID]
 	if !exists {
@@ -420,7 +439,7 @@ func (m *Manager) cleanupSession(callID string) {
 	// down intentionally. Don't destroy the whole session — the caller-side
 	// (or WA-side) PeerConnection must stay alive for hold music.
 	session.mu.Lock()
-	if session.TransferStatus == models.CallTransferStatusWaiting {
+	if !force && session.TransferStatus == models.CallTransferStatusWaiting {
 		session.mu.Unlock()
 		m.mu.Unlock()
 		m.log.Info("Skipping cleanup — transfer in waiting state", "call_id", callID)

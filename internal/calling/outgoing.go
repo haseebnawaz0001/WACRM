@@ -225,6 +225,7 @@ func (m *Manager) InitiateOutgoingCall(
 	m.mu.Lock()
 	m.sessions[callID] = session
 	m.mu.Unlock()
+	m.trackSession(session)
 
 	// 14. Wait for SDP answer from webhook
 	go m.waitForWASDPAnswer(session, waPC)
