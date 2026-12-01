@@ -456,7 +456,13 @@ func (m *Manager) InitiateAgentTransfer(callLogID, initiatingAgentID uuid.UUID, 
 
 // ConnectAgentToTransfer handles an agent accepting a transfer. It creates a WebRTC
 // PeerConnection for the agent, performs SDP exchange, and starts the audio bridge.
-func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer string) (string, error) {
+//
+// The claim below flips the session to Connected and stops rotation and the
+// timeout before any WebRTC work happens. If that work then fails, the claim
+// is rolled back (rollbackTransferClaim) so the caller is offered to agents
+// again instead of sitting on hold music forever, and the agent's peer
+// connection is closed rather than leaked (COR-13).
+func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer string) (sdpAnswer string, err error) {
 	// Find the session by transfer ID
 	session := m.findSessionByTransferID(transferID)
 	if session == nil {
@@ -464,6 +470,10 @@ func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer
 	}
 
 	session.mu.Lock()
+	if session.closed {
+		session.mu.Unlock()
+		return "", fmt.Errorf("call has ended")
+	}
 	if session.TransferStatus != models.CallTransferStatusWaiting {
 		session.mu.Unlock()
 		return "", fmt.Errorf("transfer is not in waiting state: %s", session.TransferStatus)
@@ -483,8 +493,21 @@ func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer
 		"agent_id": agentID.String(),
 	})
 
+	var agentPC *webrtc.PeerConnection
+	defer func() {
+		if err == nil {
+			return
+		}
+		if agentPC != nil {
+			// Detach the state handler first so closing cannot end the transfer.
+			agentPC.OnConnectionStateChange(func(webrtc.PeerConnectionState) {})
+			_ = agentPC.Close()
+		}
+		m.rollbackTransferClaim(session, transferID, err)
+	}()
+
 	// Create PeerConnection for agent (reuses same codec config)
-	agentPC, err := m.createPeerConnection()
+	agentPC, err = m.createPeerConnection()
 	if err != nil {
 		return "", fmt.Errorf("failed to create agent peer connection: %w", err)
 	}
@@ -492,7 +515,6 @@ func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer
 	// Create local audio track (server → agent: caller's voice will be forwarded here)
 	agentAudioTrack, err := createOpusTrack(agentPC, "caller-audio")
 	if err != nil {
-		_ = agentPC.Close()
 		return "", fmt.Errorf("failed to create agent audio track: %w", err)
 	}
 
@@ -524,40 +546,152 @@ func (m *Manager) ConnectAgentToTransfer(transferID, agentID uuid.UUID, sdpOffer
 		Type: webrtc.SDPTypeOffer,
 		SDP:  sdpOffer,
 	}
-	if err := agentPC.SetRemoteDescription(offer); err != nil {
-		_ = agentPC.Close()
+	if err = agentPC.SetRemoteDescription(offer); err != nil {
 		return "", fmt.Errorf("failed to set agent remote description: %w", err)
 	}
 
 	// Create answer
 	answer, err := agentPC.CreateAnswer(nil)
 	if err != nil {
-		_ = agentPC.Close()
 		return "", fmt.Errorf("failed to create agent SDP answer: %w", err)
 	}
 
-	if err := agentPC.SetLocalDescription(answer); err != nil {
-		_ = agentPC.Close()
+	if err = agentPC.SetLocalDescription(answer); err != nil {
 		return "", fmt.Errorf("failed to set agent local description: %w", err)
 	}
 
 	// Wait for ICE gathering (15s, consistent with other call flows)
 	localDesc, err := waitForICEGathering(agentPC, 15*time.Second)
 	if err != nil {
-		_ = agentPC.Close()
 		return "", fmt.Errorf("agent ICE gathering: %w", err)
 	}
 
-	// Store agent PC in session
-	session.mu.Lock()
-	session.AgentPC = agentPC
-	session.AgentAudioTrack = agentAudioTrack
-	session.mu.Unlock()
+	// Store agent PC in session, but only if the call is still alive and
+	// still ours. The caller may have hung up during the ICE wait, in which
+	// case cleanup has already run and nobody would ever close this PC.
+	if !attachAgentPC(session, transferID, agentPC, agentAudioTrack) {
+		return "", fmt.Errorf("call ended while the agent was connecting")
+	}
 
 	// Wait for agent's audio track, then start bridge
 	go m.completeTransferConnection(session, transferID, agentID, agentTrackReady)
 
 	return localDesc.SDP, nil
+}
+
+// attachAgentPC stores the agent's peer connection on the session if the
+// session is still alive and the transfer is still the one this agent
+// claimed. It checks and stores under one lock hold, and cleanupSession marks
+// the session closed in the same critical section that snapshots AgentPC, so
+// a PC stored here is always released by whoever tears the session down.
+func attachAgentPC(session *CallSession, transferID uuid.UUID, pc *webrtc.PeerConnection, track *webrtc.TrackLocalStaticRTP) bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.closed ||
+		session.TransferID != transferID ||
+		session.TransferStatus != models.CallTransferStatusConnected {
+		return false
+	}
+	session.AgentPC = pc
+	session.AgentAudioTrack = track
+	return true
+}
+
+// rollbackTransferClaim undoes ConnectAgentToTransfer's claim after a failure:
+// it restores Waiting, re-arms rotation or the timeout, and tells agents the
+// transfer is available again. It does nothing if the transfer moved on in
+// the meantime (the caller hung up, or the session was torn down).
+func (m *Manager) rollbackTransferClaim(session *CallSession, transferID uuid.UUID, cause error) {
+	session.mu.Lock()
+	if session.closed ||
+		session.TransferID != transferID ||
+		session.TransferStatus != models.CallTransferStatusConnected ||
+		session.AgentPC != nil {
+		session.mu.Unlock()
+		return
+	}
+	session.TransferStatus = models.CallTransferStatusWaiting
+	session.TransferAccepted = make(chan struct{})
+	oldCancel := session.TransferCancel
+	session.TransferCancel = nil
+	session.mu.Unlock()
+
+	// Stop any timeout still armed from before the claim so only the one
+	// re-armed below can fire.
+	if oldCancel != nil {
+		oldCancel()
+	}
+
+	if m.db != nil {
+		m.db.Model(&models.CallTransfer{}).
+			Where("id = ? AND status = ?", transferID, models.CallTransferStatusConnected).
+			Update("status", models.CallTransferStatusWaiting)
+	}
+
+	m.log.Warn("Agent failed to connect to transfer, offering it again",
+		"transfer_id", transferID, "call_id", session.ID, "error", cause)
+
+	m.rearmTransfer(session, transferID)
+}
+
+// rearmTransfer restarts the wait for an agent after a rolled-back claim:
+// team transfers go back through rotation, everything else gets a fresh
+// timeout and a new waiting broadcast.
+func (m *Manager) rearmTransfer(session *CallSession, transferID uuid.UUID) {
+	orgSettings := m.getOrgCallingSettings(session.OrganizationID)
+
+	var transfer models.CallTransfer
+	loaded := m.db != nil && m.db.
+		Where("id = ? AND organization_id = ?", transferID, session.OrganizationID).
+		First(&transfer).Error == nil
+
+	if loaded && transfer.TeamID != nil && m.assigner != nil {
+		go m.runTransferRotation(session, transfer, orgSettings)
+		return
+	}
+
+	timeout := orgSettings.TransferTimeoutSecs
+	if timeout <= 0 {
+		timeout = 30
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	session.mu.Lock()
+	session.TransferCancel = cancel
+	session.mu.Unlock()
+	go m.waitForTransferTimeout(ctx, session, transferID)
+
+	if !loaded {
+		m.broadcastEvent(session.OrganizationID, websocket.TypeCallTransferWaiting, map[string]any{
+			"id":               transferID.String(),
+			"call_log_id":      session.CallLogID.String(),
+			"whatsapp_call_id": session.ID,
+			"contact_id":       session.ContactID.String(),
+			"whatsapp_account": session.AccountName,
+		})
+		return
+	}
+
+	payload := map[string]any{
+		"id":               transfer.ID.String(),
+		"call_log_id":      transfer.CallLogID.String(),
+		"whatsapp_call_id": transfer.WhatsAppCallID,
+		"caller_phone":     m.maybeMaskPhone(transfer.OrganizationID, transfer.CallerPhone),
+		"contact_id":       transfer.ContactID.String(),
+		"whatsapp_account": transfer.WhatsAppAccount,
+		"transferred_at":   transfer.TransferredAt.Format(time.RFC3339),
+	}
+	if transfer.InitiatingAgentID != nil {
+		payload["initiating_agent_id"] = transfer.InitiatingAgentID.String()
+	}
+	// A transfer aimed at one agent goes back to that agent only.
+	if transfer.AgentID != nil && transfer.InitiatingAgentID != nil && m.wsHub != nil {
+		m.wsHub.BroadcastToUser(session.OrganizationID, *transfer.AgentID, websocket.WSMessage{
+			Type:    websocket.TypeCallTransferWaiting,
+			Payload: payload,
+		})
+		return
+	}
+	m.broadcastEvent(session.OrganizationID, websocket.TypeCallTransferWaiting, payload)
 }
 
 // lateCallerTrack re-reads the direction-appropriate remote caller track once
@@ -863,11 +997,27 @@ func (m *Manager) runTransferRotation(session *CallSession, transfer models.Call
 		basePayload["initiating_agent_id"] = transfer.InitiatingAgentID.String()
 	}
 
+	// The acceptance signal this rotation answers to. A claim closes it; a
+	// rolled-back claim installs a new one and starts a new rotation, so this
+	// one must notice its own channel closing and stop even though the
+	// status is back to Waiting.
+	session.mu.Lock()
+	accepted := session.TransferAccepted
+	session.mu.Unlock()
+	superseded := func() bool {
+		select {
+		case <-accepted:
+			return true
+		default:
+			return false
+		}
+	}
+
 	for totalCtx.Err() == nil {
 		session.mu.Lock()
 		status := session.TransferStatus
 		session.mu.Unlock()
-		if status != models.CallTransferStatusWaiting {
+		if status != models.CallTransferStatusWaiting || superseded() {
 			return // Transfer was accepted or abandoned
 		}
 
@@ -917,9 +1067,6 @@ func (m *Manager) runTransferRotation(session *CallSession, transfer models.Call
 
 		// Wait for per-agent timeout, acceptance, or total timeout
 		agentTimer := time.NewTimer(perAgentTimeout)
-		session.mu.Lock()
-		accepted := session.TransferAccepted
-		session.mu.Unlock()
 
 		select {
 		case <-agentTimer.C:
@@ -962,7 +1109,7 @@ func (m *Manager) runTransferRotation(session *CallSession, transfer models.Call
 	session.mu.Lock()
 	status := session.TransferStatus
 	session.mu.Unlock()
-	if status != models.CallTransferStatusWaiting {
+	if status != models.CallTransferStatusWaiting || superseded() {
 		return
 	}
 
@@ -997,10 +1144,6 @@ func (m *Manager) runTransferRotation(session *CallSession, transfer models.Call
 	)
 
 	// Wait for total timeout or acceptance
-	session.mu.Lock()
-	accepted := session.TransferAccepted
-	session.mu.Unlock()
-
 	select {
 	case <-accepted:
 		return // Someone accepted during fallback

@@ -104,6 +104,10 @@ func (m *Manager) getOrgCallingSettingsCached(orgID uuid.UUID) orgCallingSetting
 		s.RingbackFile = m.config.AudioDir + "/" + m.config.RingbackFile
 	}
 
+	if m.redis == nil || m.db == nil {
+		return s // no store wired (unit tests): server defaults only
+	}
+
 	ctx := context.Background()
 	key := orgSettingsCachePrefix + orgID.String()
 
