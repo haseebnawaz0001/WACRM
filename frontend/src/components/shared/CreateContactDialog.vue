@@ -10,7 +10,8 @@ import { contactsService, accountsService, contactFieldsService, type ContactFie
 import TagPicker from './TagPicker.vue'
 import { toast } from 'vue-sonner'
 import { Loader2 } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
+import type { Contact } from '@/stores/contacts'
 
 const { t } = useI18n()
 
@@ -62,8 +63,7 @@ watch(() => props.open, (isOpen) => {
 
 async function fetchFields() {
   try {
-    const { data: envelope } = await contactFieldsService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ fields?: ContactField[] }>(await contactFieldsService.list())
     contactFields.value = data.fields || []
     const prefilled: Record<string, any> = {}
     for (const field of requiredFields.value) {
@@ -90,8 +90,7 @@ function filledFieldValues(): Record<string, any> | undefined {
 async function fetchAccounts() {
   try {
     const response = await accountsService.list()
-    const data = response.data as any
-    const responseData = data.data || data
+    const responseData = unwrapResponse<{ accounts?: { id: string; name: string; phone_number: string }[] }>(response)
     availableAccounts.value = responseData.accounts || []
   } catch (error) {
     // Silently fail - accounts are optional
@@ -118,7 +117,7 @@ async function saveContact() {
       tags: formData.value.tags.length > 0 ? formData.value.tags : undefined,
       fields
     })
-    const contact = response.data?.data || response.data
+    const contact = unwrapResponse<Contact>(response)
     toast.success(t('common.createdSuccess', { resource: t('resources.Contact') }))
     emit('update:open', false)
     emit('created', contact)

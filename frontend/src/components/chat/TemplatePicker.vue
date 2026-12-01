@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/popover'
 import { templatesService } from '@/services/api'
 import { LayoutTemplate, Search, Loader2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   selectedAccount?: string | null
@@ -42,7 +43,7 @@ async function fetchTemplates() {
       params.account = props.selectedAccount
     }
     const response = await templatesService.list(params)
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ templates?: any[] }>(response)
     templates.value = data.templates || []
   } catch (error) {
     console.error('Failed to fetch templates:', error)

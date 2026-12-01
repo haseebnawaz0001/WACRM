@@ -2,10 +2,10 @@
 import { ref, watch, onMounted, onUnmounted, nextTick, computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useContactsStore, type Message } from '@/stores/contacts'
+import { useContactsStore, type Message, type Reaction } from '@/stores/contacts'
 import { useAuthStore } from '@/stores/auth'
 import { useUsersStore } from '@/stores/users'
-import { useTransfersStore } from '@/stores/transfers'
+import { useTransfersStore, type AgentTransfer } from '@/stores/transfers'
 import { wsService } from '@/services/websocket'
 import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, timelineService, tasksService, inboxService, contactFieldsService, dealsService, type CustomAction, type ActionResult, type CannedResponse, type TimelineItem, type ContactField, type InboxRow, type InboxCounts } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
@@ -156,12 +156,11 @@ async function fetchQueue() {
   if (!isQueueView.value) return
   isQueueLoading.value = true
   try {
-    const { data: envelope } = await inboxService.list({
+    const data = unwrapResponse<{ conversations?: InboxRow[] }>(await inboxService.list({
       view: listView.value,
       status: queueStatus.value || undefined,
       limit: 100
-    })
-    const data = (envelope as any)?.data ?? envelope
+    }))
     queueRows.value = data.conversations || []
   } catch {
     queueRows.value = []
@@ -172,8 +171,7 @@ async function fetchQueue() {
 
 async function fetchQueueCounts() {
   try {
-    const { data: envelope } = await inboxService.counts()
-    queueCounts.value = ((envelope as any)?.data ?? envelope) as InboxCounts
+    queueCounts.value = unwrapResponse<InboxCounts>(await inboxService.counts())
   } catch {
     queueCounts.value = null
   }
@@ -352,13 +350,13 @@ async function pickNext() {
   if (isPicking.value) return
   isPicking.value = true
   try {
-    const { data: envelope } = await chatbotService.pickNextTransfer()
-    const picked = ((envelope as any)?.data ?? envelope)?.transfer
+    const picked = unwrapResponse<{ transfer?: AgentTransfer } | null>(await chatbotService.pickNextTransfer())?.transfer
     let contactId: string | undefined = picked?.contact_id
 
     if (!contactId) {
-      const { data: listEnvelope } = await inboxService.list({ view: 'unassigned', sort: 'waiting', limit: 1 })
-      const waiting = (((listEnvelope as any)?.data ?? listEnvelope)?.conversations || []) as InboxRow[]
+      const waiting = unwrapResponse<{ conversations?: InboxRow[] } | null>(
+        await inboxService.list({ view: 'unassigned', sort: 'waiting', limit: 1 }),
+      )?.conversations || []
       const next = waiting.find(r => !r.assignee_id)
       if (!next) {
         toast.info(t('inbox.queueEmpty'))
@@ -953,7 +951,7 @@ function getActionIcon(iconName: string) {
 async function fetchCustomActions() {
   try {
     const response = await customActionsService.list()
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ custom_actions?: CustomAction[] }>(response)
     customActions.value = (data.custom_actions || []).filter((a: CustomAction) => a.is_active)
   } catch (error) {
     // Silently fail - custom actions are optional
@@ -978,7 +976,7 @@ async function executeCustomAction(action: CustomAction) {
   executingActionId.value = action.id
   try {
     const response = await customActionsService.execute(action.id, contactsStore.currentContact.id)
-    let result: ActionResult = (response.data as any).data || response.data
+    let result = unwrapResponse<ActionResult>(response)
 
     // JavaScript actions are now executed server-side via goja.
     // The response already contains structured result fields (toast, clipboard, redirect_url, message).
@@ -1089,7 +1087,7 @@ onMounted(async () => {
   // Fetch org-level WhatsApp accounts for account tabs
   try {
     const res = await accountsService.list()
-    orgAccounts.value = res.data.data?.accounts || []
+    orgAccounts.value = unwrapResponse<{ accounts?: any[] }>(res)?.accounts || []
   } catch {
     orgAccounts.value = []
   }
@@ -1231,7 +1229,7 @@ async function selectContact(id: string) {
   // currently-loaded (paginated) list — fall back to fetching it directly.
   let contact = contactsStore.contacts.find(c => c.id === id)
   if (!contact) {
-    contact = await contactsStore.fetchContact(id)
+    contact = (await contactsStore.fetchContact(id)) ?? undefined
     if (stale()) return
   }
   if (contact) {
@@ -1329,7 +1327,7 @@ async function selectContact(id: string) {
       contactsService.getSessionData(id).catch(() => null)
     ])
     if (sessionResult) {
-      contactSessionData.value = sessionResult.data.data || sessionResult.data
+      contactSessionData.value = unwrapResponse<any>(sessionResult)
       if (contactSessionData.value?.panel_config?.sections?.length > 0) {
         isInfoPanelOpen.value = true
       }
@@ -1623,11 +1621,13 @@ async function resolveCannedOnServer(response: CannedResponse) {
   if (!contactId) return
 
   try {
-    const { data } = await cannedResponsesService.resolve(response.id, { contact_id: contactId })
+    const resolved = unwrapResponse<{ content: string; buttons?: Record<string, any>[] }>(
+      await cannedResponsesService.resolve(response.id, { contact_id: contactId }),
+    )
     // Guard against a slow answer for a response the agent has since changed
     // away from, which would otherwise overwrite the newer preview.
     if (selectedCannedResponse.value?.id !== response.id) return
-    cannedResolved.value = (data as any)?.data ?? data
+    cannedResolved.value = resolved
   } catch {
     cannedResolved.value = null
   }
@@ -1911,7 +1911,7 @@ async function sendReaction(messageId: string, emoji: string) {
       emoji
     )
     // Update will come via WebSocket, but we can update locally for immediate feedback
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ reactions: Reaction[] }>(response)
     contactsStore.updateMessageReactions(messageId, data.reactions)
   } catch (error) {
     toast.error(t('chat.reactionFailed'))

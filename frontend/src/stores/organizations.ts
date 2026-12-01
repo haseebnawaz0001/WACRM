@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { organizationsService, usersService, type Organization } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const SELECTED_ORG_KEY = 'selected_organization_id'
 
@@ -37,7 +38,7 @@ export const useOrganizationsStore = defineStore('organizations', () => {
     error.value = null
     try {
       const response = await organizationsService.list()
-      organizations.value = (response.data as any).data?.organizations || response.data?.organizations || []
+      organizations.value = unwrapResponse<{ organizations?: Organization[] }>(response)?.organizations || []
     } catch (err: any) {
       error.value = err.response?.data?.message || 'Failed to fetch organizations'
       organizations.value = []
@@ -49,7 +50,7 @@ export const useOrganizationsStore = defineStore('organizations', () => {
   async function fetchMyOrganizations(): Promise<void> {
     try {
       const response = await usersService.listMyOrganizations()
-      myOrganizations.value = (response.data as any).data?.organizations || []
+      myOrganizations.value = unwrapResponse<{ organizations?: typeof myOrganizations.value }>(response)?.organizations || []
     } catch {
       myOrganizations.value = []
     }

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { usersService } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export interface UserRole {
   id: string
@@ -66,7 +67,7 @@ export const useUsersStore = defineStore('users', () => {
     error.value = null
     try {
       const response = await usersService.list(params)
-      const data = response.data.data || response.data
+      const data = unwrapResponse<Partial<FetchUsersResponse>>(response)
       users.value = data.users || []
       return {
         users: data.users || [],
@@ -88,7 +89,7 @@ export const useUsersStore = defineStore('users', () => {
     error.value = null
     try {
       const response = await usersService.get(id)
-      return response.data.data || response.data
+      return unwrapResponse<User>(response)
     } catch (err: any) {
       error.value = err.response?.data?.message || 'Failed to fetch user'
       throw err
@@ -102,7 +103,7 @@ export const useUsersStore = defineStore('users', () => {
     error.value = null
     try {
       const response = await usersService.create(data)
-      const newUser = response.data.data
+      const newUser = unwrapResponse<User>(response)
       users.value.unshift(newUser)
       return newUser
     } catch (err: any) {
@@ -118,7 +119,7 @@ export const useUsersStore = defineStore('users', () => {
     error.value = null
     try {
       const response = await usersService.update(id, data)
-      const updatedUser = response.data.data
+      const updatedUser = unwrapResponse<User>(response)
       const index = users.value.findIndex(u => u.id === id)
       if (index !== -1) {
         users.value[index] = updatedUser

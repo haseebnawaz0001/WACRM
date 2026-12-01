@@ -33,6 +33,7 @@ import { toast } from 'vue-sonner'
 import { useDebounceFn } from '@vueuse/core'
 import { formatDate } from '@/composables/useFormatters'
 import { Users, Plus, Trash2, RefreshCw } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -61,8 +62,7 @@ const previewMatches = useDebounceFn(async () => {
   }
   isCounting.value = true
   try {
-    const { data: envelope } = await segmentsService.previewCount(draftFilter.value)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.previewCount(draftFilter.value))
     previewCount.value = data.count
   } catch {
     previewCount.value = null
@@ -124,8 +124,7 @@ async function remove(segment: Segment) {
 
 async function recount(segment: Segment) {
   try {
-    const { data: envelope } = await segmentsService.count(segment.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.count(segment.id))
     segment.contact_count = data.count
     segment.counted_at = new Date().toISOString()
   } catch (error: any) {
@@ -142,8 +141,9 @@ const memberTotal = ref(0)
 async function openMembers(segment: Segment) {
   viewing.value = segment
   try {
-    const { data: envelope } = await segmentsService.contacts(segment.id, { limit: 50 })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ contacts?: ContactSearchRow[]; total: number }>(
+      await segmentsService.contacts(segment.id, { limit: 50 }),
+    )
     members.value = data.contacts || []
     memberTotal.value = data.total
   } catch {
@@ -156,8 +156,7 @@ async function openMembers(segment: Segment) {
 
 async function fetchSegments() {
   try {
-    const { data: envelope } = await segmentsService.list({ search: search.value })
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ segments?: Segment[] }>(await segmentsService.list({ search: search.value }))
     segments.value = data.segments || []
     fetchError.value = false
   } catch {
@@ -173,8 +172,7 @@ watch(search, debouncedFetch)
 onMounted(async () => {
   await fetchSegments()
   try {
-    const { data: envelope } = await contactsService.filterFields()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ fields?: FilterFieldInfo[] }>(await contactsService.filterFields())
     filterFields.value = data.fields || []
   } catch {
     filterFields.value = []

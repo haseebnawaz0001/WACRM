@@ -17,7 +17,7 @@ import { campaignsService } from '@/services/api'
 import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, DateRangePicker, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import {
   Plus,
   Pencil,
@@ -92,8 +92,8 @@ const {
     if (q.search) params.search = q.search
     const response = await campaignsService.list(params)
     // API returns: { status: "success", data: { campaigns: [...], total: N } }
-    const data = response.data.data || response.data
-    const items: Campaign[] = data.campaigns || []
+    const data = unwrapResponse<{ campaigns?: Campaign[]; total?: number }>(response)
+    const items = data.campaigns || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to fetch campaigns:', err),

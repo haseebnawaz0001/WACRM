@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { getQualityBadgeClass, getQualityRatingLabel, getVerificationBadgeClass, getVerificationStatusLabel, formatLimitTier } from '@/lib/utils'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
@@ -145,7 +145,7 @@ async function loadAccount() {
   isNotFound.value = false
   try {
     const response = await api.get(`/accounts/${accountId.value}`)
-    const data = response.data.data || response.data
+    const data = unwrapResponse<WhatsAppAccount>(response)
     account.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -192,7 +192,7 @@ async function save() {
 
     if (isNew.value) {
       const response = await api.post('/accounts', payload)
-      const created = response.data.data || response.data
+      const created = unwrapResponse<WhatsAppAccount>(response)
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.Account') }))
       router.replace(`/settings/accounts/${created.id}`)
@@ -226,7 +226,7 @@ async function testConnection() {
   testingConnection.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/test`)
-    testResult.value = response.data.data
+    testResult.value = unwrapResponse<TestResult>(response)
     if (testResult.value?.success) {
       toast.success(t('accounts.connectionSuccess', 'Connection successful'))
     } else {
@@ -245,7 +245,7 @@ async function subscribeApp() {
   subscribing.value = true
   try {
     const response = await api.post(`/accounts/${account.value.id}/subscribe`)
-    if (response.data.data?.success) {
+    if (unwrapResponse<{ success?: boolean } | null>(response)?.success) {
       toast.success(t('accounts.subscribeSuccess', 'Subscribed successfully'))
     } else {
       toast.error(t('accounts.subscribeFailed', 'Subscribe failed'))

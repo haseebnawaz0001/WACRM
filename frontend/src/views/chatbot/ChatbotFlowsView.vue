@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, DataTable, DeleteConfirmDialog, SearchInput, IconButton, ErrorState, type Column } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { Plus, Pencil, Trash2, Workflow } from 'lucide-vue-next'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -56,8 +56,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: ChatbotFlow[] = data.flows || []
+    const data = unwrapResponse<{ flows?: ChatbotFlow[]; total?: number }>(response)
+    const items = data.flows || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => console.error('Failed to load flows:', err)

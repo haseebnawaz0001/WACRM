@@ -14,7 +14,7 @@ import FlowBuilder from '@/components/flow-builder/FlowBuilder.vue'
 import { flowsService, accountsService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Workflow, Play, ExternalLink, Loader2, Archive, RefreshCw, Upload, Copy } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -92,8 +92,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: WhatsAppFlow[] = data.flows || []
+    const data = unwrapResponse<{ flows?: WhatsAppFlow[]; total?: number }>(response)
+    const items = data.flows || []
     return { items, total: data.total ?? items.length }
   },
 })
@@ -114,7 +114,7 @@ onMounted(async () => { await fetchAccounts(); await fetchFlows() })
 async function fetchAccounts() {
   try {
     const response = await accountsService.list()
-    accounts.value = response.data.data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: Account[] } | null>(response)?.accounts || []
     if (selectedAccount.value !== 'all' && !accounts.value.some(a => a.name === selectedAccount.value)) {
       selectedAccount.value = 'all'; localStorage.setItem('flows_selected_account', 'all')
     }
@@ -211,7 +211,7 @@ async function duplicateFlow(flow: WhatsAppFlow) {
 async function syncFlows() {
   if (!selectedAccount.value || selectedAccount.value === 'all') { toast.error(t('flows.selectAccountToSync')); return }
   isSyncing.value = true
-  try { const response = await flowsService.sync(selectedAccount.value); const data = response.data.data; toast.success(t('flows.syncSuccess', { synced: data.synced, created: data.created, updated: data.updated })); await fetchFlows() }
+  try { const response = await flowsService.sync(selectedAccount.value); const data = unwrapResponse<{ synced: number; created: number; updated: number }>(response); toast.success(t('flows.syncSuccess', { synced: data.synced, created: data.created, updated: data.updated })); await fetchFlows() }
   catch (e) { toast.error(getErrorMessage(e, t('flows.syncFailed'))) }
   finally { isSyncing.value = false }
 }

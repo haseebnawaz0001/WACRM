@@ -19,6 +19,7 @@ import { contactFieldsService, contactsService, type ContactField } from '@/serv
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { ClipboardList } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{ contactId: string; values?: Record<string, any> | null }>()
 
@@ -40,8 +41,7 @@ const panelFields = computed(() =>
 
 async function loadFields() {
   try {
-    const { data: envelope } = await contactFieldsService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ fields?: ContactField[] }>(await contactFieldsService.list())
     fields.value = data.fields || []
   } catch {
     fields.value = []

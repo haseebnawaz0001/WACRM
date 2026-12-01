@@ -13,6 +13,7 @@ import DataTable from '@/components/shared/DataTable.vue'
 import type { Column } from '@/components/shared/types'
 import { ErrorState, PageHeader } from '@/components/shared'
 import { formatDuration, formatDateTime } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const store = useCallingStore()
@@ -45,10 +46,10 @@ async function fetchHistory() {
   historyError.value = null
   try {
     const response = await callTransfersService.list({ page: historyPage.value, limit: pageSize })
-    const data = response.data as any
-    historyTransfers.value = (data.data?.call_transfers ?? data.call_transfers ?? [])
-      .filter((ct: CallTransfer) => ct.status !== 'waiting')
-    historyTotal.value = data.data?.total ?? data.total ?? 0
+    const data = unwrapResponse<{ call_transfers?: CallTransfer[]; total?: number } | null>(response)
+    historyTransfers.value = (data?.call_transfers ?? [])
+      .filter((ct) => ct.status !== 'waiting')
+    historyTotal.value = data?.total ?? 0
   } catch {
     historyError.value = t('callTransfers.errorLoadingTransfers')
   } finally {

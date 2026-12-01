@@ -10,6 +10,7 @@ import { auditLogsService, type AuditLogEntry } from '@/services/api'
 import { formatLabel } from '@/lib/utils'
 import { formatDateTime, formatValue } from '@/composables/useFormatters'
 import { ScrollText, Info, ExternalLink, ArrowRight } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -68,7 +69,7 @@ function actionVariant(action: string): string {
 onMounted(async () => {
   try {
     const response = await auditLogsService.get(logId.value)
-    log.value = (response.data as any).data || response.data
+    log.value = unwrapResponse<AuditLogEntry>(response)
   } catch {
     // handled by isNotFound
   } finally {

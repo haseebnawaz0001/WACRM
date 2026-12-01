@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { notesService, type ConversationNote } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export const useNotesStore = defineStore('notes', () => {
   const notes = ref<ConversationNote[]>([])
@@ -21,7 +22,7 @@ export const useNotesStore = defineStore('notes', () => {
     currentContactId.value = contactId
     try {
       const response = await notesService.list(contactId, { limit: 30 })
-      const data = (response.data as any).data || response.data
+      const data = unwrapResponse<{ notes?: ConversationNote[]; has_more?: boolean }>(response)
       notes.value = data.notes || []
       hasMore.value = data.has_more ?? false
     } catch {
@@ -38,7 +39,7 @@ export const useNotesStore = defineStore('notes', () => {
     try {
       const oldestNote = notes.value[0]
       const response = await notesService.list(contactId, { limit: 30, before: oldestNote.id })
-      const data = (response.data as any).data || response.data
+      const data = unwrapResponse<{ notes?: ConversationNote[]; has_more?: boolean }>(response)
       const olderNotes: ConversationNote[] = data.notes || []
       if (olderNotes.length > 0) {
         notes.value = [...olderNotes, ...notes.value]
@@ -53,14 +54,14 @@ export const useNotesStore = defineStore('notes', () => {
 
   async function createNote(contactId: string, content: string) {
     const response = await notesService.create(contactId, { content })
-    const note: ConversationNote = (response.data as any).data || response.data
+    const note = unwrapResponse<ConversationNote>(response)
     pushIfNew(note)
     return note
   }
 
   async function updateNote(contactId: string, noteId: string, content: string) {
     const response = await notesService.update(contactId, noteId, { content })
-    const updated: ConversationNote = (response.data as any).data || response.data
+    const updated = unwrapResponse<ConversationNote>(response)
     const index = notes.value.findIndex(n => n.id === noteId)
     if (index !== -1) {
       notes.value[index] = updated

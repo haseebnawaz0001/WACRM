@@ -26,6 +26,7 @@ import { formatLabel } from '@/lib/utils'
 import { formatDate } from '@/composables/useFormatters'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const usersStore = useUsersStore()
@@ -60,7 +61,7 @@ const {
     const { from, to } = dateRange.value
     const params: Record<string, any> = { ...(q.filter ?? {}), page: q.page, limit: q.limit, from, to }
     const response = await auditLogsService.list(params)
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ audit_logs?: AuditLogEntry[]; total?: number }>(response)
     return { items: data.audit_logs || [], total: data.total || 0 }
   },
   onError: () => {
@@ -105,7 +106,7 @@ const groupedResourceTypes = computed(() => {
 async function fetchCatalog() {
   try {
     const response = await auditLogsService.catalog()
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ resource_types?: AuditResourceType[]; actions?: AuditActionOption[] }>(response)
     resourceTypes.value = data.resource_types || []
     actionOptions.value = data.actions || []
   } catch {

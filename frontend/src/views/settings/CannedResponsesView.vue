@@ -12,7 +12,7 @@ import { PageHeader, SearchInput, DeleteConfirmDialog, DataTable, IconButton, Er
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { Plus, MessageSquareText, Pencil, Trash2, Copy } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { CANNED_RESPONSE_CATEGORIES, getLabelFromValue } from '@/lib/constants'
 import { useListViewState } from '@/composables/useListViewState'
 
@@ -47,8 +47,8 @@ const {
       page: q.page,
       limit: q.limit
     })
-    const data = (response.data as any).data || response.data
-    const items: CannedResponse[] = data.canned_responses || []
+    const data = unwrapResponse<{ canned_responses?: CannedResponse[]; total?: number }>(response)
+    const items = data.canned_responses || []
     return { items, total: data.total ?? items.length }
   },
   onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.cannedResponses') }))),

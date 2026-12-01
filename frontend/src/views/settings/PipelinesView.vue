@@ -25,6 +25,7 @@ import { pipelinesService, type Pipeline, type PipelineStage } from '@/services/
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { KanbanSquare, Plus, Trash2, ChevronUp, ChevronDown } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -42,8 +43,7 @@ const stageTypes = ['open', 'won', 'lost'] as const
 
 async function fetchPipelines() {
   try {
-    const { data: envelope } = await pipelinesService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ pipelines?: Pipeline[] }>(await pipelinesService.list())
     pipelines.value = data.pipelines || []
     if (!selectedId.value && pipelines.value.length) {
       selectedId.value = (pipelines.value.find(p => p.is_default) || pipelines.value[0]).id
@@ -64,8 +64,7 @@ const newPipeline = ref({ name: '', currency: 'USD' })
 async function createPipeline() {
   if (!newPipeline.value.name) return
   try {
-    const { data: envelope } = await pipelinesService.create(newPipeline.value)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ pipeline: Pipeline }>(await pipelinesService.create(newPipeline.value))
     showCreate.value = false
     newPipeline.value = { name: '', currency: 'USD' }
     await fetchPipelines()

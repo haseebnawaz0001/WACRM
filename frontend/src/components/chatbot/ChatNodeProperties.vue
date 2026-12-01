@@ -9,9 +9,10 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Trash2, Plus } from 'lucide-vue-next'
-import { automationsService, contactFieldsService, segmentsService } from '@/services/api'
+import { automationsService, contactFieldsService, segmentsService, type ContactField, type Segment } from '@/services/api'
 import CrmActionList from '@/components/crmactions/CrmActionList.vue'
 import type { CrmActionSpec } from '@/components/crmactions/schema'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   node: ChatNode
@@ -255,22 +256,22 @@ const segments = ref<{ id: string; name: string }[]>([])
 
 onMounted(() => {
   automationsService.catalog()
-    .then(({ data }) => {
-      availableActionTypes.value = ((data as any)?.data ?? data)?.actions || []
+    .then((response) => {
+      availableActionTypes.value = unwrapResponse<{ actions?: string[] } | null>(response)?.actions || []
     })
     .catch(() => { availableActionTypes.value = [] })
 
   contactFieldsService.list()
-    .then(({ data }) => {
-      const rows = ((data as any)?.data ?? data)?.fields || []
-      contactFields.value = rows.map((f: any) => ({ key: f.key, label: f.label || f.key }))
+    .then((response) => {
+      const rows = unwrapResponse<{ fields?: ContactField[] } | null>(response)?.fields || []
+      contactFields.value = rows.map((f) => ({ key: f.key, label: f.label || f.key }))
     })
     .catch(() => { contactFields.value = [] })
 
   segmentsService.list()
-    .then(({ data }) => {
-      const rows = ((data as any)?.data ?? data)?.segments || []
-      segments.value = rows.map((sg: any) => ({ id: sg.id, name: sg.name }))
+    .then((response) => {
+      const rows = unwrapResponse<{ segments?: Segment[] } | null>(response)?.segments || []
+      segments.value = rows.map((sg) => ({ id: sg.id, name: sg.name }))
     })
     .catch(() => { segments.value = [] })
 })

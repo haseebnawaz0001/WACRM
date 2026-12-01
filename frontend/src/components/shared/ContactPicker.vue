@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Loader2 } from 'lucide-vue-next'
 import { contactsService } from '@/services/api'
 import { useLatestRequest } from '@/composables/useListViewState'
+import { unwrapResponse } from '@/lib/api-utils'
 
 export interface ContactPickerOption {
   id: string
@@ -69,9 +70,10 @@ async function search(term: string) {
   isSearching.value = true
   try {
     const found = await run(async () => {
-      const { data: envelope } = await contactsService.list({ search: term, limit: props.limit })
-      const data = (envelope as any)?.data ?? envelope
-      return (data?.contacts || (Array.isArray(data) ? data : [])) as ContactPickerOption[]
+      const data = unwrapResponse<{ contacts?: ContactPickerOption[] } | ContactPickerOption[] | null>(
+        await contactsService.list({ search: term, limit: props.limit }),
+      )
+      return Array.isArray(data) ? data : data?.contacts || []
     })
     // null means a newer search has started; leave the screen to that one.
     if (found === null) return

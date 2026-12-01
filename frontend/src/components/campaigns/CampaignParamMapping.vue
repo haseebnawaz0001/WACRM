@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/select'
 import { toast } from 'vue-sonner'
 import { campaignAudienceService, variablesService, type TemplateVariable } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 interface Mapping {
   source: string
@@ -60,8 +61,7 @@ const editable = computed(() => props.editable !== false)
  */
 async function loadSources() {
   try {
-    const { data } = await variablesService.list('campaign')
-    const payload = (data as any)?.data ?? data
+    const payload = unwrapResponse<{ variables?: TemplateVariable[] } | null>(await variablesService.list('campaign'))
     sources.value = (payload?.variables ?? []).filter((v: TemplateVariable) => !v.dynamic)
   } catch {
     sources.value = []

@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { apiKeysService } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDateTime } from '@/composables/useFormatters'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
@@ -87,7 +87,7 @@ async function loadApiKey() {
   isNotFound.value = false
   try {
     const response = await apiKeysService.get(keyId.value)
-    apiKey.value = (response.data as any).data || response.data
+    apiKey.value = unwrapResponse<APIKey>(response)
   } catch {
     isNotFound.value = true
   } finally {
@@ -102,7 +102,7 @@ async function create() {
     const payload: { name: string; expires_at?: string } = { name: form.value.name.trim() }
     if (form.value.expires_at) payload.expires_at = new Date(form.value.expires_at).toISOString()
     const response = await apiKeysService.create(payload)
-    const created = response.data.data
+    const created = unwrapResponse<APIKey & { key: string }>(response)
     newlyCreatedKey.value = created
     createdKeyId.value = created.id
     isKeyDisplayOpen.value = true

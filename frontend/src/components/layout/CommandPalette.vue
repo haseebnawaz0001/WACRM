@@ -27,6 +27,7 @@ import { useAuthStore } from '@/stores/auth'
 import { contactsService } from '@/services/api'
 import { useShortcuts } from '@/composables/useShortcuts'
 import { useCommandPalette } from '@/composables/useCommandPalette'
+import { unwrapResponse } from '@/lib/api-utils'
 
 // Shared, so the sidebar's search row opens the same palette ⌘K does.
 const { open, toggle } = useCommandPalette()
@@ -89,10 +90,10 @@ watch(query, value => {
   searching.value = true
   contactsService
     .search({ search: q, limit: 6, include: [] })
-    .then(({ data }) => {
+    .then((response) => {
       // A slower earlier request must not overwrite a newer answer.
       if (token !== searchToken) return
-      const rows = (data as any)?.data?.contacts ?? (data as any)?.contacts ?? []
+      const rows: any[] = unwrapResponse<{ contacts?: any[] } | null>(response)?.contacts ?? []
       contacts.value = rows.map((c: any) => ({
         id: c.id,
         name: c.profile_name || c.name || c.phone_number,

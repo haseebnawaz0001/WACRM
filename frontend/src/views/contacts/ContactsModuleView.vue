@@ -48,7 +48,7 @@ import {
   Users, Bookmark, Send, Download, RefreshCw, Pencil
 } from 'lucide-vue-next'
 import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
-import { unwrapListResponse, unwrapItemResponse, getErrorMessage } from '@/lib/api-utils'
+import { unwrapListResponse, unwrapItemResponse, getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDate } from '@/composables/useFormatters'
 
 const { t } = useI18n()
@@ -100,9 +100,10 @@ const {
       limit: q.limit,
       include: ['fields', 'unread']
     })
+    const data = unwrapResponse<{ contacts?: ContactSearchRow[]; total?: number } | null>(response)
     return {
-      items: response.data?.data?.contacts ?? [],
-      total: response.data?.data?.total ?? 0
+      items: data?.contacts ?? [],
+      total: data?.total ?? 0
     }
   },
   onError: () => toast.error(t('common.failedLoad', { resource: t('resources.contacts') }))
@@ -176,8 +177,7 @@ async function refreshSegmentCount() {
   const segment = activeSegment.value
   if (!segment) return
   try {
-    const { data: envelope } = await segmentsService.count(segment.id)
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ count: number }>(await segmentsService.count(segment.id))
     segment.contact_count = data.count
     segment.counted_at = new Date().toISOString()
   } catch {
@@ -318,9 +318,9 @@ async function loadFieldMetadata() {
       contactFieldsService.list(),
       contactsService.filterFields()
     ])
-    const all: ContactField[] = fieldsRes.data?.data?.fields ?? []
+    const all = unwrapResponse<{ fields?: ContactField[] } | null>(fieldsRes)?.fields ?? []
     listFields.value = all.filter((f) => f.show_in_list && !f.archived_at)
-    filterFields.value = filtersRes.data?.data?.fields ?? []
+    filterFields.value = unwrapResponse<{ fields?: FilterFieldInfo[] } | null>(filtersRes)?.fields ?? []
   } catch {
     // The list is still usable without field columns or a filter builder, so
     // this degrades rather than blocking the page.

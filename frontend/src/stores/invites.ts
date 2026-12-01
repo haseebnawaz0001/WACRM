@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/services/api'
+import { unwrapResponse } from '@/lib/api-utils'
 
 // Organization invites (code review SEC-07). An invite replaces the old
 // permanent "/register?org=<id>" link: it expires, can be cancelled, and can be
@@ -48,7 +49,7 @@ export const useInvitesStore = defineStore('invites', () => {
     loading.value = true
     try {
       const response = await api.get('/invites')
-      invites.value = response.data?.data?.invites || []
+      invites.value = unwrapResponse<{ invites?: Invite[] }>(response)?.invites || []
     } finally {
       loading.value = false
     }
@@ -57,7 +58,7 @@ export const useInvitesStore = defineStore('invites', () => {
   /** Creates an invite and returns its token. The token is shown only once. */
   async function createInvite(data: CreateInviteData): Promise<{ invite: Invite; token: string }> {
     const response = await api.post('/invites', data)
-    const result = response.data.data as { invite: Invite; token: string }
+    const result = unwrapResponse<{ invite: Invite; token: string }>(response)
     invites.value = [result.invite, ...invites.value]
     return result
   }
@@ -70,7 +71,7 @@ export const useInvitesStore = defineStore('invites', () => {
 
   async function fetchPreview(token: string): Promise<InvitePreview> {
     const response = await api.get(`/auth/invites/${encodeURIComponent(token)}`)
-    return response.data.data as InvitePreview
+    return unwrapResponse<InvitePreview>(response)
   }
 
   return { invites, loading, fetchInvites, createInvite, revokeInvite, fetchPreview }

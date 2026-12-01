@@ -13,7 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FilterBuilder } from '@/components/shared'
 import { contactsService, type FilterFieldInfo } from '@/services/api'
-import { unwrapListResponse } from '@/lib/api-utils'
+import { unwrapListResponse, unwrapResponse } from '@/lib/api-utils'
 import { onMounted } from 'vue'
 import { Trash2, Plus, Upload, Play, Pause, X, Loader2, Type } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -99,7 +99,7 @@ async function handleFileSelect(event: Event) {
   isUploading.value = true
   try {
     const res = await ivrFlowsService.uploadAudio(file)
-    const filename = res.data?.data?.filename
+    const filename = unwrapResponse<{ filename?: string } | null>(res)?.filename
     if (filename) {
       // Uploading a clip and TTS text are mutually exclusive; clear greeting_text
       // so the backend doesn't TTS-regenerate and overwrite the uploaded audio_file.

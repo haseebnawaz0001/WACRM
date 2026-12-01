@@ -25,6 +25,7 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import { formatDate } from '@/composables/useFormatters'
 import { Copy, RefreshCw, X } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -42,8 +43,7 @@ const pending = ref<{ candidate: DuplicateCandidate; keep: DuplicateContactSumma
 
 async function fetchCandidates() {
   try {
-    const { data: envelope } = await duplicatesService.list()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ candidates?: DuplicateCandidate[] }>(await duplicatesService.list())
     candidates.value = data.candidates || []
     fetchError.value = false
   } catch {
@@ -56,8 +56,7 @@ async function fetchCandidates() {
 async function scan() {
   isScanning.value = true
   try {
-    const { data: envelope } = await duplicatesService.scan()
-    const data = (envelope as any)?.data ?? envelope
+    const data = unwrapResponse<{ found: number }>(await duplicatesService.scan())
     toast.success(t('duplicates.scanned', { count: data.found }))
     await fetchCandidates()
   } catch (error: any) {

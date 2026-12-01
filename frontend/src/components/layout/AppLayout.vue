@@ -31,6 +31,7 @@ import { ScrollToTop } from '@/components/shared'
 import { navigationSections, type NavSection, type NavItem } from './navigation'
 import { useCommandPalette } from '@/composables/useCommandPalette'
 import { useNavPins } from '@/composables/useNavPins'
+import { unwrapResponse } from '@/lib/api-utils'
 
 useI18n() // Enable $t() in template
 
@@ -83,7 +84,7 @@ onMounted(() => {
     // will actually serve (plan 07). A failure leaves every module enabled,
     // which is the behaviour of an org that has never changed the setting.
     organizationsService.current()
-      .then(({ data }) => authStore.setModules((data as any)?.data?.modules ?? (data as any)?.modules))
+      .then((response) => authStore.setModules(unwrapResponse<{ modules?: Record<string, boolean> } | null>(response)?.modules))
       .catch(() => {})
 
     // Sidebar badges (plan 10, S12). Fetched once here and refreshed on the
@@ -94,7 +95,7 @@ onMounted(() => {
     wsService.connect(async () => {
       try {
         const resp = await authService.getWSToken()
-        return resp.data.data.token
+        return unwrapResponse<{ token: string }>(resp).token
       } catch {
         return null
       }

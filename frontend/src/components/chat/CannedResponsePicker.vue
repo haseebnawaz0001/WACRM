@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/popover'
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
 import { MessageSquareText, Search, Loader2 } from 'lucide-vue-next'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const props = defineProps<{
   externalOpen?: boolean
@@ -55,7 +56,7 @@ async function fetchResponses() {
   isLoading.value = true
   try {
     const response = await cannedResponsesService.list({ active_only: 'true' })
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ canned_responses?: CannedResponse[] }>(response)
     responses.value = data.canned_responses || []
   } catch (error) {
     console.error('Failed to fetch canned responses:', error)

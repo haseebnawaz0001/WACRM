@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { webhooksService, type Webhook, type WebhookEvent } from '@/services/api'
 import { toast } from 'vue-sonner'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
@@ -78,7 +78,7 @@ const breadcrumbs = computed(() => [
 async function fetchAvailableEvents() {
   try {
     const response = await webhooksService.list({ limit: 1 })
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<{ available_events?: WebhookEvent[] }>(response)
     availableEvents.value = data.available_events || []
   } catch {
     // Events will remain empty; form can still be used
@@ -90,7 +90,8 @@ async function loadWebhook() {
   isNotFound.value = false
   try {
     const response = await webhooksService.get(webhookId.value)
-    const data = (response.data as any).data?.webhook || (response.data as any).data || response.data
+    const body = unwrapResponse<Webhook & { webhook?: Webhook }>(response)
+    const data = body?.webhook || body
     webhook.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -164,7 +165,8 @@ async function save() {
 
     if (isNew.value) {
       const response = await webhooksService.create(payload)
-      const created = (response.data as any).data?.webhook || (response.data as any).data || response.data
+      const body = unwrapResponse<Webhook & { webhook?: Webhook }>(response)
+      const created = body?.webhook || body
       hasChanges.value = false
       toast.success(t('common.createdSuccess', { resource: t('resources.Webhook') }))
       router.replace(`/settings/webhooks/${created.id}`)

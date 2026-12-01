@@ -66,6 +66,7 @@ import ChatbotStartNode from '@/components/chatbot/nodes/ChatbotStartNode.vue'
 
 import InteractivePreview from '@/components/chatbot/flow-preview/InteractivePreview.vue'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -565,7 +566,7 @@ async function loadFlow() {
   loadError.value = false
   try {
     const response = await chatbotService.getFlow(flowId.value)
-    const flow = response.data.data || response.data
+    const flow = unwrapResponse<Record<string, any>>(response)
 
     name.value = flow.name || flow.Name || ''
     description.value = flow.description || flow.Description || ''
@@ -603,8 +604,8 @@ async function loadFlow() {
 async function loadAvailableFlows() {
   try {
     const res = await chatbotService.listFlows({ limit: 200 })
-    const list = (res.data as any)?.data?.flows || (res.data as any)?.flows || []
-    availableFlows.value = list.map((f: any) => ({ id: f.id || f.ID, name: f.name || f.Name }))
+    const list = unwrapResponse<{ flows?: Record<string, any>[] } | null>(res)?.flows || []
+    availableFlows.value = list.map((f) => ({ id: f.id || f.ID, name: f.name || f.Name }))
   } catch {
     availableFlows.value = []
   }
@@ -634,7 +635,7 @@ async function saveFlow() {
 
     if (isNewFlow.value) {
       const response = await chatbotService.createFlow(data)
-      const newFlow = response.data.data || response.data
+      const newFlow = unwrapResponse<{ id: string }>(response)
       toast.success(t('common.createdSuccess', { resource: t('resources.Flow') }))
       // Saved, so moving to the new flow's URL must not ask to discard it.
       hasUnsavedChanges.value = false

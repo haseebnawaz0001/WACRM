@@ -21,6 +21,7 @@ import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 import DeleteConfirmDialog from '@/components/shared/DeleteConfirmDialog.vue'
 import IconButton from '@/components/shared/IconButton.vue'
 import ErrorState from '@/components/shared/ErrorState.vue'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -95,9 +96,8 @@ async function createFlow() {
     })
     showCreateDialog.value = false
     // Navigate to the editor
-    const created = (flow as any)?.data?.data || (flow as any)?.data || flow
-    if (created?.id) {
-      router.push({ name: 'ivr-flow-editor', params: { id: created.id } })
+    if (flow?.id) {
+      router.push({ name: 'ivr-flow-editor', params: { id: flow.id } })
     }
     toast.success(t('calling.flowCreated'))
   } catch {
@@ -181,8 +181,7 @@ onMounted(async () => {
   loadFlows()
   try {
     const res = await accountsService.list()
-    const data = res.data as any
-    accounts.value = data.data?.accounts ?? data.accounts ?? []
+    accounts.value = unwrapResponse<{ accounts?: { name: string }[] } | null>(res)?.accounts ?? []
   } catch {
     // Ignore
   }

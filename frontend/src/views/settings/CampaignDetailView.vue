@@ -7,7 +7,7 @@ import { wsService } from '@/services/websocket'
 import { toast } from 'vue-sonner'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDateTime } from '@/composables/useFormatters'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
@@ -348,7 +348,7 @@ function getRecipientStatusClass(status: string): string {
 async function loadAccounts() {
   try {
     const response = await api.get('/accounts')
-    accounts.value = (response.data as any).data?.accounts || []
+    accounts.value = unwrapResponse<{ accounts?: Account[] } | null>(response)?.accounts || []
   } catch {
     accounts.value = []
   }
@@ -363,7 +363,7 @@ async function loadTemplates() {
     const response = await api.get('/templates', {
       params: { whatsapp_account: form.value.whatsapp_account },
     })
-    templates.value = (response.data as any).data?.templates || []
+    templates.value = unwrapResponse<{ templates?: Template[] } | null>(response)?.templates || []
   } catch {
     templates.value = []
   }
@@ -374,7 +374,7 @@ async function loadCampaign() {
   isNotFound.value = false
   try {
     const response = await campaignsService.get(campaignId.value)
-    const data = (response.data as any).data || response.data
+    const data = unwrapResponse<Campaign>(response)
     campaign.value = data
     syncForm()
     nextTick(() => { hasChanges.value = false })
@@ -417,7 +417,7 @@ watch(() => form.value.template_id, async (newId) => {
   if (newId) {
     try {
       const response = await templatesService.get(newId)
-      selectedTemplate.value = (response.data as any).data || response.data
+      selectedTemplate.value = unwrapResponse<Template>(response)
     } catch {
       selectedTemplate.value = null
     }
@@ -441,7 +441,7 @@ async function save() {
     }
     if (isNew.value) {
       const response = await campaignsService.create(payload)
-      const created = (response.data as any).data || response.data
+      const created = unwrapResponse<Campaign>(response)
       // Upload media if selected
       if (mediaFile.value && created?.id) {
         try {
@@ -541,7 +541,7 @@ async function retryFailed() {
   if (!campaign.value) return
   try {
     const response = await campaignsService.retryFailed(campaign.value.id)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ retry_count?: number } | null>(response)
     toast.success(t('campaigns.retryingFailed', { count: result?.retry_count || 0 }, `Retrying ${result?.retry_count || 0} failed messages`))
     await loadCampaign()
     await loadRecipients()
@@ -571,7 +571,7 @@ async function loadRecipients() {
       limit: RECIPIENTS_PER_PAGE,
       status: recipientsStatus.value || undefined
     })
-    const data = (response.data as any).data
+    const data = unwrapResponse<{ recipients?: Recipient[]; total?: number } | null>(response)
     recipients.value = data?.recipients || []
     recipientsTotal.value = data?.total ?? recipients.value.length
   } catch {
@@ -619,7 +619,7 @@ async function openAddRecipientsDialog() {
   if (campaign.value?.template_id && !selectedTemplate.value) {
     try {
       const response = await templatesService.get(campaign.value.template_id)
-      selectedTemplate.value = (response.data as any).data || response.data
+      selectedTemplate.value = unwrapResponse<Template>(response)
     } catch {
       selectedTemplate.value = null
     }
@@ -741,7 +741,7 @@ async function addRecipients() {
   isAddingRecipients.value = true
   try {
     const response = await campaignsService.addRecipients(campaign.value.id, recipientsList)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ added_count?: number } | null>(response)
     toast.success(t('campaigns.addedRecipients', { count: result?.added_count || recipientsList.length }, `Added ${result?.added_count || recipientsList.length} recipients`))
     showAddRecipientsDialog.value = false
     recipientsInput.value = ''
@@ -912,7 +912,7 @@ async function addRecipientsFromCSV() {
     }
 
     const response = await campaignsService.addRecipients(campaign.value.id, recipientsList)
-    const result = (response.data as any).data
+    const result = unwrapResponse<{ added_count?: number } | null>(response)
     toast.success(t('campaigns.addedFromCsv', { count: result?.added_count || recipientsList.length }, `Imported ${result?.added_count || recipientsList.length} recipients from CSV`))
     showAddRecipientsDialog.value = false
     csvFile.value = null
@@ -940,7 +940,7 @@ onMounted(async () => {
     if (form.value.template_id) {
       try {
         const response = await templatesService.get(form.value.template_id)
-        selectedTemplate.value = (response.data as any).data || response.data
+        selectedTemplate.value = unwrapResponse<Template>(response)
       } catch {
         selectedTemplate.value = null
       }

@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, Users, Loader2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -24,8 +25,7 @@ onMounted(async () => {
   loading.value = true
   try {
     const response = await teamsService.list()
-    const data = response.data as any
-    teams.value = data.data?.teams ?? data.teams ?? []
+    teams.value = unwrapResponse<{ teams?: Team[] } | null>(response)?.teams ?? []
   } catch {
     // ignore
   } finally {
@@ -39,8 +39,7 @@ async function selectTeam(team: Team) {
   membersLoading.value = true
   try {
     const response = await teamsService.listMembers(team.id)
-    const data = response.data as any
-    members.value = data.data?.members ?? data.members ?? []
+    members.value = unwrapResponse<{ members?: TeamMember[] } | null>(response)?.members ?? []
   } catch {
     // ignore
   } finally {

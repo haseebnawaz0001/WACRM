@@ -20,7 +20,7 @@ import { useTeamsStore } from '@/stores/teams'
 import { toast } from 'vue-sonner'
 import { useRouter } from 'vue-router'
 import { UserX, Play, MessageSquare, User, Clock, Loader2, Users, UserPlus, AlertTriangle, CheckCircle2, XCircle } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { formatDateTime } from '@/composables/useFormatters'
 
 const { t } = useI18n()
@@ -126,7 +126,7 @@ async function fetchAllowQueuePickup() {
   try {
     const resp = await chatbotService.getSettings()
     // API returns { data: { settings: {...}, stats: {...} } }.
-    const settings = resp.data?.data?.settings ?? resp.data?.settings
+    const settings = unwrapResponse<{ settings?: { allow_agent_queue_pickup?: boolean } } | null>(resp)?.settings
     if (typeof settings?.allow_agent_queue_pickup === 'boolean') {
       allowQueuePickup.value = settings.allow_agent_queue_pickup
     }
@@ -179,7 +179,7 @@ async function pickNextTransfer() {
   isPicking.value = true
   try {
     const response = await chatbotService.pickNextTransfer()
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ transfer?: AgentTransfer }>(response)
 
     if (data.transfer) {
       toast.success(t('agentTransfers.transferPicked'), {

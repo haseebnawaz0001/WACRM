@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { chatbotService } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { PageHeader, ConfirmDialog, ErrorState } from '@/components/shared'
-import { getErrorMessage } from '@/lib/api-utils'
+import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import {
   Bot,
   Key,
@@ -72,7 +72,7 @@ onMounted(async () => {
   try {
     const response = await chatbotService.getSettings()
     // API response is wrapped in { status: "success", data: { settings: {...}, stats: {...} } }
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ settings?: ChatbotSettings; stats?: Stats }>(response)
     settings.value = data.settings || settings.value
     stats.value = data.stats || stats.value
   } catch (err) {
@@ -103,7 +103,7 @@ async function retryFetch() {
   error.value = false
   try {
     const response = await chatbotService.getSettings()
-    const data = response.data.data || response.data
+    const data = unwrapResponse<{ settings?: ChatbotSettings; stats?: Stats }>(response)
     settings.value = data.settings || settings.value
     stats.value = data.stats || stats.value
   } catch (err) {

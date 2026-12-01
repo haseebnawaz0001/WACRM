@@ -22,6 +22,7 @@ import { Inbox, ListChecks, AlertCircle, Home } from 'lucide-vue-next'
 import { inboxService, tasksService, type InboxRow, type Task } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useFormatters } from '@/composables/useFormatters'
+import { unwrapResponse } from '@/lib/api-utils'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -43,8 +44,8 @@ async function load() {
     // still gets their conversations rather than an empty page.
     if (canSeeInbox.value) {
       try {
-        const { data } = await inboxService.list({ view: 'mine', limit: 8 })
-        conversations.value = ((data as any)?.data ?? data)?.conversations ?? []
+        const data = unwrapResponse<{ conversations?: InboxRow[] } | null>(await inboxService.list({ view: 'mine', limit: 8 }))
+        conversations.value = data?.conversations ?? []
       } catch {
         conversations.value = []
       }
@@ -52,8 +53,9 @@ async function load() {
 
     if (canSeeTasks.value) {
       try {
-        const { data } = await tasksService.list({ view: 'mine', status: 'open', limit: 8 })
-        const payload = (data as any)?.data ?? data
+        const payload = unwrapResponse<{ tasks?: Task[]; overdue?: number; due_today?: number } | null>(
+          await tasksService.list({ view: 'mine', status: 'open', limit: 8 }),
+        )
         tasks.value = payload?.tasks ?? []
         overdue.value = Number(payload?.overdue ?? 0)
         dueToday.value = Number(payload?.due_today ?? 0)
