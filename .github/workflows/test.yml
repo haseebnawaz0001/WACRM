@@ -69,12 +69,16 @@ jobs:
           # --format testname streams a PASS/FAIL line per test as it
           # completes, so a hanging test is easy to spot — the last
           # printed test is the one before the hang.
-          # -timeout 10m caps the whole run so a hung test fails the job
-          # in a reasonable window instead of waiting for go's default.
+          # -timeout is per package binary. internal/handlers alone takes
+          # 10-13 minutes, over go's 10m default, so 45m leaves headroom
+          # while still failing a hung test well inside the job limit.
+          # -race runs in the separate race job below, which skips
+          # internal/handlers: with the race detector that package would
+          # take several times longer than it already does.
           gotestsum \
             --format testname \
             --hide-summary=skipped \
-            -- -race -p 1 -timeout 10m -coverprofile=coverage.out $(go list ./... | grep -v /test/)
+            -- -p 1 -timeout 45m -coverprofile=coverage.out $(go list ./... | grep -v /test/)
 
       - name: Display coverage
         run: go tool cover -func=coverage.out | grep "total:"
@@ -85,6 +89,94 @@ jobs:
           name: coverage-report
           path: coverage.out
           retention-days: 7
+
+  race:
+    # The race detector over every package except internal/handlers (see the
+    # test job). Linux runners have cgo, which -race needs.
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: whatomate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@latest
+
+      - name: Run tests with the race detector
+        env:
+          CGO_ENABLED: "1"
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/whatomate_test?sslmode=disable
+          TEST_REDIS_URL: redis://localhost:6379
+        run: |
+          gotestsum \
+            --format testname \
+            --hide-summary=skipped \
+            -- -race -p 1 -timeout 45m $(go list ./... | grep -v /test/ | grep -v /internal/handlers)
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npx eslint src --ext .ts,.vue
+
+      - name: Type-check
+        run: npx vue-tsc --noEmit
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Build
+        run: npm run build
 
   lint:
     runs-on: ubuntu-latest
