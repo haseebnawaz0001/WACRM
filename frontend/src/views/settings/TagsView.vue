@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -11,13 +11,12 @@ import { TagBadge } from '@/components/ui/tag-badge'
 import { PageHeader, SearchInput, DataTable, CrudFormDialog, DeleteConfirmDialog, IconButton, ErrorState, type Column } from '@/components/shared'
 import type { Tag } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
-import { useCrudState } from '@/composables/useCrudState'
 import { toast } from 'vue-sonner'
 import { Plus, Tags, Pencil, Trash2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { TAG_COLORS } from '@/lib/constants'
 import { formatDate } from '@/lib/utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 const tagsStore = useTagsStore()
@@ -29,16 +28,50 @@ interface TagFormData {
 
 const defaultFormData: TagFormData = { name: '', color: 'gray' }
 
-const tags = ref<Tag[]>([])
-const isLoading = ref(false)
 const isDeleting = ref(false)
-const error = ref(false)
+const isSubmitting = ref(false)
+const isDialogOpen = ref(false)
+const editingTag = ref<Tag | null>(null)
+const deleteDialogOpen = ref(false)
+const tagToDelete = ref<Tag | null>(null)
+const formData = ref<TagFormData>({ ...defaultFormData })
+
+function openCreateDialog() {
+  editingTag.value = null
+  formData.value = { ...defaultFormData }
+  isDialogOpen.value = true
+}
+
+function openDeleteDialog(tag: Tag) {
+  tagToDelete.value = tag
+  deleteDialogOpen.value = true
+}
+
+function closeDialog() {
+  isDialogOpen.value = false
+  editingTag.value = null
+  formData.value = { ...defaultFormData }
+}
+
+function closeDeleteDialog() {
+  deleteDialogOpen.value = false
+  tagToDelete.value = null
+}
+
 const {
-  isSubmitting, isDialogOpen, editingItem: editingTag, deleteDialogOpen, itemToDelete: tagToDelete,
-  formData, openCreateDialog, openEditDialog: baseOpenEditDialog, openDeleteDialog, closeDialog, closeDeleteDialog,
-} = useCrudState<Tag, TagFormData>(defaultFormData)
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchTags(),
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: tags, isLoading, error, reload: fetchTags,
+} = useListViewState<unknown, Tag>({
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await tagsStore.fetchTags({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    return { items: response.tags, total: response.total }
+  },
+  onError: (e) => toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.tags') }))),
 })
 
 // Sorting state
@@ -52,29 +85,10 @@ const columns = computed<Column<Tag>[]>(() => [
 ])
 
 function openEditDialog(tag: Tag) {
-  baseOpenEditDialog(tag, (t) => ({ name: t.name, color: t.color || 'gray' }))
+  editingTag.value = tag
+  formData.value = { name: tag.name, color: tag.color || 'gray' }
+  isDialogOpen.value = true
 }
-
-async function fetchTags() {
-  isLoading.value = true
-  error.value = false
-  try {
-    const response = await tagsStore.fetchTags({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    tags.value = response.tags
-    totalItems.value = response.total
-  } catch (e) {
-    toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.tags') })))
-    error.value = true
-  } finally {
-    isLoading.value = false
-  }
-}
-
-onMounted(() => fetchTags())
 
 async function saveTag() {
   if (!formData.value.name.trim()) {

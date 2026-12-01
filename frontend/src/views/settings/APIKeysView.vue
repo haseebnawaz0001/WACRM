@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiKeysService } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -12,7 +12,7 @@ import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Key } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -27,10 +27,7 @@ interface APIKey {
   created_at: string
 }
 
-const apiKeys = ref<APIKey[]>([])
-const isLoading = ref(false)
 const isDeleting = ref(false)
-const error = ref<string | null>(null)
 
 const canWrite = computed(() => authStore.hasPermission('api_keys', 'write'))
 const canDelete = computed(() => authStore.hasPermission('api_keys', 'delete'))
@@ -38,8 +35,22 @@ const canDelete = computed(() => authStore.hasPermission('api_keys', 'delete'))
 const isDeleteDialogOpen = ref(false)
 const keyToDelete = ref<APIKey | null>(null)
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchItems(),
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: apiKeys, isLoading, error, reload: fetchItems,
+} = useListViewState<unknown, APIKey>({
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await apiKeysService.list({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: APIKey[] = data.api_keys || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.apiKeys') }))),
 })
 
 const columns = computed<Column<APIKey>[]>(() => [
@@ -53,26 +64,6 @@ const columns = computed<Column<APIKey>[]>(() => [
 
 const sortKey = ref('name')
 const sortDirection = ref<'asc' | 'desc'>('asc')
-
-async function fetchItems() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await apiKeysService.list({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    apiKeys.value = data.api_keys || []
-    totalItems.value = data.total ?? apiKeys.value.length
-  } catch (err) {
-    toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.apiKeys') })))
-    error.value = t('apiKeys.errorLoadingApiKeys')
-  } finally {
-    isLoading.value = false
-  }
-}
 
 async function deleteAPIKey() {
   if (!keyToDelete.value) return
@@ -101,7 +92,6 @@ async function toggleActive(key: APIKey) {
 function formatDateTime(dateStr: string | null) { return dateStr ? formatDate(dateStr, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : t('apiKeys.never') }
 function isExpired(expiresAt: string | null) { return expiresAt ? new Date(expiresAt) < new Date() : false }
 
-onMounted(() => fetchItems())
 </script>
 
 <template>
@@ -120,7 +110,7 @@ onMounted(() => fetchItems())
           <ErrorState
             v-if="error && !isLoading"
             :title="$t('common.loadErrorTitle')"
-            :description="error"
+            :description="$t('apiKeys.errorLoadingApiKeys')"
             :retry-label="$t('common.retry')"
             @retry="fetchItems"
           />

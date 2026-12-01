@@ -24,26 +24,66 @@ import { useDateRange } from '@/composables/useDateRange'
 import { ScrollText } from 'lucide-vue-next'
 import { formatDate, formatLabel } from '@/lib/utils'
 import StatusDot from '@/components/shared/StatusDot.vue'
+import { useListViewState, jsonFilterCodec } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 const usersStore = useUsersStore()
 
-const logs = ref<AuditLogEntry[]>([])
-const isLoading = ref(true)
+// Filters, page and sort live in the URL, and each load supersedes the one
+// before it (review FED-01, FE-03). Sorting is client-side, so it doesn't
+// reload. The date range is held by useDateRange and applied with reload().
+interface AuditFilter {
+  user_id?: string
+  action?: string
+  resource_type?: string
+}
 
-// Pagination
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 25
+const {
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  filter,
+  items: logs,
+  total: totalItems,
+  isLoading,
+  reload: fetchLogs
+} = useListViewState<AuditFilter, AuditLogEntry>({
+  pageSize: 25,
+  defaultSortKey: 'created_at',
+  defaultSortDir: 'desc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  ...jsonFilterCodec<AuditFilter>(),
+  fetch: async (q) => {
+    const { from, to } = dateRange.value
+    const params: Record<string, any> = { ...(q.filter ?? {}), page: q.page, limit: q.limit, from, to }
+    const response = await auditLogsService.list(params)
+    const data = (response.data as any).data || response.data
+    return { items: data.audit_logs || [], total: data.total || 0 }
+  },
+  onError: () => {
+    logs.value = []
+    totalItems.value = 0
+  }
+})
 
-// Sort
-const sortKey = ref('created_at')
-const sortDirection = ref<'asc' | 'desc'>('desc')
+/** One dropdown's value, bridged to the URL filter ('all' means unset). */
+function filterField(name: keyof AuditFilter) {
+  return computed<string>({
+    get: () => filter.value?.[name] ?? 'all',
+    set: (value) => {
+      const next: AuditFilter = { ...(filter.value ?? {}) }
+      if (value && value !== 'all') next[name] = value
+      else delete next[name]
+      filter.value = Object.keys(next).length ? next : null
+    }
+  })
+}
 
-// Filters
-const filterUser = ref('all')
-const filterAction = ref('all')
-const filterResourceType = ref('all')
+const filterUser = filterField('user_id')
+const filterAction = filterField('action')
+const filterResourceType = filterField('resource_type')
 
 // Filter options come from the server: the hand-written list here offered ten
 // resource types against the twenty-nine the audit log actually records, so
@@ -96,35 +136,10 @@ const columns = computed<Column<AuditLogEntry>[]>(() => [
   { key: 'created_at', label: t('auditLogs.date'), sortable: true },
 ])
 
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchLogs()
-}
-
-async function fetchLogs() {
-  isLoading.value = true
-  try {
-    const { from, to } = dateRange.value
-    const params: Record<string, any> = { page: currentPage.value, limit: pageSize, from, to }
-    if (filterUser.value && filterUser.value !== 'all') params.user_id = filterUser.value
-    if (filterAction.value && filterAction.value !== 'all') params.action = filterAction.value
-    if (filterResourceType.value && filterResourceType.value !== 'all') params.resource_type = filterResourceType.value
-
-    const response = await auditLogsService.list(params)
-    const data = (response.data as any).data || response.data
-    logs.value = data.audit_logs || []
-    totalItems.value = data.total || 0
-  } catch {
-    logs.value = []
-    totalItems.value = 0
-  } finally {
-    isLoading.value = false
-  }
-}
-
+/** Re-runs the list from page 1, e.g. after the date range changes. */
 function applyFilter() {
-  currentPage.value = 1
-  fetchLogs()
+  if (currentPage.value !== 1) currentPage.value = 1
+  else void fetchLogs()
 }
 
 /**
@@ -150,9 +165,9 @@ function changeSummary(log: AuditLogEntry): string {
   return log.changes.map(c => formatLabel(c.field)).join(', ')
 }
 
-onMounted(async () => {
-  await Promise.all([usersStore.fetchUsers(), fetchCatalog()])
-  fetchLogs()
+onMounted(() => {
+  void usersStore.fetchUsers()
+  void fetchCatalog()
 })
 </script>
 
@@ -175,7 +190,7 @@ onMounted(async () => {
             <CardHeader class="pb-4">
               <div class="flex items-center justify-end flex-wrap gap-4">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <Select v-model="filterUser" @update:model-value="applyFilter">
+                  <Select v-model="filterUser">
                     <SelectTrigger class="w-[180px]" :aria-label="$t('auditLogs.allUsers')">
                       <SelectValue :placeholder="t('auditLogs.allUsers')" />
                     </SelectTrigger>
@@ -186,7 +201,7 @@ onMounted(async () => {
                       </SelectItem>
                     </SelectContent>
                   </Select>
-                  <Select v-model="filterAction" @update:model-value="applyFilter">
+                  <Select v-model="filterAction">
                     <SelectTrigger class="w-[140px]" :aria-label="$t('auditLogs.allActions')">
                       <SelectValue :placeholder="t('auditLogs.allActions')" />
                     </SelectTrigger>
@@ -201,7 +216,7 @@ onMounted(async () => {
                       </SelectItem>
                     </SelectContent>
                   </Select>
-                  <Select v-model="filterResourceType" @update:model-value="applyFilter">
+                  <Select v-model="filterResourceType">
                     <SelectTrigger class="w-[180px]" :aria-label="$t('auditLogs.allResources')">
                       <SelectValue :placeholder="t('auditLogs.allResources')" />
                     </SelectTrigger>

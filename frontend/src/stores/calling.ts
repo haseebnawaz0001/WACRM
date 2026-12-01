@@ -139,23 +139,35 @@ export const useCallingStore = defineStore('calling', () => {
     ivrFlows.value = ivrFlows.value.filter(f => f.id !== id)
   }
 
-  // ICE server config (fetched from backend)
+  // ICE server config (fetched from backend). Only successes are cached, and
+  // only until the TURN credentials expire: caching a failure, or stale
+  // time-limited credentials, would leave calls from behind NAT failing for
+  // the rest of the session (review FE-16).
   let cachedICEServers: RTCIceServer[] | null = null
+  let cachedICEServersUntil = 0
 
   async function getICEServers(): Promise<RTCIceServer[]> {
-    if (cachedICEServers) return cachedICEServers
+    if (cachedICEServers && Date.now() < cachedICEServersUntil) return cachedICEServers
     try {
       const response = await outgoingCallsService.getICEServers()
       const data = response.data as any
       const servers = data.data?.ice_servers ?? data.ice_servers ?? []
-      cachedICEServers = servers.map((s: any) => ({
+      const mapped: RTCIceServer[] = servers.map((s: any) => ({
         urls: s.urls,
         ...(s.username && { username: s.username, credential: s.credential }),
       }))
+      cachedICEServers = mapped
+      cachedICEServersUntil = iceServersExpiry(mapped)
+      return mapped
     } catch {
-      cachedICEServers = []
+      // Don't remember the failure: the next call tries again.
+      return cachedICEServers && Date.now() < cachedICEServersUntil ? cachedICEServers : []
     }
-    return cachedICEServers!
+  }
+
+  function resetICEServers() {
+    cachedICEServers = null
+    cachedICEServersUntil = 0
   }
 
   // Call Transfer actions
@@ -445,6 +457,13 @@ export const useCallingStore = defineStore('calling', () => {
     isMuted.value = false
   }
 
+  /** Ends any call and forgets session data; run on logout. */
+  function teardown() {
+    cleanup()
+    resetICEServers()
+    callPermissions.clear()
+  }
+
   // Call permission helpers
   function getCallPermission(contactId: string) {
     return callPermissions.get(contactId) ?? null
@@ -565,6 +584,7 @@ export const useCallingStore = defineStore('calling', () => {
     holdCall,
     resumeCall,
     cleanup,
+    teardown,
     isTransferring,
     initiateTransfer,
     // Outgoing calls
@@ -582,3 +602,22 @@ export const useCallingStore = defineStore('calling', () => {
     handleCallEvent
   }
 })
+
+const ICE_CACHE_DEFAULT_MS = 10 * 60 * 1000
+const ICE_CACHE_MARGIN_MS = 60 * 1000
+
+/**
+ * When cached ICE servers stop being usable. Time-limited TURN credentials
+ * (the TURN REST convention) carry their expiry as a Unix timestamp before the
+ * first ':' of the username; anything else is re-fetched after ten minutes.
+ */
+export function iceServersExpiry(servers: RTCIceServer[], now = Date.now()): number {
+  let until = now + ICE_CACHE_DEFAULT_MS
+  for (const server of servers) {
+    const match = /^(\d{9,}):/.exec(server.username ?? '')
+    if (match) {
+      until = Math.min(until, Number(match[1]) * 1000 - ICE_CACHE_MARGIN_MS)
+    }
+  }
+  return until
+}

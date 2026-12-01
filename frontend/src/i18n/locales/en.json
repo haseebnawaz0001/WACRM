@@ -462,6 +462,7 @@
     "mediaSent": "Media sent successfully",
     "mediaFailed": "Failed to send media",
     "mediaFailedDesc": "Please try again",
+    "mediaTooLarge": "That file is too large to send. Choose a smaller file.",
     "internalNotes": "Notes",
     "addNote": "Add Note",
     "writeNote": "Write a note",
@@ -561,6 +562,7 @@
     "created": "Created",
     "selectTags": "Select tags...",
     "tagsSelected": "tags selected",
+    "noTags": "No tags",
     "searchTags": "Search tags...",
     "noTagsFound": "No tags found",
     "whatsappAccount": "WhatsApp Account",
@@ -887,7 +889,8 @@
     "createDesc": "Create a new organization to manage a separate workspace.",
     "namePlaceholder": "Organization name",
     "created": "Organization created",
-    "createFailed": "Failed to create organization"
+    "createFailed": "Failed to create organization",
+    "switchFailed": "Couldn't switch organization. Try again."
   },
   "tags": {
     "title": "Tags",
@@ -4187,5 +4190,9 @@
     "compact": "Compact",
     "reset": "Reset to defaults",
     "resizeColumn": "Resize the {column} column"
+  },
+  "contactPicker": {
+    "placeholder": "Search by name or number",
+    "noMatches": "No contacts match"
   }
 }

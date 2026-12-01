@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { webhooksService, type Webhook, type WebhookEvent } from '@/services/api'
 import { useOrganizationsStore } from '@/stores/organizations'
@@ -14,19 +14,16 @@ import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Webhook as WebhookIcon, Play } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
-import { useDebounceFn } from '@vueuse/core'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
 const organizationsStore = useOrganizationsStore()
 const authStore = useAuthStore()
 
-const webhooks = ref<Webhook[]>([])
 const availableEvents = ref<WebhookEvent[]>([])
-const isLoading = ref(false)
 const isDeleting = ref(false)
 const isTesting = ref<string | null>(null)
-const error = ref(false)
 
 const canWrite = computed(() => authStore.hasPermission('webhooks', 'write'))
 const canDelete = computed(() => authStore.hasPermission('webhooks', 'delete'))
@@ -38,9 +35,38 @@ const isDisableDialogOpen = ref(false)
 const webhookToToggle = ref<Webhook | null>(null)
 const isToggling = ref(false)
 
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 20
+// Search, page and sort live in the URL; each load supersedes the one before
+// it (review FED-01, FE-03). Sorting is client-side, so it doesn't reload.
+const {
+  search: searchQuery,
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  items: webhooks,
+  total: totalItems,
+  isLoading,
+  error,
+  reload: fetchWebhooks
+} = useListViewState<never, Webhook>({
+  pageSize: 20,
+  defaultSortKey: 'name',
+  defaultSortDir: 'asc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  fetch: async (q) => {
+    const response = await webhooksService.list({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: Webhook[] = data.webhooks || []
+    availableEvents.value = data.available_events || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (e) => toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.webhooks') })))
+})
 
 const columns = computed<Column<Webhook>[]>(() => [
   { key: 'name', label: t('webhooks.name'), sortable: true },
@@ -51,39 +77,6 @@ const columns = computed<Column<Webhook>[]>(() => [
   { key: 'actions', label: t('common.actions'), align: 'right' },
 ])
 
-const sortKey = ref('name')
-const sortDirection = ref<'asc' | 'desc'>('asc')
-
-const searchQuery = ref('')
-
-async function fetchWebhooks() {
-  isLoading.value = true
-  error.value = false
-  try {
-    const response = await webhooksService.list({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    webhooks.value = data.webhooks || []
-    availableEvents.value = data.available_events || []
-    totalItems.value = data.total ?? webhooks.value.length
-  } catch (e) { error.value = true; toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.webhooks') }))) }
-  finally { isLoading.value = false }
-}
-
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchWebhooks()
-}, 300)
-
-watch(searchQuery, () => debouncedSearch())
-
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchWebhooks()
-}
 
 function handleToggleWebhook(webhook: Webhook) {
   if (webhook.is_active) {
@@ -127,8 +120,7 @@ async function deleteWebhook() {
 
 function getEventLabel(eventValue: string): string { return availableEvents.value.find(e => e.value === eventValue)?.label || eventValue }
 
-watch(() => organizationsStore.selectedOrgId, () => fetchWebhooks())
-onMounted(() => fetchWebhooks())
+watch(() => organizationsStore.selectedOrgId, () => void fetchWebhooks())
 </script>
 
 <template>

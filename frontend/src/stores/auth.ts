@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { api } from '@/services/api'
 import { setDisplayPreferences } from '@/lib/utils'
+import { resetAllStores } from '@/stores/reset'
 
 export interface UserSettings {
   email_notifications?: boolean
@@ -104,6 +105,11 @@ export const useAuthStore = defineStore('auth', () => {
     // Org override is per-session: leaving it behind makes the next user on this
     // browser send X-Organization-ID for an org they may not belong to.
     localStorage.removeItem('selected_organization_id')
+
+    // Forget everything the previous user loaded (contacts, messages,
+    // transfers, badges...), so the next person to log in on this tab never
+    // sees it while their own data loads (review FE-09).
+    resetAllStores()
   }
 
   /**

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { customActionsService, type CustomAction } from '@/services/api'
 import { Button } from '@/components/ui/button'
@@ -18,15 +18,12 @@ import { toast } from 'vue-sonner'
 import { Plus, Trash2, Pencil, Zap, Loader2, Globe, Webhook, Code, Ticket, User, BarChart, Link, Phone, Mail, FileText, ExternalLink } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
-import { useDebounceFn } from '@vueuse/core'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
-const actions = ref<CustomAction[]>([])
-const isLoading = ref(false)
 const isSaving = ref(false)
 const isDeleting = ref(false)
-const error = ref(false)
 
 const isDialogOpen = ref(false)
 const isEditing = ref(false)
@@ -53,10 +50,37 @@ const iconOptions = [
   { value: 'zap', label: 'Zap', icon: Zap }, { value: 'globe', label: 'Globe', icon: Globe }, { value: 'code', label: 'Code', icon: Code }
 ]
 
-// Pagination state
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 20
+// Search, page and sort live in the URL; each load supersedes the one before
+// it (review FED-01, FE-03). Sorting is client-side, so it doesn't reload.
+const {
+  search: searchQuery,
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  items: actions,
+  total: totalItems,
+  isLoading,
+  error,
+  reload: fetchActions
+} = useListViewState<never, CustomAction>({
+  pageSize: 20,
+  defaultSortKey: 'name',
+  defaultSortDir: 'asc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  fetch: async (q) => {
+    const response = await customActionsService.list({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: CustomAction[] = data.custom_actions || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (e) => toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.customActions') })))
+})
 
 const columns = computed<Column<CustomAction>[]>(() => [
   { key: 'icon', label: '', width: 'w-[40px]' },
@@ -68,42 +92,7 @@ const columns = computed<Column<CustomAction>[]>(() => [
   { key: 'actions', label: t('common.actions'), align: 'right' },
 ])
 
-// Sorting state
-const sortKey = ref('name')
-const sortDirection = ref<'asc' | 'desc'>('asc')
-
-const searchQuery = ref('')
-
 const getIconComponent = (iconName: string) => iconOptions.find(i => i.value === iconName)?.icon || Zap
-
-async function fetchActions() {
-  isLoading.value = true
-  error.value = false
-  try {
-    const response = await customActionsService.list({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    actions.value = data.custom_actions || []
-    totalItems.value = data.total ?? actions.value.length
-  } catch (e) { error.value = true; toast.error(getErrorMessage(e, t('common.failedLoad', { resource: t('resources.customActions') }))) }
-  finally { isLoading.value = false }
-}
-
-// Debounced search
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchActions()
-}, 300)
-
-watch(searchQuery, () => debouncedSearch())
-
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchActions()
-}
 
 function openCreateDialog() {
   isEditing.value = false
@@ -184,7 +173,6 @@ function getActionTypeBadge(type: string) { return { webhook: { label: 'Webhook'
 
 const defaultBodyTemplate = `{\n  "subject": "WhatsApp: {{contact.name}}",\n  "phone": "{{contact.phone_number}}",\n  "description": "Contact from WhatsApp",\n  "user": "{{user.name}}"\n}`
 
-onMounted(() => fetchActions())
 </script>
 
 <template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -13,6 +13,8 @@ import { User, Eye, EyeOff, Loader2, Bell } from 'lucide-vue-next'
 import { usersService } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { PageHeader } from '@/components/shared'
+import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { getErrorMessage } from '@/lib/api-utils'
 
 const { t } = useI18n()
@@ -57,6 +59,15 @@ type NotificationPrefs = Record<string, { in_app: boolean; sound: boolean }>
 const prefs = ref<NotificationPrefs>({})
 const isSavingPrefs = ref(false)
 
+// Unsaved changes: preferences that differ from the last load or save, or a
+// half-typed password change. Leaving the page or closing the tab asks first.
+const savedPrefs = ref('')
+const hasChanges = computed(() =>
+  (savedPrefs.value !== '' && JSON.stringify(prefs.value) !== savedPrefs.value) ||
+  Object.values(passwordForm.value).some(v => v !== '')
+)
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasChanges)
+
 function loadPrefs() {
   const stored = (authStore.user?.settings?.notifications ?? {}) as NotificationPrefs
   const next: NotificationPrefs = {}
@@ -67,6 +78,7 @@ function loadPrefs() {
     }
   }
   prefs.value = next
+  savedPrefs.value = JSON.stringify(next)
 }
 
 async function savePrefs() {
@@ -83,8 +95,10 @@ async function savePrefs() {
       notifications: prefs.value
     })
     if (authStore.user) {
-      authStore.user.settings = { ...settings, notifications: prefs.value }
+      // A copy, so further edits here are not mistaken for saved settings.
+      authStore.user.settings = { ...settings, notifications: JSON.parse(JSON.stringify(prefs.value)) }
     }
+    savedPrefs.value = JSON.stringify(prefs.value)
     toast.success(t('profile.notificationsSaved'))
   } catch (error: any) {
     toast.error(getErrorMessage(error, t('profile.notificationsSaveFailed')))
@@ -289,5 +303,6 @@ async function changePassword() {
         </Card>
       </div>
     </ScrollArea>
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>

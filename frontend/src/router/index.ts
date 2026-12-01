@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationGeneric } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { firstAccessiblePath } from '@/components/layout/navigation'
 
 // Permission-based route meta type
 declare module 'vue-router' {
@@ -459,78 +460,12 @@ const router = createRouter({
   ]
 })
 
-// Navigation items with permissions in priority order (matches AppLayout.vue)
-// Used to find the first accessible route for a user
-const navigationOrder = [
-  { path: '/', permission: 'analytics' },
-  { path: '/home' },
-  { path: '/chat', permission: 'chat' },
-  { path: '/chatbot', permission: 'settings.chatbot', childPaths: [
-    { path: '/chatbot', permission: 'settings.chatbot' },
-    { path: '/chatbot/keywords', permission: 'chatbot.keywords' },
-    { path: '/chatbot/flows', permission: 'flows.chatbot' },
-    { path: '/chatbot/ai', permission: 'chatbot.ai' }
-  ]},
-  { path: '/chatbot/transfers/sla', permission: 'transfers' },
-  { path: '/analytics/agents', permission: 'analytics.agents' },
-  { path: '/analytics/meta-insights', permission: 'analytics' },
-  { path: '/templates', permission: 'templates' },
-  { path: '/flows', permission: 'flows.whatsapp' },
-  { path: '/campaigns', permission: 'campaigns' },
-  { path: '/calling/logs', permission: 'call_logs', childPaths: [
-    { path: '/calling/logs', permission: 'call_logs' },
-    { path: '/calling/ivr-flows', permission: 'ivr_flows' },
-    { path: '/calling/transfers', permission: 'call_transfers' }
-  ]},
-  { path: '/contacts', permission: 'contacts' },
-  { path: '/pipeline', permission: 'deals' },
-  { path: '/inbox', permission: 'chat' },
-  { path: '/tasks', permission: 'tasks' },
-  { path: '/segments', permission: 'segments' },
-  { path: '/automations', permission: 'automations' },
-  { path: '/analytics/crm', permission: 'reports' },
-  { path: '/settings', permission: 'settings.general', childPaths: [
-    { path: '/settings', permission: 'settings.general' },
-    { path: '/settings/chatbot', permission: 'settings.chatbot' },
-    { path: '/settings/accounts', permission: 'accounts' },
-    { path: '/settings/canned-responses', permission: 'canned_responses' },
-    { path: '/settings/pipelines', permission: 'pipelines' },
-    { path: '/settings/contact-fields', permission: 'contact_fields' },
-  { path: '/settings/task-types', permission: 'tasks' },
-    { path: '/settings/tags', permission: 'tags' },
-    { path: '/settings/teams', permission: 'teams' },
-    { path: '/settings/users', permission: 'users' },
-    { path: '/settings/roles', permission: 'roles' },
-    { path: '/settings/api-keys', permission: 'api_keys' },
-    { path: '/settings/webhooks', permission: 'webhooks' },
-    { path: '/settings/custom-actions', permission: 'custom_actions' },
-    { path: '/settings/sso', permission: 'settings.sso' }
-  ]}
-]
-
-// Find the first accessible route for the user
+// Find the first accessible route for the user, in sidebar order.
 function getFirstAccessibleRoute(authStore: ReturnType<typeof useAuthStore>): string {
-  for (const item of navigationOrder) {
-    // An item with no permission is open to everyone — Home, which exists
-    // precisely so an agent lands somewhere they can use (plan 04).
-    if (!item.permission) {
-      return item.path
-    }
-    // Check if user has permission for this item
-    if (authStore.hasPermission(item.permission, 'read')) {
-      return item.path
-    }
-    // Check child paths if available
-    if (item.childPaths) {
-      for (const child of item.childPaths) {
-        if (authStore.hasPermission(child.permission, 'read')) {
-          return child.path
-        }
-      }
-    }
-  }
-  // Fallback to profile (always accessible)
-  return '/profile'
+  return firstAccessiblePath(
+    permission => authStore.hasPermission(permission, 'read'),
+    module => authStore.moduleEnabled(module)
+  )
 }
 
 // Navigation guard

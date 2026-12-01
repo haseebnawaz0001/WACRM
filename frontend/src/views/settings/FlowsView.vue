@@ -16,7 +16,7 @@ import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Workflow, Play, ExternalLink, Loader2, Archive, RefreshCw, Upload, Copy } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -53,10 +53,7 @@ function statusLabel(value?: string) {
   return translated === key ? value : translated
 }
 
-const flows = ref<WhatsAppFlow[]>([])
 const accounts = ref<Account[]>([])
-const isLoading = ref(true)
-const fetchError = ref(false)
 const selectedAccount = ref<string>(localStorage.getItem('flows_selected_account') || 'all')
 
 const showCreateDialog = ref(false)
@@ -80,8 +77,25 @@ const editFormData = ref({ name: '', category: '', json_version: '6.0' })
 const flowBuilderData = ref<{ screens: any[] }>({ screens: [] })
 const editFlowBuilderData = ref<{ screens: any[] }>({ screens: [] })
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchFlows(),
+// The account filter is remembered per browser rather than kept in the URL,
+// and the account list must load first, so the first load is started by hand.
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: flows, isLoading, error: fetchError, reload: fetchFlows,
+} = useListViewState<unknown, WhatsAppFlow>({
+  pageSize: 20,
+  immediate: false,
+  fetch: async (q) => {
+    const response = await flowsService.list({
+      account: selectedAccount.value !== 'all' ? selectedAccount.value : undefined,
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: WhatsAppFlow[] = data.flows || []
+    return { items, total: data.total ?? items.length }
+  },
 })
 
 const columns = computed<Column<WhatsAppFlow>[]>(() => [
@@ -110,25 +124,8 @@ async function fetchAccounts() {
 function onAccountChange(value: string | number | bigint | Record<string, any> | null) {
   if (typeof value !== 'string') return
   localStorage.setItem('flows_selected_account', value)
-  currentPage.value = 1
-  fetchFlows()
-}
-
-async function fetchFlows() {
-  isLoading.value = true
-  fetchError.value = false
-  try {
-    const response = await flowsService.list({
-      account: selectedAccount.value !== 'all' ? selectedAccount.value : undefined,
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    flows.value = data.flows || []
-    totalItems.value = data.total ?? flows.value.length
-  } catch { flows.value = []; fetchError.value = true }
-  finally { isLoading.value = false }
+  if (currentPage.value !== 1) handlePageChange(1)
+  else fetchFlows()
 }
 
 function openCreateDialog() {

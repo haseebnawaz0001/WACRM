@@ -17,11 +17,10 @@ import { useRolesStore } from '@/stores/roles'
 import { useOrganizationsStore } from '@/stores/organizations'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, UserMinus, User as UserIcon, Shield, ShieldCheck, UserCog, Users, Link, UserPlus, Loader2 } from 'lucide-vue-next'
-import { useCrudState } from '@/composables/useCrudState'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
 import { ROLE_BADGE_VARIANTS } from '@/lib/constants'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -41,14 +40,16 @@ interface UserFormData {
 
 const defaultFormData: UserFormData = { email: '', password: '', full_name: '', role_id: '', is_active: true, is_super_admin: false }
 
-const {
-  isLoading, isSubmitting, isDialogOpen, deleteDialogOpen, itemToDelete: userToDelete,
-  formData, openCreateDialog: baseOpenCreateDialog, openDeleteDialog, closeDialog, closeDeleteDialog,
-} = useCrudState<User, UserFormData>(defaultFormData)
+const isSubmitting = ref(false)
+const isDialogOpen = ref(false)
+const deleteDialogOpen = ref(false)
+const userToDelete = ref<User | null>(null)
+const formData = ref<UserFormData>({ ...defaultFormData })
+function openDeleteDialog(user: User) { userToDelete.value = user; deleteDialogOpen.value = true }
+function closeDialog() { isDialogOpen.value = false; formData.value = { ...defaultFormData } }
+function closeDeleteDialog() { deleteDialogOpen.value = false; userToDelete.value = null }
 
-const users = ref<User[]>([])
 const isDeleting = ref(false)
-const error = ref(false)
 const onlineCount = ref(0)
 
 // Filters. Radix's <SelectItem> can't take value="", so use a sentinel for
@@ -57,14 +58,29 @@ const ALL_ROLES = '__all'
 const roleFilter = ref<string>(ALL_ROLES)
 const onlineOnly = ref(false)
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchUsers(),
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: users, isLoading, error, reload: fetchUsers,
+} = useListViewState<unknown, User>({
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await usersStore.fetchUsers({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit,
+      role_id: roleFilter.value === ALL_ROLES ? undefined : roleFilter.value,
+      online_only: onlineOnly.value || undefined,
+    })
+    onlineCount.value = response.online_count
+    return { items: response.users, total: response.total }
+  },
+  onError: () => toast.error(t('common.failedLoad', { resource: t('resources.users') })),
 })
 
 // Re-fetch (and reset to page 1) whenever a filter changes.
 watch([roleFilter, onlineOnly], () => {
-  currentPage.value = 1
-  fetchUsers()
+  if (currentPage.value !== 1) handlePageChange(1)
+  else fetchUsers()
 })
 
 const columns = computed<Column<User>[]>(() => [
@@ -84,30 +100,10 @@ const currentUserId = computed(() => authStore.user?.id)
 const isSuperAdmin = computed(() => authStore.user?.is_super_admin || false)
 const getDefaultRoleId = () => rolesStore.roles.find(r => r.name === 'agent' && r.is_system)?.id || ''
 
-function openCreateDialog() { formData.value.role_id = getDefaultRoleId(); baseOpenCreateDialog() }
+function openCreateDialog() { formData.value = { ...defaultFormData, role_id: getDefaultRoleId() }; isDialogOpen.value = true }
 
 watch(() => organizationsStore.selectedOrgId, () => { fetchUsers(); rolesStore.fetchRoles() })
-onMounted(() => { fetchUsers(); rolesStore.fetchRoles() })
-
-async function fetchUsers() {
-  isLoading.value = true
-  error.value = false
-  try {
-    const response = await usersStore.fetchUsers({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize,
-      role_id: roleFilter.value === ALL_ROLES ? undefined : roleFilter.value,
-      online_only: onlineOnly.value || undefined,
-    })
-    users.value = response.users
-    totalItems.value = response.total
-    onlineCount.value = response.online_count
-  } catch {
-    toast.error(t('common.failedLoad', { resource: t('resources.users') }))
-    error.value = true
-  } finally { isLoading.value = false }
-}
+onMounted(() => { rolesStore.fetchRoles() })
 
 async function createUser() {
   if (!formData.value.email.trim() || !formData.value.full_name.trim()) { toast.error(t('users.fillEmailName')); return }

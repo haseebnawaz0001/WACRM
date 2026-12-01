@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -16,7 +16,7 @@ import { Plus, Pencil, Trash2, Users, RotateCcw, Scale, Hand } from 'lucide-vue-
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
 import { ASSIGNMENT_STRATEGIES, getLabelFromValue } from '@/lib/constants'
-import { useDebounceFn } from '@vueuse/core'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -24,34 +24,44 @@ const teamsStore = useTeamsStore()
 const authStore = useAuthStore()
 const organizationsStore = useOrganizationsStore()
 
-const teams = ref<Team[]>([])
-const searchQuery = ref('')
-const isLoading = ref(true)
-const fetchError = ref(false)
-
-// Pagination
-const currentPage = ref(1)
-const totalItems = ref(0)
-const pageSize = 20
+// Search, page and sort live in the URL; each load supersedes the one before
+// it (review FED-01, FE-03). Sorting is client-side, so it doesn't reload.
+const {
+  search: searchQuery,
+  page: currentPage,
+  setPage: handlePageChange,
+  sortKey,
+  sortDir: sortDirection,
+  pageSize,
+  items: teams,
+  total: totalItems,
+  isLoading,
+  error: fetchError,
+  reload: fetchTeams
+} = useListViewState<never, Team>({
+  pageSize: 20,
+  defaultSortKey: 'name',
+  defaultSortDir: 'asc',
+  reloadOn: ['view', 'search', 'page', 'filter'],
+  fetch: async (q) => {
+    const response = await teamsStore.fetchTeams({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    return { items: response.teams, total: response.total }
+  },
+  onError: () => toast.error(t('common.failedLoad', { resource: t('resources.teams') }))
+})
 
 // Delete
 const deleteDialogOpen = ref(false)
 const teamToDelete = ref<Team | null>(null)
 const isDeletingTeam = ref(false)
 
-// Sorting
-const sortKey = ref('name')
-const sortDirection = ref<'asc' | 'desc'>('asc')
 
 const canWriteTeams = computed(() => authStore.hasPermission('teams', 'write'))
 const canDeleteTeams = computed(() => authStore.hasPermission('teams', 'delete'))
-const debouncedSearch = useDebounceFn(() => {
-  currentPage.value = 1
-  fetchTeams()
-}, 300)
-
-watch(searchQuery, () => debouncedSearch())
-
 const columns = computed<Column<Team>[]>(() => [
   { key: 'team', label: t('teams.team'), sortable: true, sortKey: 'name' },
   { key: 'strategy', label: t('teams.strategy'), sortable: true, sortKey: 'assignment_strategy' },
@@ -64,37 +74,12 @@ const columns = computed<Column<Team>[]>(() => [
 function getStrategyLabel(strategy: string): string { return getLabelFromValue(ASSIGNMENT_STRATEGIES, strategy) }
 function getStrategyIcon(strategy: string) { return { round_robin: RotateCcw, load_balanced: Scale, manual: Hand }[strategy] || RotateCcw }
 
-function handlePageChange(page: number) {
-  currentPage.value = page
-  fetchTeams()
-}
-
 function openDeleteDialog(team: Team) {
   teamToDelete.value = team
   deleteDialogOpen.value = true
 }
 
-watch(() => organizationsStore.selectedOrgId, () => fetchTeams())
-onMounted(() => fetchTeams())
-
-async function fetchTeams() {
-  isLoading.value = true
-  fetchError.value = false
-  try {
-    const response = await teamsStore.fetchTeams({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    teams.value = response.teams
-    totalItems.value = response.total
-  } catch {
-    fetchError.value = true
-    toast.error(t('common.failedLoad', { resource: t('resources.teams') }))
-  } finally {
-    isLoading.value = false
-  }
-}
+watch(() => organizationsStore.selectedOrgId, () => void fetchTeams())
 
 async function confirmDelete() {
   if (!teamToDelete.value) return

@@ -7,10 +7,9 @@ import { useAuthStore } from '@/stores/auth'
 import { useUsersStore } from '@/stores/users'
 import { useTransfersStore } from '@/stores/transfers'
 import { wsService } from '@/services/websocket'
-import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, timelineService, tasksService, inboxService, contactFieldsService, dealsService, getRequestHeaders, type CustomAction, type ActionResult, type CannedResponse, type TimelineItem, type ContactField, type InboxRow, type InboxCounts } from '@/services/api'
+import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, timelineService, tasksService, inboxService, contactFieldsService, dealsService, type CustomAction, type ActionResult, type CannedResponse, type TimelineItem, type ContactField, type InboxRow, type InboxCounts } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
 import { TagBadge } from '@/components/ui/tag-badge'
-import { getTagColorClass } from '@/lib/constants'
 import { getErrorMessage, unwrapResponse } from '@/lib/api-utils'
 import { compressImage } from '@/lib/imageCompression'
 import { Button } from '@/components/ui/button'
@@ -99,7 +98,7 @@ import ConversationNotes from '@/components/chat/ConversationNotes.vue'
 import CallButton from '@/components/calling/CallButton.vue'
 import { useNotesStore } from '@/stores/notes'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
-import { CreateContactDialog } from '@/components/shared'
+import { CreateContactDialog, TagPicker } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
 import { Info, Activity, Bot, Users, MessageSquare } from 'lucide-vue-next'
 import {
@@ -482,7 +481,6 @@ const customActions = ref<CustomAction[]>([])
 const executingActionId = ref<string | null>(null)
 
 // Tags filter state
-const isTagFilterOpen = ref(false)
 
 // Message actions (plan 10, 4.1).
 //
@@ -923,23 +921,9 @@ const activeTransfer = computed(() => {
 
 const activeTransferId = computed(() => activeTransfer.value?.id || null)
 
-// Check if current user can assign contacts (admin or manager only)
-const canAssignContacts = computed(() => {
-  // Try store first, then fallback to localStorage
-  let role = authStore.userRole
-  if (!role || role === 'agent') {
-    try {
-      const storedUser = localStorage.getItem('user')
-      if (storedUser) {
-        const user = JSON.parse(storedUser)
-        role = user.role?.name || user.role // Support both old and new format
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return role === 'admin' || role === 'manager'
-})
+// Whoever holds the assign permission can assign, whatever their role is
+// called (review FE-08). Same check as AssignmentControl.
+const canAssignContacts = computed(() => authStore.hasPermission('chat.assign', 'write'))
 
 // Get list of users for assignment
 const assignableUsers = computed(() => {
@@ -976,20 +960,15 @@ async function fetchCustomActions() {
   }
 }
 
-function toggleTagFilter(tagName: string) {
-  const index = contactsStore.selectedTags.indexOf(tagName)
-  if (index === -1) {
-    contactsStore.selectedTags.push(tagName)
-  } else {
-    contactsStore.selectedTags.splice(index, 1)
-  }
+function setTagFilter(tags: string[]) {
+  contactsStore.selectedTags = tags
   // Refetch contacts with new filter
   contactsStore.fetchContacts()
 }
 
-function clearTagFilter() {
-  contactsStore.selectedTags = []
-  contactsStore.fetchContacts()
+function toggleTagFilter(tagName: string) {
+  const tags = contactsStore.selectedTags
+  setTagFilter(tags.includes(tagName) ? tags.filter(n => n !== tagName) : [...tags, tagName])
 }
 
 async function executeCustomAction(action: CustomAction) {
@@ -1162,9 +1141,9 @@ function watchContactTopic(id: string) {
   const refresh = (payload: any) => {
     if (payload?.contact_id === id) void contactsStore.refreshContactRow(id)
   }
-  for (const event of ['contact_updated', 'custom_fields_updated']) {
-    stops.push(wsService.subscribe(event, refresh))
-  }
+  // contact_updated is already handled once, app-wide, in the WebSocket
+  // service; subscribing here too fetched the row twice (review FE-05).
+  stops.push(wsService.subscribe('custom_fields_updated', refresh))
 
   // A pill describes something that just happened, so the thread has to hear
   // about it. Without this the activity only appears on the next reload, by
@@ -1240,12 +1219,19 @@ watch(contactId, async (newId) => {
   }
 })
 
+// Each selection gets a number; work for an older selection stops at its next
+// await, so clicking A then B can never end with A on screen (review FE-01).
+let selectionSeq = 0
+
 async function selectContact(id: string) {
+  const seq = ++selectionSeq
+  const stale = () => seq !== selectionSeq
   // Direct deep links to /chat/:id may target a contact that isn't in the
   // currently-loaded (paginated) list — fall back to fetching it directly.
   let contact = contactsStore.contacts.find(c => c.id === id)
   if (!contact) {
     contact = await contactsStore.fetchContact(id)
+    if (stale()) return
   }
   if (contact) {
     // Reset unread pill — fetchMessages will mark everything read on the server
@@ -1268,6 +1254,7 @@ async function selectContact(id: string) {
     // on the newest messages, which on a long history is nowhere near it.
     const anchorId = typeof route.query.around === 'string' ? route.query.around : undefined
     await contactsStore.fetchMessages(id, anchorId ? { around: anchorId } : undefined)
+    if (stale()) return
     if (anchorId) {
       // After the list has painted, or there is nothing to scroll to yet.
       await nextTick()
@@ -2426,23 +2413,11 @@ async function sendMediaMessage() {
       formData.append('whatsapp_account', selectedAccount.value)
     }
 
-    const basePath = ((window as any).__BASE_PATH__ ?? '').replace(/\/$/, '')
-    const response = await fetch(`${basePath}/api/messages/media`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: getRequestHeaders({ csrf: true }),
-      body: formData
-    })
-
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.message || 'Failed to send media')
-    }
-
-    const result = await response.json()
+    const response = await messagesService.sendMedia(formData)
+    const result = response.data as any
 
     // Add the message to the store (addMessage has duplicate checking for WebSocket)
-    if (result.data) {
+    if (result?.data) {
       contactsStore.addMessage(result.data)
       scrollToBottom()
     }
@@ -2450,9 +2425,12 @@ async function sendMediaMessage() {
     toast.success(t('chat.mediaSent'))
     closeMediaDialog()
   } catch (error: any) {
-    toast.error(t('chat.mediaFailed'), {
-      description: error.message || t('chat.mediaFailedDesc')
-    })
+    // A proxy's 413 page is HTML, not JSON, so say what it means rather than
+    // whatever parsing it produced.
+    const description = error?.response?.status === 413
+      ? t('chat.mediaTooLarge')
+      : getErrorMessage(error, t('chat.mediaFailedDesc'))
+    toast.error(t('chat.mediaFailed'), { description })
   } finally {
     isUploadingMedia.value = false
   }
@@ -2496,62 +2474,31 @@ async function sendMediaMessage() {
             <TooltipContent>{{ $t('chat.addContact') }}</TooltipContent>
           </Tooltip>
           <!-- Tag Filter -->
-          <Popover v-model:open="isTagFilterOpen">
-            <PopoverTrigger as-child>
+          <TagPicker
+            :model-value="contactsStore.selectedTags"
+            :show-chips="false"
+            align="end"
+            @update:model-value="setTagFilter"
+          >
+            <template #trigger="{ count }">
               <Button
                 variant="ghost"
                 size="icon"
                 class="h-8 w-8 shrink-0 relative"
                 :aria-label="$t('chat.filterByTags')"
                 :class="{
-                  'text-emerald-400 bg-emerald-500/10 light:text-emerald-700 light:bg-emerald-50': contactsStore.selectedTags.length > 0,
+                  'text-emerald-400 bg-emerald-500/10 light:text-emerald-700 light:bg-emerald-50': count > 0,
                   'text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100':
-                    contactsStore.selectedTags.length === 0
+                    count === 0
                 }"
               >
                 <Filter class="h-4 w-4" />
-                <span v-if="contactsStore.selectedTags.length > 0" class="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
-                  {{ contactsStore.selectedTags.length }}
+                <span v-if="count > 0" class="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[10px] text-white flex items-center justify-center">
+                  {{ count }}
                 </span>
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" class="w-56 p-2">
-              <div class="space-y-2">
-                <div class="flex items-center justify-between px-1">
-                  <span class="text-sm font-medium">{{ $t('chat.filterByTags') }}</span>
-                  <Button
-                    v-if="contactsStore.selectedTags.length > 0"
-                    variant="ghost"
-                    size="sm"
-                    class="h-6 px-2 text-xs"
-                    @click="clearTagFilter"
-                  >
-                    {{ $t('common.clear') }}
-                  </Button>
-                </div>
-                <Separator />
-                <div v-if="tagsStore.tags.length === 0" class="py-2 text-center text-sm text-muted-foreground">
-                  {{ $t('chat.noTagsAvailable') }}
-                </div>
-                <div v-else class="space-y-1 max-h-48 overflow-y-auto">
-                  <button
-                    v-for="tag in tagsStore.tags"
-                    :key="tag.name"
-                    class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm hover:bg-white/[0.08] light:hover:bg-gray-100 transition-colors"
-                    :class="contactsStore.selectedTags.includes(tag.name) && 'bg-white/[0.08] light:bg-gray-100'"
-                    @click="toggleTagFilter(tag.name)"
-                  >
-                    <span :class="['w-2 h-2 rounded-full shrink-0', getTagColorClass(tag.color).split(' ')[0]]" />
-                    <span class="flex-1 text-left truncate">{{ tag.name }}</span>
-                    <Check
-                      v-if="contactsStore.selectedTags.includes(tag.name)"
-                      class="h-4 w-4 text-emerald-400 shrink-0"
-                    />
-                  </button>
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
+            </template>
+          </TagPicker>
         </div>
         <!-- Active tag filters -->
         <div v-if="contactsStore.selectedTags.length > 0" class="flex flex-wrap gap-1 px-3 pb-2.5 -mt-2">

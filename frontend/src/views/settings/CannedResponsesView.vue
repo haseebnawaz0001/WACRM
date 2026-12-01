@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -10,24 +10,49 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PageHeader, SearchInput, DeleteConfirmDialog, DataTable, IconButton, ErrorState, type Column } from '@/components/shared'
 import { cannedResponsesService, type CannedResponse } from '@/services/api'
-import { useCrudState } from '@/composables/useCrudState'
 import { toast } from 'vue-sonner'
 import { Plus, MessageSquareText, Pencil, Trash2, Copy } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { CANNED_RESPONSE_CATEGORIES, getLabelFromValue } from '@/lib/constants'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 const router = useRouter()
 
-const cannedResponses = ref<CannedResponse[]>([])
-const isLoading = ref(false)
-const error = ref<string | null>(null)
+const deleteDialogOpen = ref(false)
+const responseToDelete = ref<CannedResponse | null>(null)
+
+function openDeleteDialog(response: CannedResponse) {
+  responseToDelete.value = response
+  deleteDialogOpen.value = true
+}
+
+function closeDeleteDialog() {
+  deleteDialogOpen.value = false
+  responseToDelete.value = null
+}
+
+// The category filter is the list's "view", so it lives in the URL with the
+// search and page.
 const {
-  deleteDialogOpen, itemToDelete: responseToDelete,
-  openDeleteDialog, closeDeleteDialog,
-} = useCrudState<CannedResponse, Record<string, never>>({})
-const selectedCategory = ref('all')
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  view: selectedCategory, items: cannedResponses, isLoading, error, reload: fetchItems,
+} = useListViewState<unknown, CannedResponse>({
+  defaultView: 'all',
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await cannedResponsesService.list({
+      search: q.search || undefined,
+      category: q.view !== 'all' ? q.view : undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: CannedResponse[] = data.canned_responses || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.cannedResponses') }))),
+})
 
 const columns = computed<Column<CannedResponse>[]>(() => [
   { key: 'name', label: t('cannedResponses.name'), sortable: true },
@@ -41,39 +66,9 @@ const columns = computed<Column<CannedResponse>[]>(() => [
 const sortKey = ref('name')
 const sortDirection = ref<'asc' | 'desc'>('asc')
 
-async function fetchItems() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await cannedResponsesService.list({
-      search: searchQuery.value || undefined,
-      category: selectedCategory.value !== 'all' ? selectedCategory.value : undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    cannedResponses.value = data.canned_responses || []
-    totalItems.value = data.total ?? cannedResponses.value.length
-  } catch (err) {
-    toast.error(getErrorMessage(err, t('common.failedLoad', { resource: t('resources.cannedResponses') })))
-    error.value = t('cannedResponses.errorLoadingResponses')
-  } finally {
-    isLoading.value = false
-  }
-}
-
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange, resetAndFetch } = useSearchPagination({
-  fetchFn: () => fetchItems(),
-})
-
-watch(selectedCategory, () => {
-  resetAndFetch()
-})
-
 function openCreate() { router.push('/settings/canned-responses/new') }
 function openEdit(response: CannedResponse) { router.push(`/settings/canned-responses/${response.id}`) }
 
-onMounted(() => fetchItems())
 
 const isDeleting = ref(false)
 
@@ -107,7 +102,7 @@ function getCategoryLabel(category: string): string { return getLabelFromValue(C
     <ErrorState
       v-if="error && !isLoading"
       :title="$t('common.loadErrorTitle')"
-      :description="error"
+      :description="$t('cannedResponses.errorLoadingResponses')"
       :retry-label="$t('common.retry')"
       class="flex-1"
       @retry="fetchItems"

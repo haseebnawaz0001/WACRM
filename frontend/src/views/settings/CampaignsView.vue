@@ -30,7 +30,7 @@ import {
   AlertCircle,
 } from 'lucide-vue-next'
 import { formatDate } from '@/lib/utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 import { useDateRange } from '@/composables/useDateRange'
 
 const { t } = useI18n()
@@ -56,9 +56,6 @@ interface Campaign {
   created_at: string
 }
 
-const campaigns = ref<Campaign[]>([])
-const isLoading = ref(true)
-
 const columns = computed<Column<Campaign>[]>(() => [
   { key: 'name', label: t('campaigns.campaign'), sortable: true },
   { key: 'template', label: t('campaigns.template', 'Template') },
@@ -70,12 +67,7 @@ const columns = computed<Column<Campaign>[]>(() => [
 
 const sortKey = ref('created_at')
 const sortDirection = ref<'asc' | 'desc'>('desc')
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange, resetAndFetch } = useSearchPagination({
-  fetchFn: () => fetchCampaigns(),
-})
-
 // Filter state
-const filterStatus = ref<string>('all')
 const {
   selectedRange,
   customDateRange,
@@ -84,6 +76,36 @@ const {
   formatDateRangeDisplay,
   applyCustomRange: applyCustomRangeBase,
 } = useDateRange()
+
+// The status filter is the list's "view", so it lives in the URL with the
+// search and page.
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  view: filterStatus, items: campaigns, isLoading, error: loadFailed, lastError, reload: fetchCampaigns,
+} = useListViewState<unknown, Campaign>({
+  defaultView: 'all',
+  pageSize: 20,
+  fetch: async (q) => {
+    const { from, to } = dateRange.value
+    const params: Record<string, string | number> = { from, to, page: q.page, limit: q.limit }
+    if (q.view && q.view !== 'all') params.status = q.view
+    if (q.search) params.search = q.search
+    const response = await campaignsService.list(params)
+    // API returns: { status: "success", data: { campaigns: [...], total: N } }
+    const data = response.data.data || response.data
+    const items: Campaign[] = data.campaigns || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => console.error('Failed to fetch campaigns:', err),
+})
+const error = computed(() => (loadFailed.value ? getErrorMessage(lastError.value, t('campaigns.fetchFailed')) : null))
+
+/** Back to page 1 and reload; the date range is not part of the URL state. */
+function resetAndFetch() {
+  if (currentPage.value !== 1) handlePageChange(1)
+  else fetchCampaigns()
+}
+
 
 const statusOptions = computed(() => [
   { value: 'all', label: t('campaigns.allStatuses') },
@@ -101,15 +123,10 @@ const deleteDialogOpen = ref(false)
 const campaignToDelete = ref<Campaign | null>(null)
 const isDeletingCampaign = ref(false)
 
-// Error state
-const error = ref<string | null>(null)
-
 // WebSocket subscription for real-time stats updates
 let unsubscribeCampaignStats: (() => void) | null = null
 
-onMounted(async () => {
-  await fetchCampaigns()
-
+onMounted(() => {
   // Subscribe to campaign stats updates
   unsubscribeCampaignStats = wsService.onCampaignStatsUpdate((payload) => {
     const campaign = campaigns.value.find(c => c.id === payload.campaign_id)
@@ -131,45 +148,13 @@ onUnmounted(() => {
   }
 })
 
-async function fetchCampaigns() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const { from, to } = dateRange.value
-    const params: Record<string, string | number> = {
-      from,
-      to,
-      page: currentPage.value,
-      limit: pageSize
-    }
-    if (filterStatus.value && filterStatus.value !== 'all') {
-      params.status = filterStatus.value
-    }
-    if (searchQuery.value) {
-      params.search = searchQuery.value
-    }
-    const response = await campaignsService.list(params)
-    // API returns: { status: "success", data: { campaigns: [...], total: N } }
-    const data = response.data.data || response.data
-    campaigns.value = data.campaigns || []
-    totalItems.value = data.total ?? campaigns.value.length
-  } catch (err: any) {
-    console.error('Failed to fetch campaigns:', err)
-    error.value = getErrorMessage(err, t('campaigns.fetchFailed'))
-    campaigns.value = []
-    totalItems.value = 0
-  } finally {
-    isLoading.value = false
-  }
-}
-
 function applyCustomRange() {
   applyCustomRangeBase()
   fetchCampaigns()
 }
 
 // Watch for filter changes
-watch([filterStatus, selectedRange], () => {
+watch(selectedRange, () => {
   if (selectedRange.value !== 'custom') {
     resetAndFetch()
   }

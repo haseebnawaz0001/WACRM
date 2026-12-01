@@ -15,7 +15,8 @@
  */
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { useMediaQuery } from '@vueuse/core'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
@@ -614,45 +615,23 @@ function onKeydown(event: KeyboardEvent) {
 
 // --- Leaving ---
 
-const showLeave = ref(false)
-let pendingLeave: (() => void) | null = null
-
-onBeforeRouteLeave(async (_to, _from, next) => {
-  clearTimeout(saveTimer)
-  if (!isLive.value && dirty.value && canWrite.value) {
-    // A draft is never lost: finish saving it on the way out.
-    await persist()
-    return next()
+// Live rules ask before unsaved edits are dropped; a draft is never lost,
+// because it is saved on the way out. Closing the tab asks either way.
+const { showLeaveDialog: showLeave, confirmLeave: leave, cancelLeave } = useUnsavedChangesGuard(dirty, {
+  beforeLeave: async () => {
+    clearTimeout(saveTimer)
+    if (isLive.value) return false
+    if (!canWrite.value) return true
+    return persist()
   }
-  if (isLive.value && dirty.value) {
-    showLeave.value = true
-    pendingLeave = () => next()
-    return next(false)
-  }
-  next()
 })
-
-function leave() {
-  showLeave.value = false
-  savedSnapshot.value = snapshot(draft)
-  pendingLeave?.()
-}
-
-function beforeUnload(event: BeforeUnloadEvent) {
-  if (dirty.value) {
-    event.preventDefault()
-    event.returnValue = ''
-  }
-}
 
 onMounted(() => {
   load()
   window.addEventListener('keydown', onKeydown)
-  window.addEventListener('beforeunload', beforeUnload)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('beforeunload', beforeUnload)
   clearTimeout(saveTimer)
   clearTimeout(historyTimer)
 })
@@ -939,6 +918,6 @@ const serverProblemFor = (id: string) => (dirty.value ? undefined : rule.value?.
       :confirm-label="t('common.delete')"
       @confirm="deleteRule"
     />
-    <UnsavedChangesDialog :open="showLeave" @stay="showLeave = false" @leave="leave" />
+    <UnsavedChangesDialog :open="showLeave" @stay="cancelLeave" @leave="leave" />
   </div>
 </template>

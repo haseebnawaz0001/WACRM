@@ -26,14 +26,13 @@ import {
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle
 } from '@/components/ui/dialog'
-import { PageHeader, ErrorState } from '@/components/shared'
+import { PageHeader, ErrorState, ContactPicker } from '@/components/shared'
 import {
-  tasksService, contactsService,
+  tasksService,
   type Task, type TaskType
 } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
-import { useDebounceFn } from '@vueuse/core'
 import { ListChecks, Plus, Check, X } from 'lucide-vue-next'
 
 const { t, locale } = useI18n()
@@ -104,23 +103,6 @@ async function cancel(task: Task) {
 // --- Creating ---
 
 const draft = ref({ title: '', type_key: '', contact_id: '', due_at: '', priority: 'normal' })
-const contactQuery = ref('')
-const contactResults = ref<Array<{ id: string; profile_name: string; phone_number: string }>>([])
-
-const searchContacts = useDebounceFn(async () => {
-  if (contactQuery.value.length < 2) {
-    contactResults.value = []
-    return
-  }
-  try {
-    const { data: envelope } = await contactsService.list({ search: contactQuery.value, limit: 10 })
-    const data = (envelope as any)?.data ?? envelope
-    contactResults.value = data.contacts || data || []
-  } catch {
-    contactResults.value = []
-  }
-}, 300)
-watch(contactQuery, searchContacts)
 
 async function create() {
   if (!draft.value.title || !draft.value.contact_id) return
@@ -131,7 +113,6 @@ async function create() {
     })
     showCreate.value = false
     draft.value = { title: '', type_key: '', contact_id: '', due_at: '', priority: 'normal' }
-    contactQuery.value = ''
     fetchTasks()
     toast.success(t('tasks.created'))
   } catch (error: any) {
@@ -282,18 +263,7 @@ onMounted(async () => {
 
             <div class="space-y-1.5">
               <Label>{{ t('tasks.contact') }}</Label>
-              <Input v-model="contactQuery" :placeholder="t('tasks.contactPlaceholder')" />
-              <ul v-if="contactResults.length" class="max-h-40 overflow-y-auto rounded-md border">
-                <li
-                  v-for="contact in contactResults"
-                  :key="contact.id"
-                  class="cursor-pointer px-3 py-1.5 text-sm hover:bg-accent"
-                  :class="draft.contact_id === contact.id ? 'bg-accent' : ''"
-                  @click="draft.contact_id = contact.id; contactQuery = contact.profile_name || contact.phone_number"
-                >
-                  {{ contact.profile_name || contact.phone_number }}
-                </li>
-              </ul>
+              <ContactPicker :model-value="draft.contact_id" @update:model-value="id => (draft.contact_id = id ?? '')" :placeholder="t('tasks.contactPlaceholder')" />
             </div>
 
             <div class="space-y-1.5">

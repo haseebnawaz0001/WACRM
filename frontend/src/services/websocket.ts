@@ -231,6 +231,10 @@ class WebSocketService {
       this.ws = null
     }
     this.isConnected = false
+    // disconnect() is the end of a session (logout): the next user must not
+    // inherit this one's topics or event handlers (review FE-14).
+    this.topics.clear()
+    this.listeners.clear()
   }
 
   private handleMessage(data: string) {
@@ -436,12 +440,12 @@ class WebSocketService {
     if (isViewingThisContact && currentContact && payload.direction === 'incoming' && !alreadyRead && userActive) {
       contactsService.markRead(currentContact.id)
         .catch(() => { /* non-critical, will resync on next chat-open */ })
-        .finally(() => store.refreshContactRow(payload.contact_id))
+        .finally(() => store.refreshContactRow(payload.contact_id, { moveToTop: true }))
     } else {
       // One row, not the whole list (plan 10, S10). fetchContacts() refetches
       // page 1 and replaces the array, so an agent who had scrolled the inbox
       // was thrown back to the top every time any message arrived.
-      store.refreshContactRow(payload.contact_id)
+      store.refreshContactRow(payload.contact_id, { moveToTop: true })
     }
   }
 
@@ -763,7 +767,7 @@ class WebSocketService {
    * the socket drops, and a view that subscribed once would then sit silent
    * with no way to know it had stopped receiving anything.
    */
-  private topics = new Set<string>()
+  private topics = new Map<string, number>()
 
   /**
    * Watch one or more topics — `contact:<id>`, `conversation:<id>`,
@@ -773,14 +777,44 @@ class WebSocketService {
    * without tracking what it asked for.
    */
   subscribeTopics(topics: string[]): () => void {
-    const added = topics.filter(t => t && !this.topics.has(t))
-    added.forEach(t => this.topics.add(t))
+    // Reference-counted (review FE-14): two components watching the same topic
+    // each hold a count, and the topic is only dropped when both let go.
+    const mine = [...new Set(topics.filter(Boolean))]
+    const added: string[] = []
+    for (const topic of mine) {
+      const count = this.topics.get(topic) ?? 0
+      this.topics.set(topic, count + 1)
+      if (count === 0) added.push(topic)
+    }
     if (added.length) {
       this.send({ type: WS_TYPE_SUBSCRIBE, payload: { topics: added } })
     }
-    return () => this.unsubscribeTopics(added)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.releaseTopics(mine)
+    }
   }
 
+  private releaseTopics(topics: string[]) {
+    const removed: string[] = []
+    for (const topic of topics) {
+      const count = this.topics.get(topic)
+      if (count === undefined) continue
+      if (count <= 1) {
+        this.topics.delete(topic)
+        removed.push(topic)
+      } else {
+        this.topics.set(topic, count - 1)
+      }
+    }
+    if (removed.length) {
+      this.send({ type: WS_TYPE_UNSUBSCRIBE, payload: { topics: removed } })
+    }
+  }
+
+  /** Drops topics outright, whoever subscribed (e.g. a contact merged away). */
   unsubscribeTopics(topics: string[]) {
     const removed = topics.filter(t => this.topics.delete(t))
     if (removed.length) {
@@ -788,10 +822,15 @@ class WebSocketService {
     }
   }
 
+  /** Topics currently watched and how many subscribers hold each. */
+  topicCounts(): ReadonlyMap<string, number> {
+    return this.topics
+  }
+
   /** Re-send the current subscriptions after a reconnect. */
   private resubscribeTopics() {
     if (this.topics.size) {
-      this.send({ type: WS_TYPE_SUBSCRIBE, payload: { topics: [...this.topics] } })
+      this.send({ type: WS_TYPE_SUBSCRIBE, payload: { topics: [...this.topics.keys()] } })
     }
   }
 

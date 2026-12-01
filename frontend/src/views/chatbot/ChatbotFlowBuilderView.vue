@@ -43,6 +43,7 @@ import {
 import AuditLogPanel from '@/components/shared/AuditLogPanel.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
 import UnsavedChangesDialog from '@/components/shared/UnsavedChangesDialog.vue'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 import ErrorState from '@/components/shared/ErrorState.vue'
 import { PageHeader, PageTitleInput } from '@/components/shared'
@@ -93,8 +94,10 @@ const isLoading = ref(true)
 const loadError = ref(false)
 const isSaving = ref(false)
 const hasUnsavedChanges = ref(false)
+// Sidebar links, the back button and closing the tab all ask before a flow
+// with unsaved edits is discarded, not only this page's own Cancel button.
+const { showLeaveDialog, confirmLeave, cancelLeave } = useUnsavedChangesGuard(hasUnsavedChanges)
 const showDeleteNodeConfirm = ref(false)
-const cancelDialogOpen = ref(false)
 const showPreview = ref(false)
 const auditRefreshKey = ref(0)
 const completionConfigOpen = ref(false)
@@ -633,6 +636,8 @@ async function saveFlow() {
       const response = await chatbotService.createFlow(data)
       const newFlow = response.data.data || response.data
       toast.success(t('common.createdSuccess', { resource: t('resources.Flow') }))
+      // Saved, so moving to the new flow's URL must not ask to discard it.
+      hasUnsavedChanges.value = false
       router.replace(`/chatbot/flows/${newFlow.id}/edit`)
     } else {
       await chatbotService.updateFlow(flowId.value, data)
@@ -648,16 +653,9 @@ async function saveFlow() {
   }
 }
 
+// The unsaved-changes guard asks before leaving, so Cancel is a plain
+// navigation like any other.
 function handleCancel() {
-  if (hasUnsavedChanges.value) {
-    cancelDialogOpen.value = true
-  } else {
-    router.push('/chatbot/flows')
-  }
-}
-
-function confirmCancel() {
-  cancelDialogOpen.value = false
   router.push('/chatbot/flows')
 }
 
@@ -963,6 +961,6 @@ onMounted(async () => {
       variant="destructive"
       @confirm="confirmDeleteSelectedNode"
     />
-    <UnsavedChangesDialog :open="cancelDialogOpen" @stay="cancelDialogOpen = false" @leave="confirmCancel" />
+    <UnsavedChangesDialog :open="showLeaveDialog" @stay="cancelLeave" @leave="confirmLeave" />
   </div>
 </template>

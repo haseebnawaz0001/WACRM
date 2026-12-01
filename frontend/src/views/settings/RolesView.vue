@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -14,7 +14,7 @@ import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, Shield, Users, Lock, Star } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatDate } from '@/lib/utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 
 const { t } = useI18n()
 
@@ -22,16 +22,24 @@ const rolesStore = useRolesStore()
 const organizationsStore = useOrganizationsStore()
 const authStore = useAuthStore()
 
-const roles = ref<Role[]>([])
-const isLoading = ref(true)
-const error = ref(false)
-
 const deleteDialogOpen = ref(false)
 const roleToDelete = ref<Role | null>(null)
 const isDeleting = ref(false)
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchRoles(),
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: roles, isLoading, error, reload: fetchRoles,
+} = useListViewState<unknown, Role>({
+  pageSize: 20,
+  fetch: async (q) => {
+    const response = await rolesStore.fetchRoles({
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit,
+    })
+    return { items: response.roles, total: response.total }
+  },
+  onError: () => toast.error(t('common.failedLoad', { resource: t('resources.roles') })),
 })
 
 const isSuperAdmin = computed(() => authStore.user?.is_super_admin ?? false)
@@ -56,26 +64,6 @@ function openDeleteDialog(role: Role) {
 }
 
 watch(() => organizationsStore.selectedOrgId, () => fetchRoles())
-onMounted(() => fetchRoles())
-
-async function fetchRoles() {
-  isLoading.value = true
-  error.value = false
-  try {
-    const response = await rolesStore.fetchRoles({
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize,
-    })
-    roles.value = response.roles
-    totalItems.value = response.total
-  } catch {
-    toast.error(t('common.failedLoad', { resource: t('resources.roles') }))
-    error.value = true
-  } finally {
-    isLoading.value = false
-  }
-}
 
 async function confirmDelete() {
   if (!roleToDelete.value) return

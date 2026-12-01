@@ -15,7 +15,7 @@ import { useOrganizationsStore } from '@/stores/organizations'
 import { toast } from 'vue-sonner'
 import { Plus, RefreshCw, FileText, Pencil, Trash2, Loader2, MessageSquare, Image, FileIcon, Video } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
-import { useSearchPagination } from '@/composables/useSearchPagination'
+import { useListViewState } from '@/composables/useListViewState'
 import { getQualityRatingLabel } from '@/lib/utils'
 
 const { t } = useI18n()
@@ -48,10 +48,7 @@ interface Template {
 
 const organizationsStore = useOrganizationsStore()
 
-const templates = ref<Template[]>([])
 const accounts = ref<WhatsAppAccount[]>([])
-const isLoading = ref(true)
-const error = ref<string | null>(null)
 const isSyncing = ref(false)
 const selectedAccount = ref<string>(localStorage.getItem('templates_selected_account') || 'all')
 
@@ -60,8 +57,29 @@ const deleteDialogOpen = ref(false)
 const templateToDelete = ref<Template | null>(null)
 const isDeleting = ref(false)
 
-const { searchQuery, currentPage, totalItems, pageSize, handlePageChange } = useSearchPagination({
-  fetchFn: () => fetchTemplates(),
+// The account filter is remembered per browser rather than kept in the URL,
+// and the account list must load first, so the first load is started by hand.
+const {
+  search: searchQuery, page: currentPage, total: totalItems, pageSize, setPage: handlePageChange,
+  items: templates, isLoading, error, reload: fetchTemplates,
+} = useListViewState<unknown, Template>({
+  pageSize: 20,
+  immediate: false,
+  fetch: async (q) => {
+    const response = await templatesService.list({
+      account: selectedAccount.value !== 'all' ? selectedAccount.value : undefined,
+      search: q.search || undefined,
+      page: q.page,
+      limit: q.limit
+    })
+    const data = (response.data as any).data || response.data
+    const items: Template[] = data.templates || []
+    return { items, total: data.total ?? items.length }
+  },
+  onError: (err) => {
+    console.error('Failed to fetch templates:', err)
+    toast.error(t('common.failedLoad', { resource: t('resources.templates') }))
+  },
 })
 
 const columns = computed<Column<Template>[]>(() => [
@@ -183,32 +201,10 @@ async function fetchAccounts() {
 function onAccountChange(value: string | number | bigint | Record<string, any> | null) {
   if (typeof value !== 'string') return
   localStorage.setItem('templates_selected_account', value)
-  currentPage.value = 1
-  fetchTemplates()
+  if (currentPage.value !== 1) handlePageChange(1)
+  else fetchTemplates()
 }
 
-async function fetchTemplates() {
-  isLoading.value = true
-  error.value = null
-  try {
-    const response = await templatesService.list({
-      account: selectedAccount.value !== 'all' ? selectedAccount.value : undefined,
-      search: searchQuery.value || undefined,
-      page: currentPage.value,
-      limit: pageSize
-    })
-    const data = (response.data as any).data || response.data
-    templates.value = data.templates || []
-    totalItems.value = data.total ?? templates.value.length
-  } catch (err: any) {
-    console.error('Failed to fetch templates:', err)
-    error.value = t('templates.errorLoadingTemplates')
-    toast.error(t('common.failedLoad', { resource: t('resources.templates') }))
-    templates.value = []
-  } finally {
-    isLoading.value = false
-  }
-}
 
 async function syncTemplates() {
   if (!selectedAccount.value || selectedAccount.value === 'all') {
@@ -351,7 +347,7 @@ function getHeaderIcon(type: string) {
           <ErrorState
             v-if="error && !isLoading"
             :title="$t('common.loadErrorTitle')"
-            :description="error"
+            :description="$t('templates.errorLoadingTemplates')"
             :retry-label="$t('common.retry')"
             @retry="fetchTemplates"
           />
