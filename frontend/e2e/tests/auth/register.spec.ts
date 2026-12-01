@@ -4,7 +4,7 @@ import { createTestScope, SUPER_ADMIN } from '../../framework'
 
 const scope = createTestScope('register')
 
-async function createOrgForRegister(api: ApiHelper, label: string): Promise<string | null> {
+async function createInviteForRegister(api: ApiHelper, label: string): Promise<string | null> {
   try {
     await api.login(SUPER_ADMIN.email, SUPER_ADMIN.password)
   } catch {
@@ -16,30 +16,30 @@ async function createOrgForRegister(api: ApiHelper, label: string): Promise<stri
   }
   try {
     const org = await api.createOrganization(scope.name(label))
-    return org.id
+    return await api.createInvite(org.id, { max_uses: 5 })
   } catch {
     return null
   }
 }
 
 test.describe('Register', () => {
-  test('should show invitation required message without org param', async ({ page }) => {
+  test('should show invitation required message without an invite', async ({ page }) => {
     await page.goto('/register')
 
     await expect(page.locator('input#fullName')).not.toBeVisible()
     await expect(page.locator('input#email')).not.toBeVisible()
     await expect(page.locator('input#password')).not.toBeVisible()
 
-    await expect(page.locator('text=/invitation/i')).toBeVisible()
+    await expect(page.locator('text=/invite link/i')).toBeVisible()
     await expect(page.getByRole('link', { name: /Sign in/i })).toBeVisible()
   })
 
-  test('should display registration form with org query param', async ({ page, request }) => {
+  test('should display registration form with an invite link', async ({ page, request }) => {
     const api = new ApiHelper(request)
-    const orgId = await createOrgForRegister(api, 'display')
-    test.skip(!orgId, 'Failed to set up test organization')
+    const invite = await createInviteForRegister(api, 'display')
+    test.skip(!invite, 'Failed to set up test invite')
 
-    await page.goto(`/register?org=${orgId}`)
+    await page.goto(`/register?invite=${invite}`)
 
     await expect(page.locator('input#fullName')).toBeVisible()
     await expect(page.locator('input#email')).toBeVisible()
@@ -50,10 +50,10 @@ test.describe('Register', () => {
 
   test('should show error for empty fields', async ({ page, request }) => {
     const api = new ApiHelper(request)
-    const orgId = await createOrgForRegister(api, 'empty')
-    test.skip(!orgId, 'Failed to set up test organization')
+    const invite = await createInviteForRegister(api, 'empty')
+    test.skip(!invite, 'Failed to set up test invite')
 
-    await page.goto(`/register?org=${orgId}`)
+    await page.goto(`/register?invite=${invite}`)
     await page.locator('button[type="submit"]').click()
 
     const toast = page.locator('[data-sonner-toast]')
@@ -63,10 +63,10 @@ test.describe('Register', () => {
 
   test('should show error for mismatched passwords', async ({ page, request }) => {
     const api = new ApiHelper(request)
-    const orgId = await createOrgForRegister(api, 'mismatch')
-    test.skip(!orgId, 'Failed to set up test organization')
+    const invite = await createInviteForRegister(api, 'mismatch')
+    test.skip(!invite, 'Failed to set up test invite')
 
-    await page.goto(`/register?org=${orgId}`)
+    await page.goto(`/register?invite=${invite}`)
     await page.locator('input#fullName').fill('Test User')
     await page.locator('input#email').fill(scope.email('mismatch'))
     await page.locator('input#password').fill('password123')
@@ -80,10 +80,10 @@ test.describe('Register', () => {
 
   test('should show error for short password', async ({ page, request }) => {
     const api = new ApiHelper(request)
-    const orgId = await createOrgForRegister(api, 'short')
-    test.skip(!orgId, 'Failed to set up test organization')
+    const invite = await createInviteForRegister(api, 'short')
+    test.skip(!invite, 'Failed to set up test invite')
 
-    await page.goto(`/register?org=${orgId}`)
+    await page.goto(`/register?invite=${invite}`)
     await page.locator('input#fullName').fill('Test User')
     await page.locator('input#email').fill(scope.email('short'))
     await page.locator('input#password').fill('short')
@@ -95,6 +95,18 @@ test.describe('Register', () => {
     await expect(toast).toContainText('at least 8 characters')
   })
 
+  test('should refuse the old organization link', async ({ page }) => {
+    await page.goto(`/register?org=00000000-0000-0000-0000-000000000000`)
+    await expect(page.locator('input#fullName')).not.toBeVisible()
+    await expect(page.locator('text=/invite link/i')).toBeVisible()
+  })
+
+  test('should explain an invalid invite link', async ({ page }) => {
+    await page.goto('/register?invite=not-a-real-invite')
+    await expect(page.locator('input#fullName')).not.toBeVisible()
+    await expect(page.locator('text=/expired, been used up or been cancelled/i')).toBeVisible()
+  })
+
   test('should navigate to login page from invitation required', async ({ page }) => {
     await page.goto('/register')
     await page.getByRole('link', { name: /Sign in/i }).click()
@@ -103,10 +115,10 @@ test.describe('Register', () => {
 
   test('should navigate to login page from registration form', async ({ page, request }) => {
     const api = new ApiHelper(request)
-    const orgId = await createOrgForRegister(api, 'nav')
-    test.skip(!orgId, 'Failed to set up test organization')
+    const invite = await createInviteForRegister(api, 'nav')
+    test.skip(!invite, 'Failed to set up test invite')
 
-    await page.goto(`/register?org=${orgId}`)
+    await page.goto(`/register?invite=${invite}`)
     await page.locator('a').filter({ hasText: /Sign in/i }).click()
     await expect(page).toHaveURL(/\/login/)
   })
