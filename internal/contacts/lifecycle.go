@@ -493,6 +493,8 @@ func (s *Service) publish(db *gorm.DB, orgID uuid.UUID, contact *models.Contact,
 		"contact_phone":    contact.PhoneNumber,
 		"contact_name":     contact.ProfileName,
 		"whatsapp_account": contact.WhatsAppAccount,
+		// The contact.created trigger's "sources" filter reads this (COR-06).
+		"source": contact.Source,
 	}).ForContact(contact.ID)
 
 	_ = crmevents.PublishTx(db, event)

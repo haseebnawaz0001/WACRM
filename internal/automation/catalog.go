@@ -40,55 +40,43 @@ type Trigger struct {
 	ConfigKeys []string `json:"config_keys"`
 }
 
-// triggers is every trigger the product can honour today.
-//
-// Event triggers are deliberately a subset of the event catalog: an event that
-// exists is not automatically something it is safe to automate on. Message
-// arrival in particular is left out, because keyword rules and chatbot flows
-// already own live message handling and two bots answering one message is
-// worse than none.
-var triggers = map[string]Trigger{
-	"contact.created":       {Type: "contact.created", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"sources"}},
-	"contact.tag_added":     {Type: "contact.tag_added", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"tags"}},
-	"contact.tag_removed":   {Type: "contact.tag_removed", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"tags"}},
-	"contact.field_changed": {Type: "contact.field_changed", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"field", "to"}},
-	"contact.assigned":      {Type: "contact.assigned", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"to_user_ids"}},
-	// Lifecycle stage is the change people most want to act on — "became a
-	// customer, send the onboarding template" — and matching it through the
-	// generic field_changed trigger meant every rule author re-derived the
-	// same filter (plan 01).
-	"contact.lifecycle_stage_changed": {Type: "contact.lifecycle_stage_changed", Kind: KindEvent, Group: "contacts", ConfigKeys: []string{"to"}},
-
-	"conversation.created":        {Type: "conversation.created", Kind: KindEvent, Group: "conversations", ConfigKeys: []string{"accounts"}},
-	"conversation.status_changed": {Type: "conversation.status_changed", Kind: KindEvent, Group: "conversations", ConfigKeys: []string{"to", "reasons"}},
-	"conversation.assigned":       {Type: "conversation.assigned", Kind: KindEvent, Group: "conversations", ConfigKeys: []string{"user_ids", "team_ids"}},
-	// A breach is a promise the organization made and missed, which is the
-	// canonical thing to escalate automatically (plan 08).
-	"conversation.sla_breached": {Type: "conversation.sla_breached", Kind: KindEvent, Group: "conversations", ConfigKeys: nil},
-
-	// Calls (plan 10, §4.4). "Missed call → callback task in an hour" is the
-	// journey this trigger exists for.
-	"call.missed":    {Type: "call.missed", Kind: KindEvent, Group: "calls", ConfigKeys: []string{"direction"}},
-	"call.completed": {Type: "call.completed", Kind: KindEvent, Group: "calls", ConfigKeys: []string{"direction"}},
-
-	// The chatbot finishing a qualification flow is when the CRM work starts.
-	"chatbot.flow_completed": {Type: "chatbot.flow_completed", Kind: KindEvent, Group: "chatbot", ConfigKeys: []string{"flow_ids"}},
-
-	// A reply to a campaign is the moment a blast becomes a conversation.
-	"campaign.replied": {Type: "campaign.replied", Kind: KindEvent, Group: "campaigns", ConfigKeys: []string{"campaign_ids"}},
-
-	"task.created":   {Type: "task.created", Kind: KindEvent, Group: "tasks", ConfigKeys: []string{"type_keys"}},
-	"task.completed": {Type: "task.completed", Kind: KindEvent, Group: "tasks", ConfigKeys: []string{"type_keys"}},
-	"task.overdue":   {Type: "task.overdue", Kind: KindEvent, Group: "tasks", ConfigKeys: []string{"type_keys"}},
-
-	"deal.created":       {Type: "deal.created", Kind: KindEvent, Group: "deals", ConfigKeys: []string{"pipeline_id"}},
-	"deal.stage_changed": {Type: "deal.stage_changed", Kind: KindEvent, Group: "deals", ConfigKeys: []string{"pipeline_id", "to_stage_ids"}},
-	"deal.won":           {Type: "deal.won", Kind: KindEvent, Group: "deals", ConfigKeys: []string{"pipeline_id"}},
-	"deal.lost":          {Type: "deal.lost", Kind: KindEvent, Group: "deals", ConfigKeys: []string{"pipeline_id"}},
-
+// timeTriggers are the triggers with no event behind them: a scheduled job
+// looks for the condition and synthesises one, so they live here rather than
+// in the event catalog.
+var timeTriggers = map[string]Trigger{
 	TriggerNoCustomerReply: {Type: TriggerNoCustomerReply, Kind: KindTime, Group: "time", ConfigKeys: []string{"after", "statuses"}},
 	TriggerNoAgentReply:    {Type: TriggerNoAgentReply, Kind: KindTime, Group: "time", ConfigKeys: []string{"after"}},
 	TriggerDateField:       {Type: TriggerDateField, Kind: KindTime, Group: "time", ConfigKeys: []string{"field", "offset_days", "at_local_hour"}},
+}
+
+// triggers is every trigger the product can honour today.
+//
+// Event triggers come from the event catalog (crmevents, DUP-14), which is the
+// only list of events: an event is a trigger when its catalog entry says so,
+// with the group and settings recorded there. That is deliberately a subset of
+// the catalog — an event that exists is not automatically something it is safe
+// to automate on. Message arrival in particular is left out, because keyword
+// rules and chatbot flows already own live message handling and two bots
+// answering one message is worse than none.
+var triggers = buildTriggers()
+
+func buildTriggers() map[string]Trigger {
+	out := make(map[string]Trigger, len(timeTriggers)+32)
+	for _, spec := range crmevents.Specs() {
+		if spec.Trigger == nil {
+			continue
+		}
+		out[spec.Type] = Trigger{
+			Type:       spec.Type,
+			Kind:       KindEvent,
+			Group:      spec.Trigger.Group,
+			ConfigKeys: spec.Trigger.ConfigKeys(),
+		}
+	}
+	for key, t := range timeTriggers {
+		out[key] = t
+	}
+	return out
 }
 
 // LookupTrigger returns a trigger by type.
@@ -102,11 +90,6 @@ func LookupTrigger(triggerType string) (Trigger, bool) {
 func Triggers() []Trigger {
 	out := make([]Trigger, 0, len(triggers))
 	for _, t := range triggers {
-		// An event trigger whose event cannot fire yet would be a promise the
-		// product does not keep, so the catalog checks.
-		if t.Kind == KindEvent && !crmevents.IsKnown(t.Type) {
-			continue
-		}
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool {

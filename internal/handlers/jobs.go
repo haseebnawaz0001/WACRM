@@ -310,11 +310,22 @@ func (a *App) notifyTaskBatch(ctx context.Context, now time.Time, query *gorm.DB
 		}
 
 		if notificationType == models.NotificationTaskOverdue {
+			// The trigger's task-type filter reads type_key (COR-06).
+			var typeKeys []string
+			a.DB.WithContext(ctx).Model(&models.TaskType{}).
+				Where("id = ?", task.TypeID).Limit(1).Pluck("key", &typeKeys)
+			typeKey := ""
+			if len(typeKeys) > 0 {
+				typeKey = typeKeys[0]
+			}
 			a.PublishEvent(crmevents.New(task.OrganizationID, "task.overdue",
 				crmevents.SystemActor(), map[string]any{
-					"task_id": task.ID.String(),
-					"title":   task.Title,
-					"due_at":  task.DueAt.UTC(),
+					"task_id":  task.ID.String(),
+					"title":    task.Title,
+					"due_at":   task.DueAt.UTC(),
+					"owner_id": task.OwnerID.String(),
+					"status":   task.Status,
+					"type_key": typeKey,
 				}).ForContact(task.ContactID).About(crmevents.SubjectTask, task.ID))
 		}
 	}

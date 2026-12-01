@@ -47,72 +47,22 @@ type WebhookResponse struct {
 	UpdatedAt string            `json:"updated_at"`
 }
 
-// webhookEventLabels gives each catalog event a human name for the picker.
-//
-// Only the wording lives here. Which events exist is the catalog's business, so
-// a new event cannot be silently unsubscribable — the previous hand-maintained
-// list had drifted to the point that none of the CRM events plans 03, 04 and 07
-// added could be subscribed to at all.
-var webhookEventLabels = map[string]struct{ Label, Description string }{
-	"message.incoming":    {"Message Incoming", "A new message is received from a contact"},
-	"message.outgoing":    {"Message Outgoing", "A message is sent to a contact (includes echoes)"},
-	"message.sent":        {"Message Sent", "An agent sends a message"},
-	"contact.created":     {"Contact Created", "A new contact is created"},
-	"contact.updated":     {"Contact Updated", "A contact's details or custom fields change"},
-	"contact.deleted":     {"Contact Deleted", "A contact is deleted"},
-	"contact.restored":    {"Contact Restored", "A deleted contact is restored"},
-	"contact.merged":      {"Contact Merged", "Two contacts are merged"},
-	"contact.assigned":    {"Contact Assigned", "A contact's owner changes"},
-	"contact.tag_added":   {"Tag Added", "A tag is added to a contact"},
-	"contact.tag_removed": {"Tag Removed", "A tag is removed from a contact"},
-
-	"conversation.created":        {"Conversation Started", "A new conversation opens"},
-	"conversation.status_changed": {"Conversation Status Changed", "A conversation is resolved, snoozed, pending or reopened"},
-	"conversation.assigned":       {"Conversation Assigned", "A conversation is assigned to an agent or team"},
-
-	"task.created":   {"Task Created", "A follow-up task is created"},
-	"task.completed": {"Task Completed", "A task is completed"},
-	"task.overdue":   {"Task Overdue", "A task passes its deadline"},
-
-	"deal.created":       {"Deal Created", "A deal is added to a pipeline"},
-	"deal.updated":       {"Deal Updated", "A deal's details change"},
-	"deal.stage_changed": {"Deal Stage Changed", "A deal moves to another stage"},
-	"deal.won":           {"Deal Won", "A deal is marked won"},
-	"deal.lost":          {"Deal Lost", "A deal is marked lost"},
-	"deal.deleted":       {"Deal Deleted", "A deal is deleted"},
-
-	"transfer.created":  {"Transfer Created", "A transfer to a human agent is requested"},
-	"transfer.assigned": {"Transfer Assigned", "A transfer is assigned to an agent"},
-	"transfer.resumed":  {"Transfer Resumed", "The chatbot resumes (transfer closed)"},
-	"transfer.expired":  {"Transfer Expired", "A transfer timed out before anyone picked it up"},
-
-	"contact.lifecycle_stage_changed": {"Lifecycle Stage Changed", "A contact moved to a different lifecycle stage"},
-
-	"call.missed":             {"Call Missed", "A call ended without anyone answering"},
-	"call.completed":          {"Call Completed", "A call was answered and has ended"},
-	"call.transfer_no_answer": {"Call Transfer Not Answered", "A call transfer timed out with no agent accepting"},
-
-	"chatbot.flow_completed": {"Chatbot Flow Completed", "A contact reached the end of a chatbot flow"},
-
-	"campaign.replied": {"Campaign Replied", "A contact replied after receiving a campaign"},
-
-	"conversation.sla_breached":  {"SLA Breached", "A conversation passed its response deadline"},
-	"conversation.sla_escalated": {"SLA Escalated", "A conversation was escalated after going unanswered"},
-}
-
 // availableWebhookEvents builds the picker list from the catalog.
 func availableWebhookEvents() []map[string]string {
+	// Which events exist and what they are called both come from the event
+	// catalog (DUP-14), so a new event cannot be silently unsubscribable.
 	types := crmevents.WebhookEventTypes()
 	out := make([]map[string]string, 0, len(types))
 	for _, t := range types {
-		meta, ok := webhookEventLabels[t]
-		if !ok {
+		spec, _ := crmevents.Lookup(t)
+		label := spec.Label
+		if label == "" {
 			// A catalog event with no wording yet is still offered, labelled
 			// by its type: unsubscribable is worse than unpolished.
-			meta.Label = t
+			label = t
 		}
 		out = append(out, map[string]string{
-			"value": t, "label": meta.Label, "description": meta.Description,
+			"value": t, "label": label, "description": spec.Description,
 		})
 	}
 	return out

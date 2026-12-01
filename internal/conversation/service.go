@@ -261,6 +261,8 @@ func (s *Service) create(tx *gorm.DB, orgID, contactID uuid.UUID, account string
 
 	s.publish(tx, orgID, contactID, c.ID, "conversation.created", map[string]any{
 		"status": string(models.ConversationOpen),
+		// The inbox filter on the trigger reads this (COR-06).
+		"account": account,
 	})
 	return c, nil
 }
@@ -457,6 +459,14 @@ func (s *Service) Assign(ctx context.Context, orgID, contactID uuid.UUID, assign
 		data := map[string]any{}
 		if assignee != nil {
 			data["assignee_id"] = assignee.String()
+		}
+		// The team the conversation now belongs to, which the trigger's team
+		// filter reads (COR-06): the one named here, or the one it kept.
+		switch {
+		case teamID != nil:
+			data["team_id"] = teamID.String()
+		case existing.TeamID != nil:
+			data["team_id"] = existing.TeamID.String()
 		}
 		s.publishAs(tx, orgID, contactID, existing.ID, "conversation.assigned", actor, data)
 
