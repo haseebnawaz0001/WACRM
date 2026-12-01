@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -12,6 +14,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // LoginRequest represents login credentials
@@ -20,12 +23,18 @@ type LoginRequest struct {
 	Password string `json:"password" validate:"required,min=12"`
 }
 
-// RegisterRequest represents registration data
+// RegisterRequest represents registration data.
+//
+// Joining an organization needs an invite token (SEC-07). The old
+// organization_id field is still accepted so an old client gets a clear
+// "you need an invite" answer instead of a decode error, but on its own it
+// no longer lets anyone in.
 type RegisterRequest struct {
 	Email          string    `json:"email" validate:"required,email"`
 	Password       string    `json:"password" validate:"required,min=12"`
 	FullName       string    `json:"full_name" validate:"required"`
-	OrganizationID uuid.UUID `json:"organization_id" validate:"required"`
+	InviteToken    string    `json:"invite_token"`
+	OrganizationID uuid.UUID `json:"organization_id"`
 }
 
 // CookieAuthResponse represents authentication response when tokens are in cookies.
@@ -40,6 +49,54 @@ type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+const (
+	msgNoOrganization = "Your account isn't part of any organization any more. Ask an admin to invite you again."
+)
+
+// loadRoleWithPermissions sets user.Role (with its permissions) from user.RoleID.
+func (a *App) loadRoleWithPermissions(user *models.User) {
+	user.Role = nil
+	if user.RoleID == nil {
+		return
+	}
+	var role models.CustomRole
+	if err := a.DB.Where("id = ?", *user.RoleID).First(&role).Error; err != nil {
+		return
+	}
+	if cachedPerms, err := a.GetRolePermissionsCached(*user.RoleID); err == nil {
+		permissions := make([]models.Permission, 0, len(cachedPerms))
+		for _, p := range cachedPerms {
+			if parts := splitPermission(p); len(parts) == 2 {
+				permissions = append(permissions, models.Permission{Resource: parts[0], Action: parts[1]})
+			}
+		}
+		role.Permissions = permissions
+	}
+	user.Role = &role
+}
+
+// issueSession signs a fresh access and refresh token for user (in the org set
+// on it), sets the cookies and writes the response.
+func (a *App) issueSession(r *fastglue.Request, user *models.User) error {
+	accessToken, err := a.generateAccessToken(user)
+	if err != nil {
+		a.Log.Error("Failed to generate access token", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+	}
+	refreshToken, err := a.generateRefreshToken(user)
+	if err != nil {
+		a.Log.Error("Failed to generate refresh token", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+	}
+
+	a.setAuthCookies(r, accessToken, refreshToken)
+
+	return r.SendEnvelope(CookieAuthResponse{
+		ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
+		User:      *user,
+	})
+}
+
 // Login authenticates a user and returns tokens
 func (a *App) Login(r *fastglue.Request) error {
 	var req LoginRequest
@@ -47,32 +104,11 @@ func (a *App) Login(r *fastglue.Request) error {
 		return nil
 	}
 
-	// Find user by email with role preloaded
 	var user models.User
-	if err := a.DB.Preload("Role").Where("email = ?", req.Email).First(&user).Error; err != nil {
+	if err := a.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
 		// Run dummy bcrypt to prevent timing-based account enumeration
 		_ = bcrypt.CompareHashAndPassword([]byte("$2a$10$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), []byte(req.Password))
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid credentials", nil, "")
-	}
-
-	// Load permissions from cache
-	if user.Role != nil && user.RoleID != nil {
-		cachedPerms, err := a.GetRolePermissionsCached(*user.RoleID)
-		if err == nil {
-			permissions := make([]models.Permission, 0, len(cachedPerms))
-			for _, p := range cachedPerms {
-				for i := len(p) - 1; i >= 0; i-- {
-					if p[i] == ':' {
-						permissions = append(permissions, models.Permission{
-							Resource: p[:i],
-							Action:   p[i+1:],
-						})
-						break
-					}
-				}
-			}
-			user.Role.Permissions = permissions
-		}
 	}
 
 	// Check if user is active
@@ -85,51 +121,57 @@ func (a *App) Login(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid credentials", nil, "")
 	}
 
-	// Generate tokens
-	accessToken, err := a.generateAccessToken(&user)
+	// Start in the home org if the user still belongs to it, otherwise in
+	// another org they belong to (SEC-08).
+	ok, err := a.resolveSessionOrg(&user, user.OrganizationID)
 	if err != nil {
-		a.Log.Error("Failed to generate access token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+		a.Log.Error("Failed to resolve organization for login", "error", err, "user_id", user.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to sign in", nil, "")
 	}
-
-	refreshToken, err := a.generateRefreshToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate refresh token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+	if !ok {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgNoOrganization, nil, "")
 	}
+	a.loadRoleWithPermissions(&user)
 
-	a.setAuthCookies(r, accessToken, refreshToken)
-
-	return r.SendEnvelope(CookieAuthResponse{
-		ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
-		User:      user,
-	})
+	return a.issueSession(r, &user)
 }
 
-// Register creates a new user in an existing organization
+// Register creates an account, or adds an existing account to an
+// organization, from an invite (SEC-07).
 func (a *App) Register(r *fastglue.Request) error {
 	var req RegisterRequest
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
 	}
 
-	if req.OrganizationID == uuid.Nil {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "organization_id is required", nil, "")
+	req.Email = strings.TrimSpace(req.Email)
+	if req.Email == "" || req.Password == "" || strings.TrimSpace(req.FullName) == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Enter your name, email and a password.", nil, "")
+	}
+	if req.InviteToken == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden,
+			"You need an invite link to create an account. Ask your organization's admin to send you one.", nil, "")
 	}
 
-	// Validate the organization exists
-	var org models.Organization
-	if err := a.DB.Where("id = ?", req.OrganizationID).First(&org).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Organization not found", nil, "")
-	}
-
-	// Get the org's default role
-	var defaultRole models.CustomRole
-	if err := a.DB.Where("organization_id = ? AND is_default = ?", req.OrganizationID, true).First(&defaultRole).Error; err != nil {
-		if err := a.DB.Where("organization_id = ? AND name = ? AND is_system = ?", req.OrganizationID, "agent", true).First(&defaultRole).Error; err != nil {
-			a.Log.Error("Failed to find default role", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to find default role", nil, "")
+	invite, err := a.findUsableInvite(req.InviteToken)
+	if err != nil {
+		if errors.Is(err, errInviteUnusable) {
+			return r.SendErrorEnvelope(fasthttp.StatusGone, msgInviteUnusable, nil, "")
 		}
+		a.Log.Error("Failed to look up invite", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
+	}
+	if invite.Email != "" && !strings.EqualFold(invite.Email, req.Email) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden,
+			"This invite was sent to a different email address. Sign up with the address the invite went to, or ask your admin for a new invite.", nil, "")
+	}
+	orgID := invite.OrganizationID
+
+	role, err := a.inviteRole(invite)
+	if err != nil {
+		a.Log.Error("Failed to find role for invite", "error", err, "invite_id", invite.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
+			"This invite's role no longer exists. Ask your admin for a new invite.", nil, "")
 	}
 
 	// Check if email already exists
@@ -137,130 +179,91 @@ func (a *App) Register(r *fastglue.Request) error {
 	if err := a.DB.Where("email = ?", req.Email).First(&existingUser).Error; err == nil {
 		// User exists — verify password and add to this org
 		if err := bcrypt.CompareHashAndPassword([]byte(existingUser.PasswordHash), []byte(req.Password)); err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusConflict, "An account with this email already exists. Please sign in and ask your organization admin to add you.", nil, "")
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, "An account with this email already exists. Enter that account's password to join, or sign in instead.", nil, "")
 		}
-
-		// Check if user account is disabled
 		if !existingUser.IsActive {
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Account is disabled", nil, "")
 		}
 
-		// Check if already a member of this org
-		var count int64
-		a.DB.Model(&models.UserOrganization{}).
-			Where("user_id = ? AND organization_id = ?", existingUser.ID, req.OrganizationID).
-			Count(&count)
-		if count > 0 {
-			return r.SendErrorEnvelope(fasthttp.StatusConflict, "You are already a member of this organization", nil, "")
+		// A removed member's soft-deleted row still holds the (user, org) pair
+		// in the unique index, so it has to be revived rather than recreated.
+		var membership models.UserOrganization
+		found := a.DB.Unscoped().Where("user_id = ? AND organization_id = ?", existingUser.ID, orgID).First(&membership).Error == nil
+		if found && !membership.DeletedAt.Valid {
+			return r.SendErrorEnvelope(fasthttp.StatusConflict, "You are already a member of this organization. Sign in instead.", nil, "")
 		}
 
-		// Add as member with default role
-		userOrg := models.UserOrganization{
-			UserID:         existingUser.ID,
-			OrganizationID: req.OrganizationID,
-			RoleID:         &defaultRole.ID,
-			IsDefault:      false,
+		err := a.DB.Transaction(func(tx *gorm.DB) error {
+			if err := consumeInvite(tx, invite.ID); err != nil {
+				return err
+			}
+			if found {
+				return tx.Unscoped().Model(&membership).Updates(map[string]any{"deleted_at": nil, "role_id": role.ID}).Error
+			}
+			return tx.Create(&models.UserOrganization{
+				UserID:         existingUser.ID,
+				OrganizationID: orgID,
+				RoleID:         &role.ID,
+			}).Error
+		})
+		if errors.Is(err, errInviteUnusable) {
+			return r.SendErrorEnvelope(fasthttp.StatusGone, msgInviteUnusable, nil, "")
 		}
-		if err := a.DB.Create(&userOrg).Error; err != nil {
+		if err != nil {
 			a.Log.Error("Failed to add existing user to organization", "error", err)
 			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to join organization", nil, "")
 		}
+		a.InvalidateUserPermissionsCache(existingUser.ID)
 
-		a.Log.Info("Existing user joined organization", "user_id", existingUser.ID, "org_id", req.OrganizationID)
+		a.Log.Info("Existing user joined organization from invite", "user_id", existingUser.ID, "org_id", orgID, "invite_id", invite.ID)
 
-		// Set org context to the new org for token generation
-		existingUser.OrganizationID = req.OrganizationID
-		existingUser.Role = &defaultRole
-		existingUser.RoleID = &defaultRole.ID
-
-		accessToken, err := a.generateAccessToken(&existingUser)
-		if err != nil {
-			a.Log.Error("Failed to generate access token", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-		}
-		refreshToken, err := a.generateRefreshToken(&existingUser)
-		if err != nil {
-			a.Log.Error("Failed to generate refresh token", "error", err)
-			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-		}
-
-		a.setAuthCookies(r, accessToken, refreshToken)
-
-		return r.SendEnvelope(CookieAuthResponse{
-			ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
-			User:      existingUser,
-		})
+		existingUser.OrganizationID = orgID
+		existingUser.RoleID = &role.ID
+		a.loadRoleWithPermissions(&existingUser)
+		return a.issueSession(r, &existingUser)
 	}
 
-	// New user — run dummy bcrypt to prevent timing-based account enumeration
-	_ = bcrypt.CompareHashAndPassword([]byte("$2a$10$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), []byte(req.Password))
-
-	// Create account
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		a.Log.Error("Failed to hash password", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
 	}
 
-	tx := a.DB.Begin()
-	if tx.Error != nil {
-		a.Log.Error("Failed to begin transaction", "error", tx.Error)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
-	}
-
 	user := models.User{
-		OrganizationID: req.OrganizationID,
+		OrganizationID: orgID,
 		Email:          req.Email,
 		PasswordHash:   string(hashedPassword),
-		FullName:       req.FullName,
-		RoleID:         &defaultRole.ID,
+		FullName:       strings.TrimSpace(req.FullName),
+		RoleID:         &role.ID,
 		IsActive:       true,
 	}
 
-	if err := tx.Create(&user).Error; err != nil {
-		tx.Rollback()
-		a.Log.Error("Failed to create user", "error", err, "email", req.Email, "org_id", req.OrganizationID)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
-	}
-
-	userOrg := models.UserOrganization{
-		UserID:         user.ID,
-		OrganizationID: req.OrganizationID,
-		RoleID:         &defaultRole.ID,
-		IsDefault:      true,
-	}
-	if err := tx.Create(&userOrg).Error; err != nil {
-		tx.Rollback()
-		a.Log.Error("Failed to create user organization entry", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		a.Log.Error("Failed to commit transaction", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
-	}
-
-	a.Log.Info("Registration completed", "user_id", user.ID, "org_id", req.OrganizationID)
-
-	user.Role = &defaultRole
-
-	accessToken, err := a.generateAccessToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate access token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-	}
-	refreshToken, err := a.generateRefreshToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate refresh token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-	}
-
-	a.setAuthCookies(r, accessToken, refreshToken)
-
-	return r.SendEnvelope(CookieAuthResponse{
-		ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
-		User:      user,
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := consumeInvite(tx, invite.ID); err != nil {
+			return err
+		}
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		return tx.Create(&models.UserOrganization{
+			UserID:         user.ID,
+			OrganizationID: orgID,
+			RoleID:         &role.ID,
+			IsDefault:      true,
+		}).Error
 	})
+	if errors.Is(err, errInviteUnusable) {
+		return r.SendErrorEnvelope(fasthttp.StatusGone, msgInviteUnusable, nil, "")
+	}
+	if err != nil {
+		a.Log.Error("Failed to create account", "error", err, "org_id", orgID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create account", nil, "")
+	}
+
+	a.Log.Info("Registration completed", "user_id", user.ID, "org_id", orgID, "invite_id", invite.ID)
+
+	a.loadRoleWithPermissions(&user)
+	return a.issueSession(r, &user)
 }
 
 // RefreshToken refreshes access token using refresh token with rotation.
@@ -277,32 +280,24 @@ func (a *App) RefreshToken(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Missing refresh token", nil, "")
 	}
 
-	// Parse and validate refresh token
-	token, err := jwt.ParseWithClaims(refreshTokenStr, &middleware.JWTClaims{}, func(token *jwt.Token) (any, error) {
-		return []byte(a.Config.JWT.Secret), nil
-	})
-
-	if err != nil || !token.Valid {
+	// Only a refresh token, with a JTI, can be exchanged. Access and WebSocket
+	// tokens used to be accepted here too, which turned any stolen 15-minute
+	// token into a permanent session (SEC-03). Tokens from before the typ
+	// claim fail here, and the client sends the user to sign in again.
+	claims, err := middleware.ParseToken(refreshTokenStr, a.Config.JWT.Secret, middleware.TokenTypeRefresh)
+	if err != nil || claims.ID == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid refresh token", nil, "")
 	}
 
-	claims, ok := token.Claims.(*middleware.JWTClaims)
-	if !ok {
-		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid token claims", nil, "")
+	// Single use: the JTI must exist, and consuming it deletes it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	deleted, err := a.Redis.Del(ctx, refreshTokenKey(claims.ID)).Result()
+	if err != nil || deleted == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Refresh token has been revoked", nil, "")
 	}
+	a.Redis.SRem(ctx, refreshUserSetKey(claims.UserID), claims.ID)
 
-	// Validate JTI in Redis (single-use: delete on consumption)
-	if claims.ID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		deleted, err := a.Redis.Del(ctx, refreshTokenKey(claims.ID)).Result()
-		if err != nil || deleted == 0 {
-			// Token was already used or revoked
-			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Refresh token has been revoked", nil, "")
-		}
-	}
-
-	// Get user
 	var user models.User
 	if err := a.DB.Where("id = ?", claims.UserID).First(&user).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "User not found", nil, "")
@@ -315,40 +310,17 @@ func (a *App) RefreshToken(r *fastglue.Request) error {
 	// users.organization_id is only the home org, so carry forward the org this
 	// session was switched into — otherwise the first refresh silently reverts a
 	// switched session. Re-validate it: a member removed since the last refresh
-	// must drop back to their home org.
-	if claims.OrganizationID != uuid.Nil && claims.OrganizationID != user.OrganizationID {
-		if user.IsSuperAdmin {
-			var count int64
-			if err := a.DB.Table("organizations").Where("id = ?", claims.OrganizationID).Count(&count).Error; err == nil && count > 0 {
-				user.OrganizationID = claims.OrganizationID
-			}
-		} else {
-			var userOrg models.UserOrganization
-			if err := a.DB.Where("user_id = ? AND organization_id = ?", user.ID, claims.OrganizationID).First(&userOrg).Error; err == nil {
-				user.OrganizationID = claims.OrganizationID
-				user.RoleID = userOrg.RoleID
-			}
-		}
-	}
-
-	// Generate new tokens (rotation: new refresh token with new JTI)
-	accessToken, err := a.generateAccessToken(&user)
+	// drops back to an org they still belong to.
+	ok, err := a.resolveSessionOrg(&user, claims.OrganizationID)
 	if err != nil {
-		a.Log.Error("Failed to generate access token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+		a.Log.Error("Failed to resolve organization for refresh", "error", err, "user_id", user.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to refresh session", nil, "")
 	}
-	newRefreshToken, err := a.generateRefreshToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate refresh token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+	if !ok {
+		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, msgNoOrganization, nil, "")
 	}
 
-	a.setAuthCookies(r, accessToken, newRefreshToken)
-
-	return r.SendEnvelope(CookieAuthResponse{
-		ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
-		User:      user,
-	})
+	return a.issueSession(r, &user)
 }
 
 func (a *App) generateAccessToken(user *models.User) (string, error) {
@@ -358,10 +330,11 @@ func (a *App) generateAccessToken(user *models.User) (string, error) {
 		Email:          user.Email,
 		RoleID:         user.RoleID,
 		IsSuperAdmin:   user.IsSuperAdmin,
+		TokenType:      middleware.TokenTypeAccess,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(a.Config.JWT.AccessExpiryMins) * time.Minute)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			Issuer:    "whatomate",
+			Issuer:    middleware.TokenIssuer,
 		},
 	}
 
@@ -379,11 +352,12 @@ func (a *App) generateRefreshToken(user *models.User) (string, error) {
 		Email:          user.Email,
 		RoleID:         user.RoleID,
 		IsSuperAdmin:   user.IsSuperAdmin,
+		TokenType:      middleware.TokenTypeRefresh,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiry)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			Issuer:    "whatomate",
+			Issuer:    middleware.TokenIssuer,
 		},
 	}
 
@@ -393,11 +367,20 @@ func (a *App) generateRefreshToken(user *models.User) (string, error) {
 		return "", err
 	}
 
-	// Store JTI in Redis so it can be revoked
+	// Store the JTI so the token can be used once and revoked. A refresh token
+	// whose JTI never reached Redis could never be used, so this is an error.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := a.Redis.Set(ctx, refreshTokenKey(jti), user.ID.String(), expiry).Err(); err != nil {
-		a.Log.Error("Failed to store refresh token in Redis", "error", err)
+		return "", fmt.Errorf("store refresh token: %w", err)
+	}
+	// Index it under the user so deactivation can revoke every session.
+	setKey := refreshUserSetKey(user.ID)
+	pipe := a.Redis.TxPipeline()
+	pipe.SAdd(ctx, setKey, jti)
+	pipe.Expire(ctx, setKey, expiry)
+	if _, err := pipe.Exec(ctx); err != nil {
+		a.Log.Error("Failed to index refresh token", "error", err, "user_id", user.ID)
 	}
 
 	return signed, nil
@@ -406,6 +389,11 @@ func (a *App) generateRefreshToken(user *models.User) (string, error) {
 // refreshTokenKey returns the Redis key for a refresh token JTI.
 func refreshTokenKey(jti string) string {
 	return fmt.Sprintf("refresh:%s", jti)
+}
+
+// wsTokenKey returns the Redis key for a WebSocket token JTI.
+func wsTokenKey(jti string) string {
+	return fmt.Sprintf("wstoken:%s", jti)
 }
 
 // SwitchOrgRequest represents the request body for switching organization
@@ -441,61 +429,31 @@ func (a *App) SwitchOrg(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "User not found", nil, "")
 	}
 
-	// Super admins can switch to any org; others need membership
-	if !user.IsSuperAdmin {
-		var userOrg models.UserOrganization
-		if err := a.DB.Where("user_id = ? AND organization_id = ?", userID, req.OrganizationID).First(&userOrg).Error; err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "You are not a member of this organization", nil, "")
-		}
-		// The target org's membership row is the only source of the role there;
-		// keeping the home-org role would carry its permissions across tenants.
-		user.RoleID = userOrg.RoleID
+	// A deactivated user must not be able to mint fresh tokens (SEC-04).
+	if !user.IsActive {
+		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Account is disabled", nil, "")
+	}
+
+	// Super admins can switch to any org; others need membership. The target
+	// org's membership row is the only source of the role there; keeping the
+	// home-org role would carry its permissions across tenants.
+	roleID, member, err := a.membershipRole(a.DB, &user, req.OrganizationID)
+	if err != nil {
+		a.Log.Error("Failed to check membership", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to switch organization", nil, "")
+	}
+	if !member && !user.IsSuperAdmin {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "You are not a member of this organization", nil, "")
+	}
+	if member || roleID != nil {
+		user.RoleID = roleID
 	}
 
 	// Set the target org on the user for token generation
 	user.OrganizationID = req.OrganizationID
+	a.loadRoleWithPermissions(&user)
 
-	// Preload role with permissions for the response
-	if user.RoleID != nil {
-		var role models.CustomRole
-		if err := a.DB.Where("id = ?", *user.RoleID).First(&role).Error; err == nil {
-			user.Role = &role
-			cachedPerms, err := a.GetRolePermissionsCached(*user.RoleID)
-			if err == nil {
-				permissions := make([]models.Permission, 0, len(cachedPerms))
-				for _, p := range cachedPerms {
-					parts := splitPermission(p)
-					if len(parts) == 2 {
-						permissions = append(permissions, models.Permission{
-							Resource: parts[0],
-							Action:   parts[1],
-						})
-					}
-				}
-				user.Role.Permissions = permissions
-			}
-		}
-	}
-
-	// Generate new tokens with the target org
-	accessToken, err := a.generateAccessToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate access token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-	}
-
-	refreshToken, err := a.generateRefreshToken(&user)
-	if err != nil {
-		a.Log.Error("Failed to generate refresh token", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
-	}
-
-	a.setAuthCookies(r, accessToken, refreshToken)
-
-	return r.SendEnvelope(CookieAuthResponse{
-		ExpiresIn: a.Config.JWT.AccessExpiryMins * 60,
-		User:      user,
-	})
+	return a.issueSession(r, &user)
 }
 
 // LogoutRequest represents logout request body
@@ -514,16 +472,11 @@ func (a *App) Logout(r *fastglue.Request) error {
 	}
 
 	if refreshTokenStr != "" {
-		// Parse the token to extract JTI (don't need to fully validate — just extract claims)
-		token, _ := jwt.ParseWithClaims(refreshTokenStr, &middleware.JWTClaims{}, func(token *jwt.Token) (any, error) {
-			return []byte(a.Config.JWT.Secret), nil
-		})
-		if token != nil {
-			if claims, ok := token.Claims.(*middleware.JWTClaims); ok && claims.ID != "" {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				a.Redis.Del(ctx, refreshTokenKey(claims.ID))
-			}
+		if claims, err := middleware.ParseToken(refreshTokenStr, a.Config.JWT.Secret, middleware.TokenTypeRefresh); err == nil && claims.ID != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			a.Redis.Del(ctx, refreshTokenKey(claims.ID))
+			a.Redis.SRem(ctx, refreshUserSetKey(claims.UserID), claims.ID)
 		}
 	}
 
@@ -547,6 +500,9 @@ func generateSlug(name string) string {
 	return slug + "-" + uuid.New().String()[:8]
 }
 
+// wsTokenTTL is how long a WebSocket ticket can wait before it is used.
+const wsTokenTTL = 30 * time.Second
+
 // GetWSToken returns a short-lived single-use JWT for WebSocket authentication.
 // This is needed because httpOnly cookies cannot be read by JavaScript to pass
 // as a query parameter to the WebSocket connection URL.
@@ -562,13 +518,16 @@ func (a *App) GetWSToken(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Unauthorized", nil, "")
 	}
 
+	jti := uuid.New().String()
 	claims := middleware.JWTClaims{
 		UserID:         userID,
 		OrganizationID: orgID,
+		TokenType:      middleware.TokenTypeWS,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Second)),
+			ID:        jti,
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(wsTokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			Issuer:    "whatomate",
+			Issuer:    middleware.TokenIssuer,
 			Subject:   "ws",
 		},
 	}
@@ -580,5 +539,35 @@ func (a *App) GetWSToken(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
 	}
 
+	// Single use: the WebSocket upgrade deletes this key when it accepts the
+	// token, so a leaked ticket cannot open a second connection.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.Redis.Set(ctx, wsTokenKey(jti), userID.String(), wsTokenTTL).Err(); err != nil {
+		a.Log.Error("Failed to store WS token", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to generate token", nil, "")
+	}
+
 	return r.SendEnvelope(map[string]string{"token": signed})
+}
+
+// consumeWSToken validates a WebSocket ticket and uses it up.
+func (a *App) consumeWSToken(tokenString string) (*middleware.JWTClaims, error) {
+	claims, err := middleware.ParseToken(tokenString, a.Config.JWT.Secret, middleware.TokenTypeWS)
+	if err != nil {
+		return nil, err
+	}
+	if claims.ID == "" {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	deleted, err := a.Redis.Del(ctx, wsTokenKey(claims.ID)).Result()
+	if err != nil {
+		return nil, err
+	}
+	if deleted == 0 {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	return claims, nil
 }

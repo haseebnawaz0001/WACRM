@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -35,6 +36,19 @@ const (
 	AuthMethodAPIKey = "api_key"
 )
 
+// Token types carried in the "typ" claim. Each kind of token is accepted only
+// where it belongs: a refresh token is not a bearer credential, an access token
+// cannot be exchanged for a new session, and a WebSocket ticket is good for one
+// upgrade and nothing else (SEC-03).
+const (
+	TokenTypeAccess  = "access"
+	TokenTypeRefresh = "refresh"
+	TokenTypeWS      = "ws"
+)
+
+// TokenIssuer is the "iss" claim on every token this server signs.
+const TokenIssuer = "whatomate"
+
 // JWTClaims represents JWT claims
 type JWTClaims struct {
 	UserID         uuid.UUID  `json:"user_id"`
@@ -42,7 +56,33 @@ type JWTClaims struct {
 	Email          string     `json:"email"`
 	RoleID         *uuid.UUID `json:"role_id,omitempty"`
 	IsSuperAdmin   bool       `json:"is_super_admin"`
+	// TokenType is one of TokenTypeAccess, TokenTypeRefresh or TokenTypeWS.
+	// Tokens signed before the claim existed have it empty and are rejected
+	// everywhere, so those sessions get a 401 and sign in again.
+	TokenType string `json:"typ"`
 	jwt.RegisteredClaims
+}
+
+// ParseToken verifies a token's signature, expiry, issuer and type, and
+// returns its claims. Any failure returns an error; callers answer 401.
+func ParseToken(tokenString, secret, wantType string) (*JWTClaims, error) {
+	claims := &JWTClaims{}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
+		return []byte(secret), nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(TokenIssuer))
+	if err != nil {
+		return nil, err
+	}
+	if !token.Valid {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	if claims.TokenType != wantType {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	if claims.UserID == uuid.Nil {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	return claims, nil
 }
 
 // RequestLogger logs incoming requests
@@ -116,39 +156,80 @@ func SecurityHeaders() fastglue.FastMiddleware {
 	}
 }
 
-// Recovery recovers from panics
-func Recovery(log logf.Logger) fastglue.FastMiddleware {
-	return func(r *fastglue.Request) *fastglue.Request {
+// RecoverPanics wraps the server's top-level handler so a panic in any route,
+// middleware or hook becomes a logged 500 for that one request instead of
+// taking the process (and every tenant on it) down. fasthttp does not recover
+// panics itself, and a fastglue Before hook cannot: its deferred recover runs
+// when the hook returns, before the handler has even been called (SEC-06).
+func RecoverPanics(log logf.Logger, next fasthttp.RequestHandler) fasthttp.RequestHandler {
+	return func(ctx *fasthttp.RequestCtx) {
 		defer func() {
-			if err := recover(); err != nil {
-				log.Error("Panic recovered", "error", err, "path", string(r.RequestCtx.Path()))
-				r.RequestCtx.SetStatusCode(fasthttp.StatusInternalServerError)
-				r.RequestCtx.SetBodyString(`{"status":"error","message":"Internal server error"}`)
+			if rec := recover(); rec != nil {
+				log.Error("Panic recovered",
+					"error", rec,
+					"method", string(ctx.Method()),
+					"path", string(ctx.Path()),
+					"stack", string(debug.Stack()))
+				ctx.Response.Reset()
+				ctx.SetStatusCode(fasthttp.StatusInternalServerError)
+				ctx.SetContentType("application/json")
+				ctx.SetBodyString(`{"status":"error","message":"Something went wrong on our side. Please try again."}`)
 			}
 		}()
-		return r
+		next(ctx)
 	}
 }
 
 // Auth validates JWT tokens (legacy - use AuthWithDB for API key support)
 func Auth(secret string) fastglue.FastMiddleware {
-	return AuthWithDB(secret, nil)
+	return AuthWithOptions(AuthOptions{Secret: secret})
 }
 
 // AuthWithDB validates both JWT tokens and API keys
 func AuthWithDB(secret string, db *gorm.DB) fastglue.FastMiddleware {
+	return AuthWithOptions(AuthOptions{Secret: secret, DB: db})
+}
+
+// SessionStatus is what the server currently knows about a signed-in user in
+// one organization, as opposed to what their token said when it was issued.
+type SessionStatus struct {
+	// Allowed is false when the user is deactivated, deleted, or no longer a
+	// member of the organization the request is for.
+	Allowed bool
+	// IsSuperAdmin is the current flag. It replaces the token's claim, so a
+	// revoked super admin loses the role on the next request (SEC-13).
+	IsSuperAdmin bool
+}
+
+// SessionChecker reports a user's current status in an organization. It runs
+// on every authenticated request, so implementations should cache.
+type SessionChecker func(userID, orgID uuid.UUID) (SessionStatus, error)
+
+// AuthOptions configures AuthWithOptions.
+type AuthOptions struct {
+	Secret string
+	// DB enables API key authentication. Nil means JWT only.
+	DB *gorm.DB
+	// Session, when set, re-checks every request against the user's current
+	// status, so deactivation and removal take effect at once rather than
+	// when the access token expires (SEC-04, SEC-08).
+	Session SessionChecker
+}
+
+// AuthWithOptions validates JWT access tokens and API keys.
+func AuthWithOptions(opts AuthOptions) fastglue.FastMiddleware {
 	return func(r *fastglue.Request) *fastglue.Request {
 		authHeader := string(r.RequestCtx.Request.Header.Peek("Authorization"))
 		apiKey := string(r.RequestCtx.Request.Header.Peek("X-API-Key"))
 
 		// Try API key authentication first
-		if apiKey != "" && db != nil {
-			if validateAPIKey(r, apiKey, db) {
-				return r
+		if apiKey != "" && opts.DB != nil {
+			if !validateAPIKey(r, apiKey, opts.DB) {
+				// API key was provided but invalid
+				_ = r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid API key", nil, "")
+				return nil
 			}
-			// API key was provided but invalid
-			_ = r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid API key", nil, "")
-			return nil
+			return checkSession(r, opts.Session)
 		}
 
 		// Fall back to JWT authentication (Bearer header or cookie)
@@ -172,19 +253,11 @@ func AuthWithDB(secret string, db *gorm.DB) fastglue.FastMiddleware {
 			return nil
 		}
 
-		// Parse and validate token
-		token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (any, error) {
-			return []byte(secret), nil
-		})
-
-		if err != nil || !token.Valid {
+		// Only access tokens are bearer credentials. Refresh and WebSocket
+		// tokens, and tokens signed before token types existed, are refused.
+		claims, err := ParseToken(tokenString, opts.Secret, TokenTypeAccess)
+		if err != nil {
 			_ = r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid or expired token", nil, "")
-			return nil
-		}
-
-		claims, ok := token.Claims.(*JWTClaims)
-		if !ok {
-			_ = r.SendErrorEnvelope(fasthttp.StatusUnauthorized, "Invalid token claims", nil, "")
 			return nil
 		}
 
@@ -198,8 +271,30 @@ func AuthWithDB(secret string, db *gorm.DB) fastglue.FastMiddleware {
 		r.RequestCtx.SetUserValue(ContextKeyIsSuperAdmin, claims.IsSuperAdmin)
 		r.RequestCtx.SetUserValue(ContextKeyAuthMethod, AuthMethodJWT)
 
+		return checkSession(r, opts.Session)
+	}
+}
+
+// checkSession applies the SessionChecker to an authenticated request.
+func checkSession(r *fastglue.Request, check SessionChecker) *fastglue.Request {
+	if check == nil {
 		return r
 	}
+	userID, _ := r.RequestCtx.UserValue(ContextKeyUserID).(uuid.UUID)
+	orgID, _ := r.RequestCtx.UserValue(ContextKeyOrganizationID).(uuid.UUID)
+	status, err := check(userID, orgID)
+	if err != nil {
+		_ = r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable,
+			"We couldn't check your session just now. Please try again in a moment.", nil, "")
+		return nil
+	}
+	if !status.Allowed {
+		_ = r.SendErrorEnvelope(fasthttp.StatusUnauthorized,
+			"Your session has ended. Please sign in again.", nil, "")
+		return nil
+	}
+	r.RequestCtx.SetUserValue(ContextKeyIsSuperAdmin, status.IsSuperAdmin)
+	return r
 }
 
 // validateAPIKey validates an API key and sets context values

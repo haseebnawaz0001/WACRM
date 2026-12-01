@@ -77,6 +77,15 @@ const form = ref({
   is_super_admin: false,
 })
 
+// Changing your own email needs your current password, and your own password
+// is changed on the profile page, which asks for the current one. Without
+// that, an unlocked browser was enough to take the account over.
+const currentPassword = ref('')
+const selfEmailChanged = computed(() =>
+  isSelf.value && !!user.value && form.value.email.trim().toLowerCase() !== user.value.email.toLowerCase())
+// Your own role is changed by someone else.
+const roleLocked = computed(() => !canWrite.value || (isSelf.value && !isSuperAdmin.value))
+
 const breadcrumbs = computed(() => [
   { label: t('nav.settings'), href: '/settings' },
   { label: t('nav.users'), href: '/settings/users' },
@@ -142,10 +151,18 @@ async function save() {
       role_id: form.value.role_id,
       is_active: form.value.is_active,
     }
-    if (form.value.password) data.password = form.value.password
+    if (form.value.password && !isSelf.value) data.password = form.value.password
+    if (selfEmailChanged.value) {
+      if (!currentPassword.value) {
+        toast.error(t('users.currentPasswordForEmail'))
+        return
+      }
+      data.current_password = currentPassword.value
+    }
     if (isSuperAdmin.value) data.is_super_admin = form.value.is_super_admin
 
     await usersStore.updateUser(user.value.id, data)
+    currentPassword.value = ''
     toast.success(t('common.updatedSuccess', { resource: t('resources.User') }))
     await loadUser()
   } catch (e) {
@@ -236,16 +253,25 @@ onMounted(async () => {
             <Label class="text-xs">{{ $t('common.email') }} <span class="text-destructive">*</span></Label>
             <Input v-model="form.email" type="email" :disabled="!canWrite || isMember" />
           </div>
-          <div v-if="!isMember" class="space-y-1.5">
+          <div v-if="selfEmailChanged" class="space-y-1.5">
+            <Label class="text-xs">{{ $t('users.currentPassword') }} <span class="text-destructive">*</span></Label>
+            <Input v-model="currentPassword" type="password" autocomplete="current-password" />
+            <p class="text-[11px] text-muted-foreground">{{ $t('users.currentPasswordForEmail') }}</p>
+          </div>
+          <div v-if="!isMember && !isSelf" class="space-y-1.5">
             <Label class="text-xs">
               {{ $t('users.password') }}
               <span class="text-muted-foreground">{{ $t('users.keepExisting') }}</span>
             </Label>
             <Input v-model="form.password" type="password" :placeholder="$t('users.passwordPlaceholder')" :disabled="!canWrite" />
           </div>
+          <p v-else-if="isSelf" class="text-xs text-muted-foreground">
+            {{ $t('users.ownPasswordHint') }}
+            <RouterLink to="/profile" class="link">{{ $t('users.goToProfile') }}</RouterLink>
+          </p>
           <div class="space-y-1.5">
             <Label class="text-xs">{{ $t('users.role') }} <span class="text-destructive">*</span></Label>
-            <Select v-model="form.role_id" :disabled="!canWrite">
+            <Select v-model="form.role_id" :disabled="roleLocked">
               <SelectTrigger :aria-label="$t('users.role')">
                 <SelectValue :placeholder="$t('users.selectRole')">
                   <template v-if="form.role_id">

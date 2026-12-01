@@ -179,6 +179,10 @@ func (a *App) CreateRole(r *fastglue.Request) error {
 		a.Log.Error("Failed to fetch permissions", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create role", nil, "")
 	}
+	// A role can only carry permissions its creator holds (SEC-12).
+	if !a.canGrantPermissions(userID, orgID, permissionKeys(permissions)) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgRoleTooPowerful, nil, "")
+	}
 
 	role := models.CustomRole{
 		BaseModel:      models.BaseModel{ID: uuid.New()},
@@ -246,6 +250,29 @@ func (a *App) UpdateRole(r *fastglue.Request) error {
 	var req RoleRequest
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
+	}
+
+	// Privilege guards (SEC-12). Editing the role you hold is how a manager
+	// with roles:write made themselves admin; editing a role with more access
+	// than yours, or adding permissions you lack, is the same thing by another
+	// route.
+	if _, actorSuper := a.actorPermissions(userID, orgID); !actorSuper {
+		if a.actorRoleID(userID, orgID) == role.ID {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgEditOwnRole, nil, "")
+		}
+		if !a.canGrantPermissions(userID, orgID, permissionKeys(role.Permissions)) {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgEditHigherRole, nil, "")
+		}
+		if len(req.Permissions) > 0 {
+			requested, err := a.getPermissionsByKeys(req.Permissions)
+			if err != nil {
+				a.Log.Error("Failed to fetch permissions", "error", err)
+				return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update role", nil, "")
+			}
+			if !a.canGrantPermissions(userID, orgID, permissionKeys(requested)) {
+				return r.SendErrorEnvelope(fasthttp.StatusForbidden, msgRoleTooPowerful, nil, "")
+			}
+		}
 	}
 
 	if role.IsSystem {
@@ -372,11 +399,30 @@ func (a *App) DeleteRole(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot delete system roles", nil, "")
 	}
 
-	// Check if any users have this role
-	var userCount int64
-	a.DB.Model(&models.User{}).Where("role_id = ?", id).Count(&userCount)
-	if userCount > 0 {
+	// Check if anyone holds this role, either as their home-org role or as
+	// their role in this org's membership. Counting only users.role_id let a
+	// role that members still held be deleted, leaving them with a dangling
+	// role and no permissions (SEC-29).
+	var userCount, memberCount int64
+	if err := a.DB.Model(&models.User{}).Where("role_id = ?", id).Count(&userCount).Error; err != nil {
+		a.Log.Error("Failed to count role users", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete role", nil, "")
+	}
+	if err := a.DB.Model(&models.UserOrganization{}).Where("role_id = ?", id).Count(&memberCount).Error; err != nil {
+		a.Log.Error("Failed to count role members", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete role", nil, "")
+	}
+	if userCount > 0 || memberCount > 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Cannot delete role with assigned users", nil, "")
+	}
+	// An open invite that grants this role would fail when used; say so now.
+	var inviteCount int64
+	a.DB.Model(&models.OrganizationInvite{}).
+		Where("role_id = ? AND revoked = ? AND expires_at > ? AND use_count < max_uses", id, false, time.Now()).
+		Count(&inviteCount)
+	if inviteCount > 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+			"Open invites give people this role. Cancel those invites on the Users page first.", nil, "")
 	}
 
 	// Load permissions for audit snapshot before deletion
@@ -584,4 +630,13 @@ func (a *App) recordPermissionRevocations(role *models.CustomRole, before, after
 				"error", err, "role_id", role.ID)
 		}
 	}
+}
+
+// permissionKeys turns permissions into "resource:action" keys.
+func permissionKeys(perms []models.Permission) []string {
+	keys := make([]string, 0, len(perms))
+	for _, p := range perms {
+		keys = append(keys, p.Resource+":"+p.Action)
+	}
+	return keys
 }

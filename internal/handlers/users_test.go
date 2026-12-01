@@ -453,8 +453,10 @@ func TestApp_UpdateUser(t *testing.T) {
 		)
 
 		newEmail := testutil.UniqueEmail("update-email-new")
+		// Changing your own email needs your current password (SEC-12).
 		reqBody := map[string]any{
-			"email": newEmail,
+			"email":            newEmail,
+			"current_password": "password123",
 		}
 
 		req := testutil.NewJSONRequest(t, reqBody)
@@ -486,8 +488,10 @@ func TestApp_UpdateUser(t *testing.T) {
 			testutil.WithEmail(testutil.UniqueEmail("update-dup-user")),
 		)
 
+		// Changing your own email needs your current password (SEC-12).
 		reqBody := map[string]any{
-			"email": existingEmail,
+			"email":            existingEmail,
+			"current_password": "password123",
 		}
 
 		req := testutil.NewJSONRequest(t, reqBody)

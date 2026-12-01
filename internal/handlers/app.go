@@ -11,6 +11,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/assignment"
 	"github.com/shridarpatil/whatomate/internal/calling"
 	"github.com/shridarpatil/whatomate/internal/config"
+	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/storage"
 	"github.com/shridarpatil/whatomate/internal/tts"
@@ -73,6 +74,13 @@ func (a *App) getOrgID(r *fastglue.Request) (uuid.UUID, error) {
 		defaultOrgID = parsed
 	default:
 		return uuid.Nil, errors.New("organization_id is not a valid UUID")
+	}
+
+	// An API key belongs to one org and acts only there. Honouring the header
+	// for keys let a key made in org A act in every org its creator could
+	// reach, and a super admin's key in every tenant (SEC-09).
+	if method, _ := r.RequestCtx.UserValue(middleware.ContextKeyAuthMethod).(string); method == middleware.AuthMethodAPIKey {
+		return defaultOrgID, nil
 	}
 
 	// Check for X-Organization-ID header to switch organizations

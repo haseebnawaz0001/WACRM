@@ -169,32 +169,30 @@ test.describe('Users - Role-based Access', () => {
   })
 })
 
-test.describe('Users - Copy Invite Link', () => {
+test.describe('Users - Invite People', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page)
     await page.goto('/settings/users')
     await page.waitForLoadState('networkidle')
   })
 
-  test('should show copy invite link button', async ({ page }) => {
-    const copyButton = page.getByRole('button', { name: /Copy Invite Link/i })
-    await expect(copyButton).toBeVisible()
+  test('should show invite people button', async ({ page }) => {
+    await expect(page.getByRole('button', { name: /Invite people/i })).toBeVisible()
   })
 
-  test('should copy invite link to clipboard', async ({ page, context }) => {
-    // Grant clipboard permission
+  test('should create an invite link and copy it', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 
-    const copyButton = page.getByRole('button', { name: /Copy Invite Link/i })
-    await copyButton.click()
+    await page.getByRole('button', { name: /Invite people/i }).click()
+    await page.getByRole('button', { name: /Create link/i }).click()
 
-    // Should show success toast
     const toast = page.locator('[data-sonner-toast]')
     await expect(toast).toBeVisible({ timeout: 5000 })
 
-    // Verify clipboard contains a registration URL with org param
+    // The link carries an invite token, never the organization ID.
     const clipboardText = await page.evaluate(() => navigator.clipboard.readText())
-    expect(clipboardText).toContain('/register?org=')
+    expect(clipboardText).toContain('/register?invite=')
+    expect(clipboardText).not.toContain('org=')
   })
 })
 

@@ -148,10 +148,10 @@ func TestApp_Register_Success(t *testing.T) {
 	defaultRole := testutil.CreateTestRoleExact(t, app.DB, org.ID, "agent", true, true, nil)
 
 	req := testutil.NewJSONRequest(t, map[string]any{
-		"email":           email,
-		"password":        "securepassword123",
-		"full_name":       "New User",
-		"organization_id": org.ID.String(),
+		"email":        email,
+		"password":     "securepassword123",
+		"full_name":    "New User",
+		"invite_token": seedInvite(t, app, org.ID),
 	})
 
 	err := app.Register(req)
@@ -210,10 +210,10 @@ func TestApp_Register_EmailAlreadyExists_WrongPassword(t *testing.T) {
 	testutil.CreateTestRoleExact(t, app.DB, org2.ID, "agent", true, true, nil)
 
 	req := testutil.NewJSONRequest(t, map[string]any{
-		"email":           email,
-		"password":        "wrongpassword123",
-		"full_name":       "Another User",
-		"organization_id": org2.ID.String(),
+		"email":        email,
+		"password":     "wrongpassword123",
+		"full_name":    "Another User",
+		"invite_token": seedInvite(t, app, org2.ID),
 	})
 
 	err := app.Register(req)
@@ -232,10 +232,10 @@ func TestApp_Register_ExistingUser_JoinsNewOrg(t *testing.T) {
 	testutil.CreateTestRoleExact(t, app.DB, org2.ID, "agent", true, true, nil)
 
 	req := testutil.NewJSONRequest(t, map[string]any{
-		"email":           email,
-		"password":        "password123",
-		"full_name":       "Same User",
-		"organization_id": org2.ID.String(),
+		"email":        email,
+		"password":     "password123",
+		"full_name":    "Same User",
+		"invite_token": seedInvite(t, app, org2.ID),
 	})
 
 	err := app.Register(req)
@@ -262,7 +262,7 @@ func TestApp_RefreshToken_Success(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithEmail(testutil.UniqueEmail("refresh")), testutil.WithPassword("password123"))
-	refreshToken := testutil.GenerateTestRefreshToken(t, user, testutil.TestJWTSecret, 7*24*time.Hour)
+	refreshToken := storedRefreshToken(t, app, user)
 
 	req := testutil.NewJSONRequest(t, map[string]string{
 		"refresh_token": refreshToken,
@@ -328,7 +328,7 @@ func TestApp_RefreshToken_UserNotFound(t *testing.T) {
 		OrganizationID: uuid.New(),
 		Email:          "fake@example.com",
 	}
-	token := testutil.GenerateTestRefreshToken(t, fakeUser, testutil.TestJWTSecret, 7*24*time.Hour)
+	token := storedRefreshToken(t, app, fakeUser)
 
 	req := testutil.NewJSONRequest(t, map[string]string{
 		"refresh_token": token,
@@ -343,7 +343,7 @@ func TestApp_RefreshToken_DisabledUser(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithEmail(testutil.UniqueEmail("disabled")), testutil.WithPassword("password123"), testutil.WithInactive())
-	token := testutil.GenerateTestRefreshToken(t, user, testutil.TestJWTSecret, 7*24*time.Hour)
+	token := storedRefreshToken(t, app, user)
 
 	req := testutil.NewJSONRequest(t, map[string]string{
 		"refresh_token": token,

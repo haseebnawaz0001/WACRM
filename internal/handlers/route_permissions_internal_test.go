@@ -19,6 +19,7 @@ var routesWithoutPermissionCheck = map[string]string{
 	"ReadyCheck":            "public readiness probe",
 	"Login":                 "public: authentication",
 	"Register":              "public: authentication",
+	"GetInvitePreview":      "public: needs the invite's secret token; shows only the org name and role",
 	"Logout":                "clears the caller's own session",
 	"RefreshToken":          "public: token refresh via cookie",
 	"GetWSToken":            "issues a websocket token for the caller's own session",

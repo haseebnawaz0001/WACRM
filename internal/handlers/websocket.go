@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"github.com/fasthttp/websocket"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	ws "github.com/shridarpatil/whatomate/internal/websocket"
@@ -53,23 +52,15 @@ func (a *App) WebSocketHandler(r *fastglue.Request) error {
 	return nil
 }
 
-// validateWSTokenFn returns a function that validates a JWT token
-// and returns user ID and organization ID.
+// validateWSTokenFn returns a function that validates a WebSocket ticket from
+// GetWSToken and returns user ID and organization ID. Only typ=ws tokens are
+// accepted, each one once (SEC-03).
 func (a *App) validateWSTokenFn() ws.AuthenticateFn {
 	return func(tokenString string) (uuid.UUID, uuid.UUID, error) {
-		token, err := jwt.ParseWithClaims(tokenString, &middleware.JWTClaims{}, func(token *jwt.Token) (any, error) {
-			return []byte(a.Config.JWT.Secret), nil
-		})
-
-		if err != nil || !token.Valid {
+		claims, err := a.consumeWSToken(tokenString)
+		if err != nil {
 			return uuid.Nil, uuid.Nil, err
 		}
-
-		claims, ok := token.Claims.(*middleware.JWTClaims)
-		if !ok {
-			return uuid.Nil, uuid.Nil, jwt.ErrTokenInvalidClaims
-		}
-
 		return claims.UserID, claims.OrganizationID, nil
 	}
 }

@@ -235,7 +235,7 @@ var routePermissions = map[string]routeAccess{
 	"PUT /api/deals/{id}":                                    needs(models.ResourceDeals, models.ActionWrite),            // UpdateDeal
 	"GET /api/deals/{id}/history":                            needs(models.ResourceDeals, models.ActionRead),             // DealHistory
 	"POST /api/deals/{id}/move":                              needs(models.ResourceDeals, models.ActionWrite),            // MoveDeal
-	"GET /api/embedded-signup/config":                        public(),                                                   // GetEmbeddedSignupConfig
+	"GET /api/embedded-signup/config":                        self(),                                                     // GetEmbeddedSignupConfig — reads the caller's org
 	"POST /api/export":                                       needs("config.Resource", models.ActionExport),              // ExportData
 	"GET /api/export/{table}/config":                         needs("config.Resource", models.ActionExport),              // GetExportConfig
 	"GET /api/flows":                                         needs(models.ResourceFlowsWhatsApp, models.ActionRead),     // ListFlows
@@ -358,6 +358,10 @@ var routePermissions = map[string]routeAccess{
 	"PUT /api/templates/{id}":                                needs(models.ResourceTemplates, models.ActionWrite),        // UpdateTemplate
 	"POST /api/templates/{id}/publish":                       needs(models.ResourceTemplates, models.ActionWrite),        // SubmitTemplate
 	"GET /api/users":                                         needs(models.ResourceUsers, models.ActionRead),             // ListUsers
+	"GET /api/invites":                                       needs(models.ResourceUsers, models.ActionWrite),            // ListInvites
+	"POST /api/invites":                                      needs(models.ResourceUsers, models.ActionWrite),            // CreateInvite
+	"DELETE /api/invites/{id}":                               needs(models.ResourceUsers, models.ActionWrite),            // RevokeInvite
+	"GET /api/auth/invites/{token}":                          public(),                                                   // GetInvitePreview
 	"POST /api/users":                                        needs(models.ResourceUsers, models.ActionWrite),            // CreateUser
 	"DELETE /api/users/{id}":                                 needs(models.ResourceUsers, models.ActionDelete),           // DeleteUser
 	"GET /api/variables":                                     needs(models.ResourceChat, models.ActionRead),              // GetVariableCatalog

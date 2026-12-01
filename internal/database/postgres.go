@@ -146,6 +146,8 @@ func GetMigrationModels() []MigrationModel {
 
 		// batch D (code review)
 		{"CRMEventDelivery", &models.CRMEventDelivery{}},
+		// batch A (code review)
+		{"OrganizationInvite", &models.OrganizationInvite{}},
 	}
 }
 
@@ -424,6 +426,9 @@ func getIndexes() []string {
 		// and works each sink/target lane oldest first.
 		`CREATE INDEX IF NOT EXISTS idx_crm_event_deliveries_due ON crm_event_deliveries(next_attempt_at) WHERE status = 'pending'`,
 		`CREATE INDEX IF NOT EXISTS idx_crm_event_deliveries_lane ON crm_event_deliveries(sink, target, occurred_at, id) WHERE status = 'pending'`,
+		// batch A (code review)
+		// Invites are listed per org, newest first (SEC-07).
+		`CREATE INDEX IF NOT EXISTS idx_organization_invites_org_created ON organization_invites(organization_id, created_at DESC)`,
 	}
 }
 

@@ -180,6 +180,8 @@ func runMigrations(db *gorm.DB) error {
 		&models.AutomationContactState{},
 		&models.AutomationWait{},
 		&models.CRMEventDelivery{},
+		// batch A (code review)
+		&models.OrganizationInvite{},
 	)
 }
 
@@ -189,6 +191,7 @@ func cleanupTables(db *gorm.DB) {
 	tables := []string{
 		// CRM event outbox and webhook delivery log
 		"crm_event_outbox",
+		"organization_invites",
 		"crm_event_deliveries",
 		"webhook_deliveries",
 		"contact_activities",
@@ -264,6 +267,7 @@ func TruncateTables(db *gorm.DB) {
 	tables := []string{
 		// CRM event outbox and webhook delivery log
 		"crm_event_outbox",
+		"organization_invites",
 		"crm_event_deliveries",
 		"webhook_deliveries",
 		"contact_activities",

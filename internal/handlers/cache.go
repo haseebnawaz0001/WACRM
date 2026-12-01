@@ -22,7 +22,9 @@ const (
 	webhooksCacheTTL        = 6 * time.Hour
 	slaSettingsCacheTTL     = 6 * time.Hour
 	aiContextsCacheTTL      = 6 * time.Hour
-	userPermissionsCacheTTL = 6 * time.Hour
+	// User permissions carry the super-admin flag, which short-circuits every
+	// check, so a missed invalidation must not outlive minutes (SEC-13).
+	userPermissionsCacheTTL = 15 * time.Minute
 	rolePermissionsCacheTTL = 6 * time.Hour
 	tagsCacheTTL            = 6 * time.Hour
 
@@ -467,15 +469,20 @@ func (a *App) getUserPermissionsCached(userID uuid.UUID, orgIDs ...uuid.UUID) (*
 	// user's home-org role (possibly admin) into a tenant they only belong to as
 	// a plain member. The fallback survives only for the user's own org, where
 	// legacy rows may predate user_organizations.
+	//
+	// A removed member's soft-deleted row counts as "not a member": the
+	// home-org fallback used to hand a removed home-org member their old role
+	// back (SEC-08). A deactivated user gets nothing (SEC-04).
 	var roleID *uuid.UUID
+	if !user.IsActive {
+		return nil, gorm.ErrRecordNotFound
+	}
 	if orgID != uuid.Nil {
-		var userOrg models.UserOrganization
-		if err := a.DB.Where("user_id = ? AND organization_id = ?", userID, orgID).First(&userOrg).Error; err == nil {
-			roleID = userOrg.RoleID
+		memberRole, _, err := a.membershipRole(a.DB, &user, orgID)
+		if err != nil {
+			return nil, err
 		}
-		if roleID == nil && orgID == user.OrganizationID {
-			roleID = user.RoleID
-		}
+		roleID = memberRole
 	} else {
 		roleID = user.RoleID
 	}

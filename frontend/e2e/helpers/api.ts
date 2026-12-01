@@ -81,12 +81,25 @@ export class ApiHelper {
     await this.login('admin@test.com', 'password')
   }
 
-  // Register a user into an existing organization
+  // Create an invite to an organization and return its token. Joining an
+  // organization needs one; the org ID alone no longer works.
+  async createInvite(orgId?: string, data: { email?: string; role_id?: string; max_uses?: number } = {}): Promise<string> {
+    const headers: Record<string, string> = { ...this.csrfHeaders }
+    if (orgId) headers['X-Organization-ID'] = orgId
+    const response = await this.request.post(`${BASE_URL}/api/invites`, { headers, data })
+    if (!response.ok()) {
+      throw new Error(`Failed to create invite: ${await response.text()}`)
+    }
+    const result = await response.json()
+    return result.data.token
+  }
+
+  // Register a user from an invite
   async register(data: {
     email: string
     password: string
     full_name: string
-    organization_id: string
+    invite_token: string
   }): Promise<{ user: User }> {
     // CSRF header is required because the shared request context may carry a
     // whm_csrf cookie from a prior login; the double-submit check will reject

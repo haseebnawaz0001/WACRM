@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useInvitesStore, type InvitePreview } from '@/stores/invites'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,6 +14,7 @@ const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const invitesStore = useInvitesStore()
 
 const fullName = ref('')
 const email = ref('')
@@ -20,10 +22,31 @@ const password = ref('')
 const confirmPassword = ref('')
 const isLoading = ref(false)
 
-const organizationId = computed(() => (route.query.org as string) || '')
+// Sign-up needs an invite link (/register?invite=<token>). The old
+// /register?org=<id> links no longer let anyone in, so they land on the same
+// "ask for an invite" message as a missing link.
+const inviteToken = computed(() => (route.query.invite as string) || '')
+const invite = ref<InvitePreview | null>(null)
+const inviteChecked = ref(false)
+const inviteInvalid = ref(false)
+
+onMounted(async () => {
+  if (!inviteToken.value) {
+    inviteChecked.value = true
+    return
+  }
+  try {
+    invite.value = await invitesStore.fetchPreview(inviteToken.value)
+    if (invite.value.email) email.value = invite.value.email
+  } catch {
+    inviteInvalid.value = true
+  } finally {
+    inviteChecked.value = true
+  }
+})
 
 const handleRegister = async () => {
-  if (!organizationId.value) {
+  if (!inviteToken.value || !invite.value) {
     toast.error(t('auth.invitationRequired'))
     return
   }
@@ -50,7 +73,7 @@ const handleRegister = async () => {
       full_name: fullName.value,
       email: email.value,
       password: password.value,
-      organization_id: organizationId.value
+      invite_token: inviteToken.value
     })
     toast.success(t('auth.registrationSuccess'))
     router.push('/')
@@ -77,15 +100,20 @@ const handleRegister = async () => {
         </div>
         <h2 class="text-2xl font-bold text-white light:text-gray-900">{{ $t('auth.createAccount') }}</h2>
         <p class="text-white/50 light:text-gray-500">
-          {{ $t('auth.createAccountDesc') }}
+          <template v-if="invite">{{ $t('auth.inviteJoining', { org: invite.organization_name }) }}</template>
+          <template v-else>{{ $t('auth.createAccountDesc') }}</template>
         </p>
       </div>
 
-      <!-- Arrived without an invitation: there is nothing to fill in. -->
-      <template v-if="!organizationId">
+      <div v-if="!inviteChecked" class="px-8 pb-8 flex justify-center">
+        <Loader2 class="h-5 w-5 animate-spin text-white/50 light:text-gray-500" />
+      </div>
+
+      <!-- Arrived without a usable invitation: there is nothing to fill in. -->
+      <template v-else-if="!invite">
         <div class="px-8 pb-4">
           <p class="text-sm text-center text-white/50 light:text-gray-500">
-            {{ $t('auth.invitationRequired') }}
+            {{ inviteInvalid ? $t('auth.inviteInvalid') : $t('auth.invitationRequired') }}
           </p>
         </div>
         <div class="px-8 pb-8">
@@ -100,6 +128,9 @@ const handleRegister = async () => {
       <!-- Came in on an invitation link. -->
       <form v-else @submit.prevent="handleRegister">
         <div class="px-8 pb-4 space-y-4">
+          <p v-if="invite.email" class="text-xs text-white/50 light:text-gray-500">
+            {{ $t('auth.inviteEmailLocked') }}
+          </p>
           <div class="space-y-2">
             <Label for="fullName" class="text-white/70 light:text-gray-700">{{ $t('auth.fullName') }}</Label>
             <Input
@@ -118,7 +149,7 @@ const handleRegister = async () => {
               v-model="email"
               type="email"
               :placeholder="$t('auth.emailPlaceholder')"
-              :disabled="isLoading"
+              :disabled="isLoading || !!invite?.email"
               autocomplete="email"
             />
           </div>
@@ -151,9 +182,9 @@ const handleRegister = async () => {
         </div>
       </form>
 
-      <div v-if="organizationId" class="px-8 pb-8">
+      <div v-if="invite" class="px-8 pb-8">
         <p class="text-sm text-center text-white/50 light:text-gray-500">
-          {{ $t('auth.alreadyHaveAccount') }}
+          {{ $t('auth.inviteExistingAccount') }}
           <RouterLink to="/login" class="text-emerald-400 light:text-emerald-600 hover:underline">
             {{ $t('auth.signIn') }}
           </RouterLink>

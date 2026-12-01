@@ -15,6 +15,7 @@ import { useUsersStore, type User } from '@/stores/users'
 import { useAuthStore } from '@/stores/auth'
 import { useRolesStore } from '@/stores/roles'
 import { useOrganizationsStore } from '@/stores/organizations'
+import { useInvitesStore, inviteLink, type Invite } from '@/stores/invites'
 import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, UserMinus, User as UserIcon, Shield, ShieldCheck, UserCog, Users, Link, UserPlus, Loader2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
@@ -180,16 +181,70 @@ async function submitAddExisting() {
   }
 }
 
-async function copyInviteLink() {
-  const orgId = organizationsStore.selectedOrgId || authStore.organizationId
-  const basePath = ((window as any).__BASE_PATH__ ?? '').replace(/\/$/, '')
-  const url = `${window.location.origin}${basePath}/register?org=${orgId}`
+// Invites (code review SEC-07). The old permanent "/register?org=<id>" link let
+// anyone who had ever seen it join; an invite expires, can be cancelled, and
+// can be limited to one address.
+const invitesStore = useInvitesStore()
+const isInviteOpen = ref(false)
+const inviteEmail = ref('')
+const inviteRoleId = ref('')
+const inviteDays = ref('7')
+const inviteUses = ref(1)
+const inviteSubmitting = ref(false)
+const createdInviteLink = ref('')
+const openInvites = computed(() => invitesStore.invites.filter(i => i.status === 'active'))
+
+function openInviteDialog() {
+  inviteEmail.value = ''
+  inviteRoleId.value = getDefaultRoleId()
+  inviteDays.value = '7'
+  inviteUses.value = 1
+  createdInviteLink.value = ''
+  isInviteOpen.value = true
+  invitesStore.fetchInvites().catch(() => toast.error(t('users.invitesLoadFailed')))
+}
+
+async function submitInvite() {
+  const email = inviteEmail.value.trim()
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast.error(t('validation.email')); return }
+  inviteSubmitting.value = true
   try {
-    await navigator.clipboard.writeText(url)
+    const { token } = await invitesStore.createInvite({
+      email: email || undefined,
+      role_id: inviteRoleId.value || undefined,
+      expires_in_days: Number(inviteDays.value),
+      max_uses: email ? 1 : Math.max(1, Math.min(100, Number(inviteUses.value) || 1)),
+    })
+    createdInviteLink.value = inviteLink(token)
+    await copyCreatedLink()
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('users.inviteCreateFailed')))
+  } finally {
+    inviteSubmitting.value = false
+  }
+}
+
+async function copyCreatedLink() {
+  try {
+    await navigator.clipboard.writeText(createdInviteLink.value)
     toast.success(t('users.inviteLinkCopied'))
   } catch {
     toast.error(t('common.clipboardFailed'))
   }
+}
+
+async function cancelInvite(id: string) {
+  try {
+    await invitesStore.revokeInvite(id)
+    toast.success(t('users.inviteCancelled'))
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('users.inviteCancelFailed')))
+  }
+}
+
+function inviteSummary(inv: Invite) {
+  const who = inv.email || t('users.inviteAnyone', { used: inv.use_count, max: inv.max_uses })
+  return `${who} · ${inv.role_name || t('users.noRole')} · ${t('users.inviteExpires', { date: formatDate(inv.expires_at) })}`
 }
 </script>
 
@@ -197,7 +252,7 @@ async function copyInviteLink() {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('users.title')" :icon="Users" :description="$t('users.subtitle')">
       <template #actions>
-        <Button variant="outline" size="sm" @click="copyInviteLink"><Link class="h-4 w-4 mr-2" />{{ $t('users.copyInviteLink') }}</Button>
+        <Button v-if="authStore.hasPermission('users', 'write')" variant="outline" size="sm" @click="openInviteDialog"><Link class="h-4 w-4 mr-2" />{{ $t('users.invitePeople') }}</Button>
         <Button v-if="organizationsStore.isMultiOrg && authStore.hasPermission('organizations', 'assign')" variant="outline" size="sm" @click="openAddExistingDialog"><UserPlus class="h-4 w-4 mr-2" />{{ $t('users.addExistingUser') }}</Button>
         <Button size="sm" @click="openCreateDialog"><Plus class="h-4 w-4 mr-2" />{{ $t('users.addUser') }}</Button>
       </template>
@@ -384,6 +439,82 @@ async function copyInviteLink() {
           <Button @click="submitAddExisting" :disabled="isAddExistingSubmitting || !addExistingEmail.trim()">
             <Loader2 v-if="isAddExistingSubmitting" class="h-4 w-4 mr-2 animate-spin" />
             {{ $t('users.addExistingUser') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Invite people -->
+    <Dialog v-model:open="isInviteOpen">
+      <DialogContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ $t('users.invitePeople') }}</DialogTitle>
+          <DialogDescription>{{ $t('users.inviteDesc') }}</DialogDescription>
+        </DialogHeader>
+
+        <div v-if="createdInviteLink" class="space-y-3 py-2">
+          <Label for="invite-link">{{ $t('users.inviteLinkReady') }}</Label>
+          <div class="flex gap-2">
+            <Input id="invite-link" :model-value="createdInviteLink" readonly class="font-mono text-xs" />
+            <Button variant="outline" @click="copyCreatedLink">{{ $t('users.copyLink') }}</Button>
+          </div>
+          <p class="text-xs text-muted-foreground">{{ $t('users.inviteLinkOnce') }}</p>
+        </div>
+
+        <div v-else class="space-y-4 py-2">
+          <div class="space-y-2">
+            <Label for="invite-email">{{ $t('users.inviteEmailLabel') }}</Label>
+            <Input id="invite-email" v-model="inviteEmail" type="email" :placeholder="$t('users.existingEmailPlaceholder')" />
+            <p class="text-xs text-muted-foreground">{{ $t('users.inviteEmailHint') }}</p>
+          </div>
+          <div class="space-y-2">
+            <Label>{{ $t('users.role') }}</Label>
+            <Select v-model="inviteRoleId">
+              <SelectTrigger :aria-label="$t('users.selectRole')">
+                <SelectValue :placeholder="$t('users.selectRole')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="role in rolesStore.roles" :key="role.id" :value="role.id">
+                  <span class="capitalize">{{ role.name }}</span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="space-y-2">
+              <Label>{{ $t('users.inviteExpiresIn') }}</Label>
+              <Select v-model="inviteDays">
+                <SelectTrigger :aria-label="$t('users.inviteExpiresIn')"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">{{ $t('users.inviteOneDay') }}</SelectItem>
+                  <SelectItem value="7">{{ $t('users.inviteDays', { n: 7 }) }}</SelectItem>
+                  <SelectItem value="30">{{ $t('users.inviteDays', { n: 30 }) }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="space-y-2">
+              <Label for="invite-uses">{{ $t('users.inviteUses') }}</Label>
+              <Input id="invite-uses" v-model.number="inviteUses" type="number" min="1" max="100" :disabled="!!inviteEmail.trim()" />
+            </div>
+          </div>
+        </div>
+
+        <div v-if="openInvites.length" class="border-t pt-3 space-y-2">
+          <p class="text-sm font-medium">{{ $t('users.openInvites') }}</p>
+          <ul class="space-y-1 max-h-48 overflow-y-auto">
+            <li v-for="inv in openInvites" :key="inv.id" class="flex items-center justify-between gap-2 text-sm">
+              <span class="min-w-0 truncate text-muted-foreground">{{ inviteSummary(inv) }}</span>
+              <Button variant="ghost" size="sm" class="shrink-0" @click="cancelInvite(inv.id)">{{ $t('users.cancelInvite') }}</Button>
+            </li>
+          </ul>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" @click="isInviteOpen = false">{{ createdInviteLink ? $t('users.done') : $t('common.cancel') }}</Button>
+          <Button v-if="createdInviteLink" @click="createdInviteLink = ''">{{ $t('users.inviteAnother') }}</Button>
+          <Button v-else :disabled="inviteSubmitting" @click="submitInvite">
+            <Loader2 v-if="inviteSubmitting" class="h-4 w-4 mr-2 animate-spin" />
+            {{ $t('users.createInviteLink') }}
           </Button>
         </DialogFooter>
       </DialogContent>

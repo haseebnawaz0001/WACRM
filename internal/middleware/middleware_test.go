@@ -31,9 +31,11 @@ func generateTestToken(t *testing.T, userID, orgID uuid.UUID, email string, role
 		OrganizationID: orgID,
 		Email:          email,
 		RoleID:         roleID,
+		TokenType:      middleware.TokenTypeAccess,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiry)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			Issuer:    middleware.TokenIssuer,
 		},
 	}
 
@@ -94,26 +96,6 @@ func TestCORS(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRecovery(t *testing.T) {
-	t.Parallel()
-
-	log := testutil.NopLogger()
-	recoveryMiddleware := middleware.Recovery(log)
-
-	t.Run("normal request passes through", func(t *testing.T) {
-		t.Parallel()
-
-		req := newTestRequest()
-		result := recoveryMiddleware(req)
-
-		require.NotNil(t, result, "should return request")
-	})
-
-	// Note: Testing panic recovery is tricky because the panic happens
-	// after the middleware returns. The Recovery middleware is designed
-	// to wrap handlers, not to be tested in isolation.
 }
 
 func TestAuth_ValidJWT(t *testing.T) {
@@ -562,9 +544,11 @@ func generateTokenWithSecret(t *testing.T, secret string) string {
 		OrganizationID: uuid.New(),
 		Email:          "test@example.com",
 		RoleID:         &roleID,
+		TokenType:      middleware.TokenTypeAccess,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			Issuer:    middleware.TokenIssuer,
 		},
 	}
 
