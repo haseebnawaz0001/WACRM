@@ -1182,7 +1182,11 @@
     "confirmDeleteTitle": "Remove SSO Provider",
     "confirmDeleteDescription": "Are you sure you want to remove the {provider} SSO provider? Users will no longer be able to sign in with this provider.",
     "fetchErrorTitle": "Failed to load SSO providers",
-    "fetchErrorDescription": "Something went wrong while loading SSO settings. Please try again."
+    "fetchErrorDescription": "Something went wrong while loading SSO settings. Please try again.",
+    "signInLink": "Your organization's sign-in link",
+    "signInLinkHint": "If another organization on this server uses the same provider, send your team this link. It opens the sign-in page with your organization's SSO buttons.",
+    "signInLinkCopied": "Sign-in link copied",
+    "copySignInLink": "Copy sign-in link"
   },
   "apiKeys": {
     "title": "API Keys",

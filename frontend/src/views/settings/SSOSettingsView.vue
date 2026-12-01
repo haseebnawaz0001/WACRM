@@ -17,6 +17,8 @@ import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { toast } from 'vue-sonner'
 import { ShieldCheck, Settings2, ExternalLink, Info, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { getErrorMessage } from '@/lib/api-utils'
+import { useAuthStore } from '@/stores/auth'
+import { useOrganizationsStore } from '@/stores/organizations'
 
 const { t } = useI18n()
 
@@ -116,6 +118,40 @@ const redirectUrl = computed(() => {
   const basePath = ((window as any).__BASE_PATH__ ?? import.meta.env.BASE_URL ?? '').replace(/\/$/, '')
   return `${baseUrl}${basePath}/api/auth/sso/${editingProvider.value}/callback`
 })
+
+/**
+ * The sign-in link for this organization. When two organizations on one server
+ * set up the same provider, the plain sign-in page can't tell whose SSO to use;
+ * /login?org=<slug> can. The slug reads better than the ID, so use it when the
+ * user's organization list has loaded, and the ID until then.
+ */
+const authStore = useAuthStore()
+const orgStore = useOrganizationsStore()
+const orgRef = computed(() => {
+  // A super admin working in another org (the org switcher) sets this; the
+  // link must be for the org whose settings are on screen.
+  const id = localStorage.getItem('selected_organization_id') || authStore.organizationId
+  const mine = orgStore.myOrganizations.find(o => o.organization_id === id)
+  const listed = orgStore.organizations.find(o => o.id === id) as { slug?: string } | undefined
+  return mine?.slug || listed?.slug || id
+})
+const signInLink = computed(() => {
+  if (!orgRef.value) return ''
+  const basePath = ((window as any).__BASE_PATH__ ?? import.meta.env.BASE_URL ?? '').replace(/\/$/, '')
+  return `${window.location.origin}${basePath}/login?org=${encodeURIComponent(orgRef.value)}`
+})
+
+const copiedSignInLink = ref(false)
+async function copySignInLink() {
+  try {
+    await navigator.clipboard.writeText(signInLink.value)
+    copiedSignInLink.value = true
+    toast.success(t('sso.signInLinkCopied'))
+    setTimeout(() => { copiedSignInLink.value = false }, 2000)
+  } catch {
+    toast.error(t('common.error'))
+  }
+}
 
 const copiedRedirectUrl = ref(false)
 function copyRedirectUrl() {
@@ -242,6 +278,7 @@ function getConfiguredProvider(providerKey: string): SSOProvider | undefined {
 
 onMounted(() => {
   fetchProviders()
+  if (!orgStore.myOrganizations.length) orgStore.fetchMyOrganizations()
 })
 </script>
 
@@ -270,6 +307,23 @@ onMounted(() => {
               <p class="text-blue-300 light:text-blue-700">
                 {{ $t('sso.configurationDesc') }}
               </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <!-- Organization sign-in link -->
+        <Card v-if="signInLink">
+          <CardHeader class="pb-3">
+            <CardTitle class="text-base">{{ $t('sso.signInLink') }}</CardTitle>
+            <CardDescription>{{ $t('sso.signInLinkHint') }}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div class="flex gap-2">
+              <Input :model-value="signInLink" readonly class="font-mono text-xs" dir="ltr" :aria-label="$t('sso.signInLink')" @focus="($event.target as HTMLInputElement).select()" />
+              <Button variant="outline" size="icon" :aria-label="$t('sso.copySignInLink')" :title="$t('sso.copySignInLink')" @click="copySignInLink">
+                <Check v-if="copiedSignInLink" class="h-4 w-4 text-green-500" />
+                <Copy v-else class="h-4 w-4" />
+              </Button>
             </div>
           </CardContent>
         </Card>
