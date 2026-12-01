@@ -415,6 +415,59 @@ func getIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_tasks_owner_due ON tasks(organization_id, owner_id, status, due_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_contact_activities_type_time ON contact_activities(organization_id, type, occurred_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_deal_stage_history_org_time ON deal_stage_history(organization_id, created_at)`,
+
+		// batch B (code review)
+		// SEC-18: a WhatsApp phone number belongs to one live account across
+		// all organizations, because inbound webhooks are routed by phone_id
+		// alone. Existing duplicates would make CREATE UNIQUE INDEX fail and
+		// stop startup, so the index is only created when there are none;
+		// ReportDuplicatePhoneIDs logs the duplicates so an operator can
+		// remove them, and the index is created on the next start after that.
+		`DO $$
+		BEGIN
+			IF NOT EXISTS (
+				SELECT 1 FROM whatsapp_accounts WHERE deleted_at IS NULL
+				GROUP BY phone_id HAVING COUNT(*) > 1
+			) THEN
+				CREATE UNIQUE INDEX IF NOT EXISTS idx_whatsapp_accounts_phone_live
+					ON whatsapp_accounts(phone_id) WHERE deleted_at IS NULL;
+			END IF;
+		END $$`,
+	}
+}
+
+// DuplicatePhoneID is a phone_id held by more than one live WhatsApp account.
+type DuplicatePhoneID struct {
+	PhoneID  string
+	Accounts int64
+	OrgIDs   string
+}
+
+// FindDuplicatePhoneIDs lists phone_ids registered on more than one live
+// account (SEC-18).
+func FindDuplicatePhoneIDs(db *gorm.DB) ([]DuplicatePhoneID, error) {
+	var dups []DuplicatePhoneID
+	err := db.Raw(`SELECT phone_id, COUNT(*) AS accounts,
+			string_agg(organization_id::text, ',' ORDER BY created_at) AS org_ids
+		FROM whatsapp_accounts WHERE deleted_at IS NULL
+		GROUP BY phone_id HAVING COUNT(*) > 1`).Scan(&dups).Error
+	return dups, err
+}
+
+// ReportDuplicatePhoneIDs logs every phone_id held by more than one live
+// account. While any exist, the global unique index on phone_id is not
+// created and inbound messages for that number go to whichever account the
+// database returns first.
+func ReportDuplicatePhoneIDs(db *gorm.DB, log logf.Logger) {
+	dups, err := FindDuplicatePhoneIDs(db)
+	if err != nil {
+		log.Warn("Could not check WhatsApp accounts for duplicate phone numbers", "error", err)
+		return
+	}
+	for _, d := range dups {
+		log.Error("The same WhatsApp phone number ID is registered on more than one account. "+
+			"Delete the account that does not own this number; inbound messages cannot be routed reliably until then.",
+			"phone_id", d.PhoneID, "accounts", d.Accounts, "organization_ids", d.OrgIDs)
 	}
 }
 
