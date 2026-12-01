@@ -50,23 +50,6 @@ func (m *CallContactMatcher) Matches(ctx context.Context, orgID, contactID uuid.
 		return false, err
 	}
 
-	viewer := contactquery.Viewer{
-		OrgID: orgID,
-		// An IVR flow is not a person: it sees whatever its condition names,
-		// or a call would route differently depending on who saved the flow.
-		CanSeeAllContacts: true,
-		Location:          m.app.OrgLocation(orgID),
-	}
-
-	query, err := contactquery.Apply(
-		m.app.DB.WithContext(ctx).Model(&models.Contact{}), registry, viewer, filter)
-	if err != nil {
-		return false, err
-	}
-
-	var count int64
-	if err := query.Where("contacts.id = ?", contactID).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	return contactquery.MatchesContact(ctx, m.app.DB.Model(&models.Contact{}), registry,
+		orgID, contactID, m.app.OrgLocation(orgID), filter)
 }
