@@ -468,18 +468,37 @@ func ptrString(s string) *string { return &s }
 // silently destroy someone's to-do list — they are hidden from lists until the
 // contact comes back.
 func (s *Service) Delete(ctx context.Context, orgID, contactID uuid.UUID, reason string, actor crmevents.Actor) error {
+	return s.DeleteWith(ctx, orgID, contactID, reason, actor, nil)
+}
+
+// DeleteWith is Delete with a hook that runs in the transaction marking the
+// contact deleted, so a caller's record of the deletion — an audit row —
+// commits with it or not at all (SEC-34). An error from the hook rolls the
+// deletion back and is returned. A nil hook makes it Delete.
+//
+// Ending the work in flight and announcing the deletion stay after the
+// commit: each is best-effort, and a failure there must not undo the delete.
+func (s *Service) DeleteWith(ctx context.Context, orgID, contactID uuid.UUID, reason string, actor crmevents.Actor,
+	inTx func(tx *gorm.DB, contact *models.Contact) error) error {
 	db := s.DB.WithContext(ctx)
 
 	var contact models.Contact
-	if err := db.Where("organization_id = ? AND id = ?", orgID, contactID).First(&contact).Error; err != nil {
-		return err
-	}
-
-	if err := db.Model(&models.Contact{}).Where("id = ?", contactID).
-		Updates(map[string]any{
-			"deleted_reason": reason,
-			"deleted_at":     time.Now().UTC(),
-		}).Error; err != nil {
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("organization_id = ? AND id = ?", orgID, contactID).First(&contact).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.Contact{}).Where("id = ?", contactID).
+			Updates(map[string]any{
+				"deleted_reason": reason,
+				"deleted_at":     time.Now().UTC(),
+			}).Error; err != nil {
+			return err
+		}
+		if inTx != nil {
+			return inTx(tx, &contact)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 
