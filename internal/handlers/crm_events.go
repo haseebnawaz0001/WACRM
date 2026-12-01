@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/utils"
 	"github.com/shridarpatil/whatomate/internal/websocket"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // OutboundEventPayload is the webhook envelope for events delivered through
@@ -71,115 +73,117 @@ func (a *App) PublishEventTx(tx *gorm.DB, e crmevents.Event) {
 	}
 }
 
-// DispatchEvent delivers one outbox event to every webhook in the org that
-// subscribes to it, and records each attempt in webhook_deliveries.
+// WebhookTargets returns the active webhooks in the event's organization that
+// subscribe to its type, one delivery each.
 //
-// It satisfies crmevents.WebhookDispatcher. The relay calls this while holding
-// its claiming transaction, so the work is handed to a background goroutine and
-// this returns immediately.
-func (a *App) DispatchEvent(orgID uuid.UUID, eventID uuid.UUID, eventType string, data map[string]any) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		a.deliverEventToWebhooks(ctx, orgID, eventID, eventType, data)
-	}()
-}
-
-func (a *App) deliverEventToWebhooks(ctx context.Context, orgID, eventID uuid.UUID, eventType string, data map[string]any) {
-	webhooks, err := a.getWebhooksCached(orgID)
+// It satisfies crmevents.WebhookDispatcher. The relay calls it inside its
+// claiming transaction, so it reads the webhook cache rather than anything
+// slow. A webhook created after the event was claimed does not receive it,
+// which is the behaviour subscribers already had.
+func (a *App) WebhookTargets(_ context.Context, e crmevents.Event) ([]uuid.UUID, error) {
+	webhooks, err := a.getWebhooksCached(e.OrgID)
 	if err != nil {
-		a.Log.Error("failed to fetch webhooks for event", "error", err, "event_type", eventType)
-		return
+		return nil, err
 	}
-
+	var ids []uuid.UUID
 	for _, webhook := range webhooks {
-		if !containsEvent(webhook.Events, eventType) {
-			continue
+		if webhook.IsActive && containsEvent(webhook.Events, e.Type) {
+			ids = append(ids, webhook.ID)
 		}
-		if ctx.Err() != nil {
-			a.Log.Warn("event webhook dispatch cancelled", "reason", ctx.Err(), "event_type", eventType)
-			return
-		}
-		a.deliverAndLog(ctx, webhook, orgID, eventID, eventType, data)
 	}
+	return ids, nil
 }
 
-// deliverAndLog performs the delivery with retries and writes one
-// webhook_deliveries row describing the outcome.
-func (a *App) deliverAndLog(ctx context.Context, webhook models.Webhook, orgID, eventID uuid.UUID, eventType string, data map[string]any) {
-	deliveryID := uuid.New()
-
-	payload := OutboundEventPayload{
-		Event:      eventType,
-		EventID:    eventID.String(),
-		DeliveryID: deliveryID.String(),
-		Timestamp:  time.Now().UTC(),
-		Data:       data,
-	}
-	body, err := json.Marshal(payload)
+// DeliverWebhook makes one attempt to deliver an outbox event to one webhook
+// and records it in webhook_deliveries.
+//
+// The relay owns retries (code review COR-05, COR-19): each webhook has its own
+// delivery row, its own backoff and its own lane in a bounded worker pool, so a
+// slow endpoint no longer spends the budget of the others, and nothing runs in
+// a goroutine per event (SEC-33).
+//
+// Every attempt at the same event and webhook carries the same event_id and
+// delivery_id, in the body and as the X-Event-ID / Idempotency-Key and
+// X-Delivery-ID headers, so a receiver can drop a retry it already processed.
+// The delivery log keeps one row per delivery, updated with each attempt.
+func (a *App) DeliverWebhook(ctx context.Context, e crmevents.Event, webhookID uuid.UUID, at crmevents.Attempt) error {
+	webhooks, err := a.getWebhooksCached(e.OrgID)
 	if err != nil {
-		a.Log.Error("failed to marshal event webhook payload", "error", err, "webhook_id", webhook.ID)
-		return
+		return err
 	}
-
-	var (
-		start      = time.Now()
-		lastErr    error
-		statusCode int
-		attempts   int
-	)
-
-	const maxRetries = 3
-retry:
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		if attempt > 0 {
-			// Exponential backoff: 2s, 4s.
-			select {
-			case <-ctx.Done():
-				lastErr = ctx.Err()
-				break retry
-			case <-time.After(time.Duration(1<<attempt) * time.Second):
-			}
-		}
-		if ctx.Err() != nil {
-			lastErr = ctx.Err()
-			break
-		}
-
-		attempts++
-		statusCode, lastErr = a.sendWebhookRequest(ctx, webhook, body)
-		if lastErr == nil {
+	var webhook *models.Webhook
+	for i := range webhooks {
+		if webhooks[i].ID == webhookID {
+			webhook = &webhooks[i]
 			break
 		}
 	}
+	// Deleted, deactivated or unsubscribed since the event was claimed:
+	// there is no longer anyone to deliver to.
+	if webhook == nil || !webhook.IsActive || !containsEvent(webhook.Events, e.Type) {
+		return crmevents.ErrSkipDelivery
+	}
 
-	record := &models.WebhookDelivery{
-		ID:             deliveryID,
-		OrganizationID: orgID,
+	body, err := json.Marshal(OutboundEventPayload{
+		Event:      e.Type,
+		EventID:    e.ID.String(),
+		DeliveryID: at.DeliveryID.String(),
+		// The event's own time, so every attempt sends the same body.
+		Timestamp: e.OccurredAt.UTC(),
+		Data:      e.Data,
+	})
+	if err != nil {
+		return err
+	}
+
+	headers := map[string]string{
+		"X-Event-ID":         e.ID.String(),
+		"Idempotency-Key":    e.ID.String(),
+		"X-Event-Type":       e.Type,
+		"X-Delivery-ID":      at.DeliveryID.String(),
+		"X-Delivery-Attempt": strconv.Itoa(at.Number),
+	}
+
+	start := time.Now()
+	statusCode, sendErr := a.sendWebhookRequestWithHeaders(ctx, *webhook, body, headers)
+
+	eventID := e.ID
+	record := models.WebhookDelivery{
+		ID:             at.DeliveryID,
+		OrganizationID: e.OrgID,
 		WebhookID:      webhook.ID,
 		EventID:        &eventID,
-		EventType:      eventType,
+		EventType:      e.Type,
 		URL:            webhook.URL,
 		StatusCode:     statusCode,
-		Success:        lastErr == nil,
-		Attempts:       attempts,
+		Success:        sendErr == nil,
+		Attempts:       at.Number,
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
-	if lastErr != nil {
-		record.Error = lastErr.Error()
-		a.Log.Error("event webhook delivery failed",
-			"webhook_id", webhook.ID, "event", eventType, "url", webhook.URL, "error", lastErr)
+	if sendErr != nil {
+		record.Error = sendErr.Error()
+		a.Log.Warn("event webhook attempt failed",
+			"webhook_id", webhook.ID, "event", e.Type, "url", webhook.URL,
+			"attempt", at.Number, "final", at.Final, "error", sendErr)
 	} else {
 		a.Log.Debug("event webhook delivered",
-			"webhook_id", webhook.ID, "event", eventType, "url", webhook.URL)
+			"webhook_id", webhook.ID, "event", e.Type, "url", webhook.URL, "attempt", at.Number)
 	}
 
-	if err := a.DB.Create(record).Error; err != nil {
+	// One row per delivery, updated by each attempt, so the log reads as
+	// "what happened to this event at this endpoint" rather than a row per
+	// try. A failure to log does not fail the delivery: the relay's own
+	// record is the source of truth for retries.
+	if err := a.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"url", "status_code", "success", "attempts", "duration_ms", "error"}),
+	}).Create(&record).Error; err != nil {
 		a.Log.Error("failed to record webhook delivery", "error", err, "webhook_id", webhook.ID)
 	}
+
+	return sendErr
 }
+
 
 // StartCRMEventSubscriber subscribes this replica to the CRM event fan-out
 // channel and relays what arrives to its local WebSocket hub.
@@ -261,14 +265,17 @@ func crmEventPayload(e crmevents.Event) map[string]any {
 // NewEventRelay builds the outbox relay with the sinks this deployment needs.
 // The webhook sink is wired to the App so deliveries reuse the webhook cache,
 // the decrypted signing secret and the shared HTTP client.
+//
+// Run starts the relay's own bounded delivery pool; nothing here spawns a
+// goroutine per event.
 func (a *App) NewEventRelay() *crmevents.Relay {
 	return &crmevents.Relay{
 		DB:  a.DB,
 		Log: a.Log,
 		Sinks: []crmevents.Sink{
-			// Activity first: the timeline row is written inside the relay's
-			// transaction, so it commits with the claim rather than depending
-			// on a delivery that may fail.
+			// A transactional sink: the timeline row is written inside the
+			// relay's claiming transaction, so it commits with the claim and
+			// a replayed batch cannot write it twice.
 			&crmevents.ActivitySink{DB: a.DB, Recorder: activity.Recorder{}},
 			&crmevents.StreamSink{Redis: a.Redis},
 			&crmevents.WSFanoutSink{Redis: a.Redis},

@@ -49,14 +49,17 @@ type CRMEventOutbox struct {
 
 	OccurredAt time.Time `gorm:"not null;index" json:"occurred_at"`
 
-	// PublishedAt is nil until the relay has fanned the event out. The relay
-	// claims rows with FOR UPDATE SKIP LOCKED, so several replicas can relay
-	// concurrently without delivering an event twice.
+	// PublishedAt is nil until the relay has claimed the event and expanded it
+	// into one crm_event_deliveries row per sink (and per webhook). It does
+	// not mean every sink has delivered: that state lives on the deliveries,
+	// and a row is only pruned once none of its deliveries is still pending.
+	// The relay claims rows with FOR UPDATE SKIP LOCKED, so several replicas
+	// can relay concurrently without expanding an event twice.
 	PublishedAt *time.Time `gorm:"index" json:"published_at,omitempty"`
 
-	// Attempts and LastError record sink failures. A sink failure does not
-	// hold up the batch; the row is still marked published so one broken
-	// webhook endpoint cannot stall the whole outbox.
+	// Attempts and LastError summarise deliveries that were parked after
+	// exhausting their retries, so a broken sink is visible on the event
+	// itself. The per-sink detail is on crm_event_deliveries.
 	Attempts  int    `gorm:"not null;default:0" json:"attempts"`
 	LastError string `gorm:"type:text" json:"last_error,omitempty"`
 

@@ -20,8 +20,9 @@ var ErrUnknownEventType = errors.New("crmevents: unknown event type")
 // guarantees the two stay consistent, and it is what every mutation should
 // use.
 //
-// It performs a single INSERT and does not fan out; the relay does that after
-// the transaction commits.
+// It performs a single INSERT and a pg_notify, and does not fan out; the relay
+// does that after the transaction commits. The notification is delivered on
+// commit, which is what wakes the relay instead of it polling (COR-38).
 func PublishTx(tx *gorm.DB, e Event) error {
 	if e.OrgID == uuid.Nil {
 		// Reject rather than writing an org-less row the relay could
@@ -31,7 +32,10 @@ func PublishTx(tx *gorm.DB, e Event) error {
 	if !IsKnown(e.Type) {
 		return fmt.Errorf("%w: %s", ErrUnknownEventType, e.Type)
 	}
-	return tx.Create(e.toRow()).Error
+	if err := tx.Create(e.toRow()).Error; err != nil {
+		return err
+	}
+	return notify(tx)
 }
 
 // Publish writes the event to the outbox outside any transaction.
