@@ -226,12 +226,12 @@ const emptyText = computed(() => (props.data?.snapshot ? t('dashboard.nothingRig
       <div v-else-if="widget.show_change && data" class="mt-1 flex items-center text-xs text-white/50 light:text-gray-500">
         <component
           :is="data.change > 0 ? TrendingUp : data.change < 0 ? TrendingDown : Minus"
-          :class="['mr-1 h-3 w-3', tone === 'good' ? 'text-emerald-400 light:text-emerald-600' : tone === 'bad' ? 'text-red-400 light:text-red-600' : 'text-white/30 light:text-gray-400']"
+          :class="['me-1 h-3 w-3', tone === 'good' ? 'text-emerald-400 light:text-emerald-600' : tone === 'bad' ? 'text-red-400 light:text-red-600' : 'text-white/30 light:text-gray-400']"
         />
         <span :class="tone === 'good' ? 'text-emerald-400 light:text-emerald-600' : tone === 'bad' ? 'text-red-400 light:text-red-600' : ''">
           {{ data.change ? `${Math.abs(data.change).toFixed(1)}%` : t('dashboard.noChange') }}
         </span>
-        <span class="ml-1">{{ comparisonLabel }}</span>
+        <span class="ms-1">{{ comparisonLabel }}</span>
       </div>
     </template>
   </div>
@@ -254,7 +254,7 @@ const emptyText = computed(() => (props.data?.snapshot ? t('dashboard.nothingRig
     </div>
     <ol v-else-if="points.length" class="space-y-3">
       <li v-for="(p, i) in points" :key="p.key || p.label" class="flex items-center gap-3">
-        <span class="w-4 shrink-0 text-right text-xs tabular-nums text-white/40 light:text-gray-400">{{ i + 1 }}</span>
+        <span class="w-4 shrink-0 text-end text-xs tabular-nums text-white/40 light:text-gray-400">{{ i + 1 }}</span>
         <span :class="['flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white', getAvatarColor(p.label)]">
           {{ initials(p.label) }}
         </span>
@@ -287,7 +287,7 @@ const emptyText = computed(() => (props.data?.snapshot ? t('dashboard.nothingRig
           <div class="h-2 flex-1 rounded-sm bg-white/[0.06] light:bg-gray-100">
             <div class="h-2 rounded-sm bg-emerald-500/70 light:bg-emerald-500" :style="{ width: barWidth(p.value) }" />
           </div>
-          <span class="w-10 shrink-0 text-right text-xs tabular-nums text-white/50 light:text-gray-500" :title="i ? t('dashboard.conversionHint') : undefined">{{ conversion(i) }}</span>
+          <span class="w-10 shrink-0 text-end text-xs tabular-nums text-white/50 light:text-gray-500" :title="i ? t('dashboard.conversionHint') : undefined">{{ conversion(i) }}</span>
         </div>
       </li>
     </ol>
@@ -301,7 +301,7 @@ const emptyText = computed(() => (props.data?.snapshot ? t('dashboard.nothingRig
       <tbody>
         <tr v-for="p in points" :key="p.key || p.label" class="border-b border-white/[0.04] last:border-0 light:border-gray-100">
           <td class="py-2 text-sm text-white/70 light:text-gray-700">{{ label(p) }}</td>
-          <td class="py-2 text-right text-sm font-medium tabular-nums text-white light:text-gray-900">{{ value(p.value) }}</td>
+          <td class="py-2 text-end text-sm font-medium tabular-nums text-white light:text-gray-900">{{ value(p.value) }}</td>
         </tr>
       </tbody>
     </table>

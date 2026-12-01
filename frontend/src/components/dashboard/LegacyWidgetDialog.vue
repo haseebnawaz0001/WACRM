@@ -174,7 +174,7 @@ async function save() {
           <div class="flex items-center justify-between">
             <Label>{{ t('dashboard.filters') }}</Label>
             <Button type="button" variant="outline" size="sm" @click="form.filters.push({ field: '', operator: 'equals', value: '' })">
-              <Plus class="mr-1 h-4 w-4" />{{ t('dashboard.addFilter') }}
+              <Plus class="me-1 h-4 w-4" />{{ t('dashboard.addFilter') }}
             </Button>
           </div>
           <div v-for="(f, i) in form.filters" :key="i" class="flex items-center gap-2">
