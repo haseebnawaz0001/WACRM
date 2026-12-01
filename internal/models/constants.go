@@ -110,6 +110,11 @@ const (
 	MessageStatusRead      MessageStatus = "read"
 	MessageStatusFailed    MessageStatus = "failed"
 	MessageStatusReceived  MessageStatus = "received"
+
+	// MessageStatusSending is used only by campaign recipients. A worker has
+	// claimed the recipient and is calling Meta; no other job may send to it.
+	// See the state machine on worker.HandleRecipientJob.
+	MessageStatusSending MessageStatus = "sending"
 )
 
 // AIProvider represents supported AI providers

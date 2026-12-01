@@ -448,8 +448,16 @@ func (a *App) startScheduledCampaign(ctx context.Context, campaign *models.BulkM
 		}
 	}
 
+	// Check for a queue before claiming. Claiming first moved the campaign to
+	// "processing" and then returned, and no tick ever looks at a processing
+	// campaign again, so it sat there for ever (COR-17). Returning here
+	// leaves it scheduled, and the next tick tries again.
+	if a.Queue == nil {
+		return fmt.Errorf("handlers: no job queue configured, cannot start campaign %s", campaign.ID)
+	}
+
 	// Claim the campaign before enqueuing. The status change is what stops a
-	// later tick from starting it a second time.
+	// later tick, or a manual Start, from starting it a second time.
 	result := a.DB.WithContext(ctx).Model(&models.BulkMessageCampaign{}).
 		Where("id = ? AND status = ?", campaign.ID, models.CampaignStatusScheduled).
 		Updates(map[string]any{
@@ -462,13 +470,6 @@ func (a *App) startScheduledCampaign(ctx context.Context, campaign *models.BulkM
 	if result.RowsAffected == 0 {
 		// Someone started it in the meantime.
 		return nil
-	}
-
-	if a.Queue == nil {
-		// Without a queue there is nothing to enqueue into. Returning an
-		// error keeps the campaign scheduled for a later tick; panicking
-		// here would take the scheduler goroutine down with it.
-		return fmt.Errorf("handlers: no job queue configured, cannot start campaign %s", campaign.ID)
 	}
 
 	jobs := make([]*queue.RecipientJob, len(recipients))

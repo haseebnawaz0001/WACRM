@@ -429,6 +429,10 @@ func getIndexes() []string {
 		// batch A (code review)
 		// Invites are listed per org, newest first (SEC-07).
 		`CREATE INDEX IF NOT EXISTS idx_organization_invites_org_created ON organization_invites(organization_id, created_at DESC)`,
+		// batch F (code review)
+		// Campaign start, retry and the worker's completion check all read a
+		// campaign's recipients by status (COR-03).
+		`CREATE INDEX IF NOT EXISTS idx_bulk_recipients_campaign_status ON bulk_message_recipients(campaign_id, status)`,
 	}
 }
 

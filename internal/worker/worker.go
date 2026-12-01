@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -67,28 +68,94 @@ func (w *Worker) Run(ctx context.Context) error {
 	return nil
 }
 
-// HandleRecipientJob processes a single recipient message job
+// StaleSendingAfter is how long a recipient may stay "sending" before a job
+// that finds it treats the send as abandoned rather than in flight. It is well
+// above the Meta call timeout (30s) and below queue.ClaimMinIdleTime, so the
+// reclaimed job of a crashed worker always sees its recipient as stale.
+const StaleSendingAfter = 2 * time.Minute
+
+// InterruptedSendReason is the error recorded on a recipient whose worker
+// stopped mid-send. Whether Meta accepted the message is unknown, so it is not
+// resent automatically: a duplicate is worse than a miss the operator can see
+// and retry.
+const InterruptedSendReason = "Send interrupted: the worker stopped before Meta confirmed this message, " +
+	"so it may or may not have been delivered. It was not resent automatically. " +
+	"Use Retry failed to send it again."
+
+// sendingCampaignStatuses are the campaign states in which a recipient may be
+// claimed. Pausing or cancelling a campaign takes it out of this set, which
+// stops every send that has not yet been claimed.
+var sendingCampaignStatuses = []models.CampaignStatus{
+	models.CampaignStatusProcessing,
+	models.CampaignStatusQueued,
+}
+
+// HandleRecipientJob processes a single recipient message job.
+//
+// A job can be delivered more than once: a double start, a resume before the
+// backlog drained, a retry, or a stream entry reclaimed after a worker crash.
+// The recipient row, not the job, decides what happens, so a recipient is
+// sent the template at most once:
+//
+//	pending  --claim-->  sending  --Meta accepted-->  sent (+ whats_app_message_id)
+//	                        |      --Meta rejected / pre-send check failed-->  failed
+//	                        |
+//	                        +-- found by a later job:
+//	                              message ID recorded     -> sent (no resend)
+//	                              claimed < StaleSendingAfter ago -> left alone (in flight)
+//	                              otherwise               -> failed, InterruptedSendReason
+//	failed   --Retry failed (operator)-->  pending
+//
+// The claim is a conditional UPDATE (status = 'pending' and the campaign still
+// processing), so of two jobs for one recipient only one wins, and a paused or
+// cancelled campaign stops before its next send. Every job that does not win
+// the claim returns nil, so its stream entry is acknowledged.
 func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob) error {
-	// Check if campaign is still active before sending
 	var campaign models.BulkMessageCampaign
 	if err := w.DB.Where("id = ?", job.CampaignID).Preload("Template").First(&campaign).Error; err != nil {
 		w.Log.Error("Failed to load campaign", "error", err, "campaign_id", job.CampaignID)
 		return fmt.Errorf("failed to load campaign: %w", err)
 	}
 
-	// Skip if campaign is paused or cancelled
-	if campaign.Status == models.CampaignStatusPaused || campaign.Status == models.CampaignStatusCancelled {
-		w.Log.Info("Campaign not active, skipping recipient", "campaign_id", job.CampaignID, "status", campaign.Status, "recipient_id", job.RecipientID)
-		return nil // Not an error, just skip
+	var current models.BulkMessageRecipient
+	if err := w.DB.Where("id = ? AND campaign_id = ?", job.RecipientID, job.CampaignID).
+		First(&current).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			w.Log.Info("Recipient no longer exists, skipping job",
+				"campaign_id", job.CampaignID, "recipient_id", job.RecipientID)
+			return nil
+		}
+		return fmt.Errorf("failed to load recipient: %w", err)
+	}
+
+	switch current.Status {
+	case models.MessageStatusPending:
+		// Fall through to the claim.
+	case models.MessageStatusSending:
+		return w.resolveSending(ctx, job, &current)
+	default:
+		// Already sent or failed by an earlier job: this one is a duplicate.
+		w.Log.Debug("Recipient already processed, skipping duplicate job",
+			"recipient_id", job.RecipientID, "status", current.Status)
+		return nil
+	}
+
+	claimed, err := w.claimRecipient(job)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		// Paused, cancelled, or another job claimed it first.
+		w.Log.Info("Recipient not claimed, skipping",
+			"campaign_id", job.CampaignID, "status", campaign.Status, "recipient_id", job.RecipientID)
+		return nil
 	}
 
 	// Get WhatsApp account
 	var account models.WhatsAppAccount
 	if err := w.DB.Where("name = ? AND organization_id = ?", campaign.WhatsAppAccount, job.OrganizationID).First(&account).Error; err != nil {
 		w.Log.Error("Failed to load WhatsApp account", "error", err, "account_name", campaign.WhatsAppAccount)
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusFailed, "", "WhatsApp account not found")
-		w.incrementCampaignCount(job.CampaignID, "failed_count")
-		return nil // Don't retry, mark as failed
+		return w.failClaimed(job, "WhatsApp account not found")
 	}
 	w.decryptAccountSecrets(&account)
 
@@ -107,9 +174,7 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 		})
 	if err != nil || contact == nil {
 		w.Log.Error("Failed to get or create contact", "error", err, "phone", job.PhoneNumber)
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusFailed, "", "Failed to create contact")
-		w.incrementCampaignCount(job.CampaignID, "failed_count")
-		return nil // Don't retry
+		return w.failClaimed(job, "Failed to create contact")
 	}
 
 	// A template deleted after the campaign's jobs were queued comes back from
@@ -120,10 +185,12 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 	if campaign.Template == nil {
 		w.Log.Error("Campaign template is missing, failing recipient",
 			"campaign_id", job.CampaignID, "recipient", job.PhoneNumber)
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusFailed, "", "Campaign template no longer exists")
-		w.incrementCampaignCount(job.CampaignID, "failed_count")
+		// Don't retry: the template will not come back.
+		if err := w.failClaimed(job, "Campaign template no longer exists"); err != nil {
+			return err
+		}
 		w.checkCampaignCompletion(ctx, job.CampaignID, job.OrganizationID)
-		return nil // Don't retry: the template will not come back.
+		return nil
 	}
 
 	// The same rules every other send path applies (plan 00, F10): approval,
@@ -136,10 +203,8 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 	if err := messaging.CheckTemplate(campaign.Template, contact, nil); err != nil {
 		w.Log.Info("Skipping recipient", "contact_id", contact.ID,
 			"phone", job.PhoneNumber, "reason", err)
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusFailed, "", err.Error())
-		w.incrementCampaignCount(job.CampaignID, "failed_count")
 		// Permanent: none of these become true by retrying.
-		return nil
+		return w.failClaimed(job, err.Error())
 	}
 
 	// Build recipient for sending
@@ -183,6 +248,10 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 	// dropped.
 	if err := w.DB.Create(&message).Error; err != nil {
 		w.Log.Error("Failed to save message", "error", err, "recipient", job.PhoneNumber)
+	} else if err := w.DB.Model(&models.BulkMessageRecipient{}).Where("id = ?", job.RecipientID).
+		Update("message_id", message.ID).Error; err != nil {
+		// Only the crash-recovery path reads this link; the send goes ahead.
+		w.Log.Error("Failed to link recipient to message", "error", err, "recipient_id", job.RecipientID)
 	}
 
 	// Send template message
@@ -192,14 +261,21 @@ func (w *Worker) HandleRecipientJob(ctx context.Context, job *queue.RecipientJob
 		w.Log.Error("Failed to send message", "error", err, "recipient", job.PhoneNumber)
 		message.Status = models.MessageStatusFailed
 		message.ErrorMessage = err.Error()
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusFailed, "", err.Error())
-		w.incrementCampaignCount(job.CampaignID, "failed_count")
+		if ferr := w.failClaimed(job, err.Error()); ferr != nil {
+			return ferr
+		}
 	} else {
 		w.Log.Info("Message sent", "recipient", job.PhoneNumber, "message_id", waMessageID)
 		message.Status = models.MessageStatusSent
 		message.WhatsAppMessageID = waMessageID
-		w.updateRecipientStatus(job.RecipientID, models.MessageStatusSent, waMessageID, "")
-		w.incrementCampaignCount(job.CampaignID, "sent_count")
+		// Record Meta's ID before anything else. Once it is stored, a job
+		// that finds this recipient can see it was sent and never resends.
+		if serr := w.markClaimedSent(job, waMessageID); serr != nil {
+			// Leave the stream entry pending. The reclaimed job finds
+			// "sending" with no ID and fails it as interrupted rather than
+			// resending.
+			return serr
+		}
 	}
 
 	if err := w.DB.Model(&models.Message{}).Where("id = ?", message.ID).
@@ -246,6 +322,159 @@ func (w *Worker) incrementCampaignCount(campaignID uuid.UUID, column string) {
 		Update(column, gorm.Expr(column+" + 1"))
 }
 
+// claimRecipient moves a recipient from pending to sending, but only while its
+// campaign is still running. It reports whether this job won the claim.
+func (w *Worker) claimRecipient(job *queue.RecipientJob) (bool, error) {
+	now := time.Now()
+	res := w.DB.Model(&models.BulkMessageRecipient{}).
+		Where("id = ? AND campaign_id = ? AND status = ?",
+			job.RecipientID, job.CampaignID, models.MessageStatusPending).
+		Where("EXISTS (SELECT 1 FROM bulk_message_campaigns c WHERE c.id = ? AND c.status IN ? AND c.deleted_at IS NULL)",
+			job.CampaignID, sendingCampaignStatuses).
+		Updates(map[string]any{
+			"status":        models.MessageStatusSending,
+			"claimed_at":    now,
+			"error_message": "",
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("failed to claim recipient: %w", res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// markClaimedSent records Meta's message ID and the sent status in one
+// statement, with the campaign's sent counter in the same transaction. It
+// retries briefly: the send has already happened, and losing this write means
+// the recipient is later reported as interrupted.
+func (w *Worker) markClaimedSent(job *queue.RecipientJob, waMessageID string) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
+		}
+		err = w.DB.Transaction(func(tx *gorm.DB) error {
+			now := time.Now()
+			res := tx.Model(&models.BulkMessageRecipient{}).
+				Where("id = ? AND status = ?", job.RecipientID, models.MessageStatusSending).
+				Updates(map[string]any{
+					"status":               models.MessageStatusSent,
+					"whats_app_message_id": waMessageID,
+					"sent_at":              now,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				w.Log.Warn("Recipient left the sending state before its send was recorded",
+					"recipient_id", job.RecipientID, "whatsapp_message_id", waMessageID)
+				return nil
+			}
+			return tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", job.CampaignID).
+				Update("sent_count", gorm.Expr("sent_count + 1")).Error
+		})
+		if err == nil {
+			return nil
+		}
+	}
+	w.Log.Error("Failed to record a completed send", "error", err,
+		"recipient_id", job.RecipientID, "whatsapp_message_id", waMessageID)
+	return fmt.Errorf("failed to record sent recipient: %w", err)
+}
+
+// failClaimed moves a claimed recipient to failed and counts it. A recipient
+// some other job already resolved is left alone and not counted twice.
+func (w *Worker) failClaimed(job *queue.RecipientJob, reason string) error {
+	err := w.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.BulkMessageRecipient{}).
+			Where("id = ? AND status = ?", job.RecipientID, models.MessageStatusSending).
+			Updates(map[string]any{
+				"status":        models.MessageStatusFailed,
+				"error_message": reason,
+			})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		return tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", job.CampaignID).
+			Update("failed_count", gorm.Expr("failed_count + 1")).Error
+	})
+	if err != nil {
+		// The recipient stays "sending"; the reclaimed job fails it.
+		return fmt.Errorf("failed to record failed recipient: %w", err)
+	}
+	return nil
+}
+
+// resolveSending handles a job that finds its recipient already claimed.
+//
+// That is either a duplicate job racing a send still in flight, or the
+// reclaimed job of a worker that died mid-send. It never calls Meta.
+func (w *Worker) resolveSending(ctx context.Context, job *queue.RecipientJob, rec *models.BulkMessageRecipient) error {
+	if rec.WhatsAppMessageID != "" {
+		// Meta accepted it; the worker stopped before marking it sent.
+		err := w.DB.Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&models.BulkMessageRecipient{}).
+				Where("id = ? AND status = ?", rec.ID, models.MessageStatusSending).
+				Updates(map[string]any{
+					"status":  models.MessageStatusSent,
+					"sent_at": gorm.Expr("COALESCE(sent_at, ?)", time.Now()),
+				})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			return tx.Model(&models.BulkMessageCampaign{}).Where("id = ?", job.CampaignID).
+				Update("sent_count", gorm.Expr("sent_count + 1")).Error
+		})
+		if err != nil {
+			return fmt.Errorf("failed to complete interrupted send: %w", err)
+		}
+		w.settleMessageRow(rec, models.MessageStatusSent, rec.WhatsAppMessageID, "")
+		w.Log.Info("Recovered a sent recipient without resending",
+			"recipient_id", rec.ID, "whatsapp_message_id", rec.WhatsAppMessageID)
+		w.checkCampaignCompletion(ctx, job.CampaignID, job.OrganizationID)
+		return nil
+	}
+
+	if rec.ClaimedAt != nil && time.Since(*rec.ClaimedAt) < StaleSendingAfter {
+		// Another worker is sending it now. This job is a duplicate; the
+		// other job, or its reclaim if that worker dies, settles the row.
+		w.Log.Debug("Recipient is being sent by another job, skipping duplicate",
+			"recipient_id", rec.ID)
+		return nil
+	}
+
+	// The worker died between claiming and recording Meta's answer. The
+	// message may have gone out, so it is failed with a stated reason, never
+	// resent automatically. The operator can retry it.
+	if err := w.failClaimed(job, InterruptedSendReason); err != nil {
+		return err
+	}
+	w.settleMessageRow(rec, models.MessageStatusFailed, "", InterruptedSendReason)
+	w.Log.Warn("Failed an interrupted campaign send without resending",
+		"recipient_id", rec.ID, "campaign_id", job.CampaignID)
+	w.checkCampaignCompletion(ctx, job.CampaignID, job.OrganizationID)
+	return nil
+}
+
+// settleMessageRow brings the chat message row of an interrupted send in line
+// with its recipient, so it does not stay "pending" in the inbox for ever.
+func (w *Worker) settleMessageRow(rec *models.BulkMessageRecipient, status models.MessageStatus, waMessageID, reason string) {
+	if rec.MessageID == nil {
+		return
+	}
+	updates := map[string]any{"status": status}
+	if waMessageID != "" {
+		updates["whats_app_message_id"] = waMessageID
+	}
+	if reason != "" {
+		updates["error_message"] = reason
+	}
+	if err := w.DB.Model(&models.Message{}).
+		Where("id = ? AND status = ?", *rec.MessageID, models.MessageStatusPending).
+		Updates(updates).Error; err != nil {
+		w.Log.Error("Failed to settle message row of interrupted send", "error", err, "message_id", *rec.MessageID)
+	}
+}
+
 // publishCampaignStats publishes campaign stats for real-time updates
 func (w *Worker) publishCampaignStats(ctx context.Context, campaignID, organizationID uuid.UUID) {
 	var campaign models.BulkMessageCampaign
@@ -266,10 +495,12 @@ func (w *Worker) publishCampaignStats(ctx context.Context, campaignID, organizat
 
 // checkCampaignCompletion checks if all recipients are processed and marks campaign as completed
 func (w *Worker) checkCampaignCompletion(ctx context.Context, campaignID, organizationID uuid.UUID) {
-	// Count pending recipients
+	// Count recipients not yet settled. A "sending" recipient is still owed
+	// an outcome, so the campaign is not complete while one remains.
 	var pendingCount int64
 	w.DB.Model(&models.BulkMessageRecipient{}).
-		Where("campaign_id = ? AND status = ?", campaignID, models.MessageStatusPending).
+		Where("campaign_id = ? AND status IN ?", campaignID,
+			[]models.MessageStatus{models.MessageStatusPending, models.MessageStatusSending}).
 		Count(&pendingCount)
 
 	// If no pending recipients, mark campaign as completed

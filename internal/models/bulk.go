@@ -86,13 +86,17 @@ type BulkMessageRecipient struct {
 	// are separate values — keeping them in a dedicated map avoids that
 	// collision. Empty when the template has no header variable.
 	HeaderParams      JSONB         `gorm:"type:jsonb;default:'{}'" json:"header_params"`
-	Status            MessageStatus `gorm:"size:20;default:'pending'" json:"status"` // pending, sent, delivered, read, failed
+	Status            MessageStatus `gorm:"size:20;default:'pending'" json:"status"` // pending, sending, sent, delivered, read, failed
 	WhatsAppMessageID string        `gorm:"column:whats_app_message_id;size:100;index" json:"whatsapp_message_id,omitempty"`
 	MessageID         *uuid.UUID    `gorm:"type:uuid" json:"message_id,omitempty"`
 	ErrorMessage      string        `gorm:"type:text" json:"error_message"`
-	SentAt            *time.Time    `json:"sent_at,omitempty"`
-	DeliveredAt       *time.Time    `json:"delivered_at,omitempty"`
-	ReadAt            *time.Time    `json:"read_at,omitempty"`
+	// ClaimedAt is when a worker moved the recipient to "sending". A job
+	// that finds "sending" uses it to tell a send still in flight from one
+	// a crashed worker abandoned.
+	ClaimedAt   *time.Time `json:"claimed_at,omitempty"`
+	SentAt      *time.Time `json:"sent_at,omitempty"`
+	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+	ReadAt      *time.Time `json:"read_at,omitempty"`
 
 	// Relations
 	Campaign *BulkMessageCampaign `gorm:"foreignKey:CampaignID" json:"campaign,omitempty"`

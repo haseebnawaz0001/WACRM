@@ -21,8 +21,19 @@ const (
 	// BlockTimeout is how long to block waiting for new messages
 	BlockTimeout = 5 * time.Second
 
-	// ClaimMinIdleTime is the minimum idle time before claiming a pending message
+	// ClaimMinIdleTime is the minimum idle time before claiming a pending
+	// message. It must stay well above the time one job can take (the Meta
+	// call times out after 30s), or a job still running is handed to a
+	// second worker.
 	ClaimMinIdleTime = 5 * time.Minute
+
+	// ReclaimInterval is how often a running consumer looks for stale
+	// pending messages.
+	ReclaimInterval = time.Minute
+
+	// MaxDeliveries stops a job that keeps failing from being retried for
+	// ever. It is acknowledged and logged after this many deliveries.
+	MaxDeliveries = 10
 )
 
 // RedisQueue implements the Queue interface using Redis Streams
@@ -109,9 +120,9 @@ func (q *RedisQueue) Close() error {
 
 // RedisConsumer implements the Consumer interface using Redis Streams
 type RedisConsumer struct {
-	client     *redis.Client
 	log        logf.Logger
 	consumerID string
+	group      *GroupConsumer
 }
 
 // NewRedisConsumer creates a new Redis consumer
@@ -120,131 +131,49 @@ func NewRedisConsumer(client *redis.Client, log logf.Logger) (*RedisConsumer, er
 	hostname, _ := os.Hostname()
 	consumerID := fmt.Sprintf("worker-%s-%d", hostname, os.Getpid())
 
-	consumer := &RedisConsumer{
-		client:     client,
-		log:        log,
-		consumerID: consumerID,
+	group := &GroupConsumer{
+		Client:        client,
+		Stream:        StreamName,
+		Group:         ConsumerGroup,
+		Name:          consumerID,
+		Log:           log,
+		Count:         1,
+		Block:         BlockTimeout,
+		MinIdle:       ClaimMinIdleTime,
+		ReclaimEvery:  ReclaimInterval,
+		MaxDeliveries: MaxDeliveries,
 	}
 
 	// Create consumer group if it doesn't exist
-	ctx := context.Background()
-	err := client.XGroupCreateMkStream(ctx, StreamName, ConsumerGroup, "0").Err()
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	if err := group.EnsureGroup(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to create consumer group: %w", err)
 	}
 
 	log.Info("Redis consumer initialized", "consumer_id", consumerID)
-	return consumer, nil
+	return &RedisConsumer{
+		log:        log,
+		consumerID: consumerID,
+		group:      group,
+	}, nil
 }
 
-// Consume starts consuming jobs from the queue
+// Consume starts consuming jobs from the queue. A job a worker took and never
+// acknowledged, because the worker crashed or the handler failed, is reclaimed
+// once it has been idle for ClaimMinIdleTime. The check runs every
+// ReclaimInterval, not only at startup (review COR-03 item 4, COR-36).
+//
+// A reclaimed job may already have been sent. The worker's per-recipient claim
+// (pending, then sending, then sent or failed) makes running it again safe.
 func (c *RedisConsumer) Consume(ctx context.Context, handler JobHandler) error {
 	c.log.Info("Starting to consume jobs", "consumer_id", c.consumerID)
 
-	// First, try to claim any stale pending messages from crashed workers
-	if err := c.claimPendingMessages(ctx, handler); err != nil {
-		c.log.Warn("Failed to claim pending messages", "error", err)
+	err := c.group.Run(ctx, func(ctx context.Context, msg redis.XMessage) error {
+		return c.processMessage(ctx, msg, handler)
+	})
+	if ctx.Err() != nil {
+		c.log.Info("Consumer shutting down")
 	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			c.log.Info("Consumer shutting down")
-			return ctx.Err()
-		default:
-		}
-
-		// Read new messages from the stream
-		streams, err := c.client.XReadGroup(ctx, &redis.XReadGroupArgs{
-			Group:    ConsumerGroup,
-			Consumer: c.consumerID,
-			Streams:  []string{StreamName, ">"},
-			Count:    1,
-			Block:    BlockTimeout,
-		}).Result()
-
-		if err != nil {
-			if err == redis.Nil {
-				// No messages available, continue waiting
-				continue
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			c.log.Error("Failed to read from stream", "error", err)
-			time.Sleep(time.Second) // Back off on error
-			continue
-		}
-
-		for _, stream := range streams {
-			for _, msg := range stream.Messages {
-				if err := c.processMessage(ctx, msg, handler); err != nil {
-					c.log.Error("Failed to process message", "error", err, "message_id", msg.ID)
-					// Don't ACK failed messages - they'll be reclaimed later
-					continue
-				}
-
-				// Acknowledge the message
-				if err := c.client.XAck(ctx, StreamName, ConsumerGroup, msg.ID).Err(); err != nil {
-					c.log.Error("Failed to ACK message", "error", err, "message_id", msg.ID)
-				}
-			}
-		}
-	}
-}
-
-// claimPendingMessages claims stale pending messages from crashed workers
-func (c *RedisConsumer) claimPendingMessages(ctx context.Context, handler JobHandler) error {
-	// Get pending messages that have been idle for too long
-	pending, err := c.client.XPendingExt(ctx, &redis.XPendingExtArgs{
-		Stream: StreamName,
-		Group:  ConsumerGroup,
-		Start:  "-",
-		End:    "+",
-		Count:  100,
-		Idle:   ClaimMinIdleTime,
-	}).Result()
-
-	if err != nil {
-		return fmt.Errorf("failed to get pending messages: %w", err)
-	}
-
-	if len(pending) == 0 {
-		return nil
-	}
-
-	c.log.Info("Found stale pending messages to claim", "count", len(pending))
-
-	// Claim and process each pending message
-	for _, p := range pending {
-		// Claim the message
-		messages, err := c.client.XClaim(ctx, &redis.XClaimArgs{
-			Stream:   StreamName,
-			Group:    ConsumerGroup,
-			Consumer: c.consumerID,
-			MinIdle:  ClaimMinIdleTime,
-			Messages: []string{p.ID},
-		}).Result()
-
-		if err != nil {
-			c.log.Error("Failed to claim message", "error", err, "message_id", p.ID)
-			continue
-		}
-
-		for _, msg := range messages {
-			if err := c.processMessage(ctx, msg, handler); err != nil {
-				c.log.Error("Failed to process claimed message", "error", err, "message_id", msg.ID)
-				continue
-			}
-
-			// Acknowledge the message
-			if err := c.client.XAck(ctx, StreamName, ConsumerGroup, msg.ID).Err(); err != nil {
-				c.log.Error("Failed to ACK claimed message", "error", err, "message_id", msg.ID)
-			}
-		}
-	}
-
-	return nil
+	return err
 }
 
 // processMessage processes a single message from the stream

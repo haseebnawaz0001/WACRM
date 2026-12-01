@@ -335,6 +335,9 @@ function getRecipientStatusClass(status: string): string {
     case 'sent':
     case 'delivered':
       return 'border-green-600 text-green-600'
+    // A worker has claimed this recipient and is sending to it now.
+    case 'sending':
+      return 'border-blue-600 text-blue-600'
     case 'failed':
       return 'border-destructive text-destructive'
     default:
@@ -1318,7 +1321,7 @@ onUnmounted(() => {
         <div v-if="recipientsTotal > 0" class="flex flex-wrap items-center justify-between gap-2 pt-3">
           <div class="flex items-center gap-1">
             <Button
-              v-for="option in ['', 'pending', 'sent', 'delivered', 'read', 'failed']"
+              v-for="option in ['', 'pending', 'sending', 'sent', 'delivered', 'read', 'failed']"
               :key="option || 'all'"
               :variant="recipientsStatus === option ? 'secondary' : 'ghost'"
               size="sm"
