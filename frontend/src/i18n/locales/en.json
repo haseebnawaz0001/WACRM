@@ -1306,6 +1306,8 @@
     "allowedEmailDomains": "Allowed Email Domains (optional)",
     "allowedDomainsPlaceholder": "example.com, company.org",
     "allowedDomainsHint": "Comma-separated list. Leave empty to allow all domains.",
+    "tenantId": "Tenant ID (optional)",
+    "tenantIdHint": "Your Microsoft Entra directory (tenant) ID. When set, only accounts in that directory can sign in. Leave empty to accept any Microsoft account.",
     "remove": "Remove",
     "clientIdRequired": "Client ID is required",
     "clientSecretRequired": "Client Secret is required for new providers",

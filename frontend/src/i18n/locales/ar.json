@@ -1306,6 +1306,8 @@
     "allowedEmailDomains": "نطاقات البريد المسموح بها (اختياري)",
     "allowedDomainsPlaceholder": "example.com, company.org",
     "allowedDomainsHint": "قائمة مفصولة بفواصل. اتركه فارغاً للسماح لجميع النطاقات.",
+    "tenantId": "معرّف المستأجر (اختياري)",
+    "tenantIdHint": "معرّف دليل Microsoft Entra (المستأجر) الخاص بك. عند تعيينه، لا يمكن تسجيل الدخول إلا للحسابات الموجودة في هذا الدليل. اتركه فارغًا لقبول أي حساب Microsoft.",
     "remove": "إزالة",
     "clientIdRequired": "معرف العميل مطلوب",
     "clientSecretRequired": "سر العميل مطلوب للمزودات الجديدة",

@@ -1306,6 +1306,8 @@
     "allowedEmailDomains": "Dominios de correo permitidos (opcional)",
     "allowedDomainsPlaceholder": "ejemplo.com, empresa.org",
     "allowedDomainsHint": "Lista separada por comas. Deje vacío para permitir todos los dominios.",
+    "tenantId": "ID de inquilino (opcional)",
+    "tenantIdHint": "El ID de tu directorio (inquilino) de Microsoft Entra. Si lo indicas, solo podrán iniciar sesión las cuentas de ese directorio. Déjalo vacío para aceptar cualquier cuenta de Microsoft.",
     "remove": "Eliminar",
     "clientIdRequired": "El ID de cliente es obligatorio",
     "clientSecretRequired": "El secreto de cliente es obligatorio para nuevos proveedoress",

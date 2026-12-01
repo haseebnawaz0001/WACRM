@@ -75,6 +75,8 @@ type SSOProviderRequest struct {
 	AllowAutoCreate bool   `json:"allow_auto_create"`
 	DefaultRole     string `json:"default_role"`
 	AllowedDomains  string `json:"allowed_domains"`
+	// TenantID limits Microsoft sign-in to one Entra ID tenant (a GUID).
+	TenantID string `json:"tenant_id"`
 	// Custom provider fields
 	AuthURL     string `json:"auth_url"`
 	TokenURL    string `json:"token_url"`
@@ -90,6 +92,8 @@ type SSOProviderResponse struct {
 	AllowAutoCreate bool   `json:"allow_auto_create"`
 	DefaultRole     string `json:"default_role"`
 	AllowedDomains  string `json:"allowed_domains"`
+	// TenantID limits Microsoft sign-in to one Entra ID tenant (a GUID).
+	TenantID string `json:"tenant_id"`
 	AuthURL         string `json:"auth_url,omitempty"`
 	TokenURL        string `json:"token_url,omitempty"`
 	UserInfoURL     string `json:"user_info_url,omitempty"`
@@ -283,6 +287,17 @@ func (a *App) CallbackSSO(r *fastglue.Request) error {
 		return nil
 	}
 
+	// With a tenant configured, the signed-in account must belong to it. The
+	// tenant endpoint already refuses other tenants' users; the tid claim is
+	// checked too, so a misrouted or guest token cannot slip through.
+	if provider == "microsoft" && ssoConfig.TenantID != "" {
+		if err := checkMicrosoftTenant(token, ssoConfig.TenantID); err != nil {
+			a.Log.Warn("Microsoft SSO sign-in from another tenant refused", "error", err, "org_id", orgID)
+			a.redirectWithError(r, "This Microsoft account does not belong to the organization's directory")
+			return nil
+		}
+	}
+
 	// Fetch user info from provider
 	userInfo, err := a.fetchUserInfo(provider, &ssoConfig, token)
 	if err != nil {
@@ -446,6 +461,7 @@ func (a *App) GetSSOSettings(r *fastglue.Request) error {
 			AllowAutoCreate: p.AllowAutoCreate,
 			DefaultRole:     p.DefaultRoleName,
 			AllowedDomains:  p.AllowedDomains,
+			TenantID:        p.TenantID,
 			AuthURL:         p.AuthURL,
 			TokenURL:        p.TokenURL,
 			UserInfoURL:     p.UserInfoURL,
@@ -496,6 +512,19 @@ func (a *App) UpdateSSOProvider(r *fastglue.Request) error {
 		}
 	}
 
+	// A Microsoft tenant ID is the directory's GUID. Names like "common" or
+	// "organizations" are not one tenant, so they would not restrict anything.
+	req.TenantID = strings.TrimSpace(req.TenantID)
+	if provider != "microsoft" {
+		req.TenantID = ""
+	} else if req.TenantID != "" {
+		if _, err := uuid.Parse(req.TenantID); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
+				"The tenant ID must be your Microsoft Entra directory (tenant) ID, a GUID such as 72f988bf-86f1-41af-91ab-2d7cd011db47.", nil, "")
+		}
+		req.TenantID = strings.ToLower(req.TenantID)
+	}
+
 	// Find or create SSO provider config
 	var ssoConfig models.SSOProvider
 	err = a.DB.Where("organization_id = ? AND provider = ?", orgID, provider).First(&ssoConfig).Error
@@ -525,6 +554,7 @@ func (a *App) UpdateSSOProvider(r *fastglue.Request) error {
 		ssoConfig.DefaultRoleName = "agent"
 	}
 	ssoConfig.AllowedDomains = req.AllowedDomains
+	ssoConfig.TenantID = req.TenantID
 	ssoConfig.AuthURL = req.AuthURL
 	ssoConfig.TokenURL = req.TokenURL
 	ssoConfig.UserInfoURL = req.UserInfoURL
@@ -542,6 +572,7 @@ func (a *App) UpdateSSOProvider(r *fastglue.Request) error {
 		AllowAutoCreate: ssoConfig.AllowAutoCreate,
 		DefaultRole:     ssoConfig.DefaultRoleName,
 		AllowedDomains:  ssoConfig.AllowedDomains,
+		TenantID:        ssoConfig.TenantID,
 		AuthURL:         ssoConfig.AuthURL,
 		TokenURL:        ssoConfig.TokenURL,
 		UserInfoURL:     ssoConfig.UserInfoURL,
@@ -589,6 +620,11 @@ func (a *App) buildOAuthConfig(provider string, ssoConfig *models.SSOProvider, r
 		providerCfg := oauthProviders[provider]
 		endpoint = providerCfg.Endpoint
 		scopes = providerCfg.Scopes
+		// A configured tenant signs in against that tenant's endpoint only,
+		// instead of "common", which accepts any Microsoft account.
+		if provider == "microsoft" && ssoConfig.TenantID != "" {
+			endpoint = microsoft.AzureADEndpoint(ssoConfig.TenantID)
+		}
 	}
 
 	// Build callback URL from request

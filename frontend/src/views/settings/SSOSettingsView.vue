@@ -85,6 +85,7 @@ const editForm = ref({
   allow_auto_create: false,
   default_role: 'agent',
   allowed_domains: '',
+  tenant_id: '',
   auth_url: '',
   token_url: '',
   user_info_url: ''
@@ -176,6 +177,7 @@ function openEditDialog(providerKey: string) {
     allow_auto_create: existing?.allow_auto_create || false,
     default_role: existing?.default_role || 'agent',
     allowed_domains: existing?.allowed_domains || '',
+    tenant_id: existing?.tenant_id || '',
     auth_url: existing?.auth_url || '',
     token_url: existing?.token_url || '',
     user_info_url: existing?.user_info_url || ''
@@ -219,6 +221,11 @@ async function saveProvider() {
     // Only send secret if provided
     if (editForm.value.client_secret.trim()) {
       payload.client_secret = editForm.value.client_secret.trim()
+    }
+
+    // Microsoft: limit sign-in to one directory when a tenant is given
+    if (editingProvider.value === 'microsoft') {
+      payload.tenant_id = editForm.value.tenant_id.trim()
     }
 
     // Custom provider fields
@@ -524,6 +531,21 @@ onMounted(() => {
               />
               <p class="text-xs text-muted-foreground">
                 {{ $t('sso.allowedDomainsHint') }}
+              </p>
+            </div>
+
+            <!-- Microsoft tenant -->
+            <div v-if="editingProvider === 'microsoft'" class="space-y-2">
+              <Label for="tenant_id">{{ $t('sso.tenantId') }}</Label>
+              <Input
+                id="tenant_id"
+                v-model="editForm.tenant_id"
+                class="font-mono"
+                dir="ltr"
+                placeholder="00000000-0000-0000-0000-000000000000"
+              />
+              <p class="text-xs text-muted-foreground">
+                {{ $t('sso.tenantIdHint') }}
               </p>
             </div>
           </div>

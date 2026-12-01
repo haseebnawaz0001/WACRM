@@ -1306,6 +1306,8 @@
     "allowedEmailDomains": "ईमेल डोमेन (वैकल्पिक)",
     "allowedDomainsPlaceholder": "example.com",
     "allowedDomainsHint": "कोमा से अलग सूची।",
+    "tenantId": "टेनेंट आईडी (वैकल्पिक)",
+    "tenantIdHint": "आपकी Microsoft Entra डायरेक्टरी (टेनेंट) आईडी। सेट करने पर केवल उसी डायरेक्टरी के खाते साइन इन कर सकेंगे। किसी भी Microsoft खाते को स्वीकार करने के लिए खाली छोड़ें।",
     "remove": "निकालें",
     "clientIdRequired": "क्लाइंट ID अनिवार्य है",
     "clientSecretRequired": "सीक्रेट अनिवार्य है",

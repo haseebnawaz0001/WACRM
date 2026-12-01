@@ -14,7 +14,7 @@ WA CRM supports SSO via OAuth 2.0 / OIDC, configured **per organization**. Each 
     Google Workspace and personal accounts.
   </Card>
   <Card title="Microsoft" icon="seti:microsoft">
-    Azure AD / Entra ID — works with both work and personal Microsoft accounts via the `common` endpoint.
+    Azure AD / Entra ID. Without a tenant ID it uses the `common` endpoint, so any work or personal Microsoft account can sign in; set a tenant ID to allow only your directory.
   </Card>
   <Card title="GitHub" icon="github">
     GitHub.com accounts. Pulls primary verified email if private.
@@ -137,7 +137,7 @@ Configure the OAuth 2.0 client at [console.cloud.google.com/apis/credentials](ht
 
 ### Microsoft
 
-Uses Azure AD's `common` endpoint, so both work and personal Microsoft accounts can sign in. Register the app at [entra.microsoft.com](https://entra.microsoft.com) → App registrations. Email is read from `mail`, falling back to `userPrincipalName` if the user has no primary email set.
+Without a tenant ID, sign-in uses Azure AD's `common` endpoint, so both work and personal Microsoft accounts can sign in. Set **Tenant ID** to your Entra directory (tenant) ID, a GUID, to limit sign-in to that directory: the server then uses `login.microsoftonline.com/<tenant>/` and also refuses any ID token whose `tid` claim names another tenant. Register the app at [entra.microsoft.com](https://entra.microsoft.com) → App registrations. Email is read from `mail` only; `userPrincipalName` is not trusted as an email.
 
 ### GitHub
 

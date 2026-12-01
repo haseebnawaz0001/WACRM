@@ -1306,6 +1306,8 @@
     "allowedEmailDomains": "Domínios de e-mail permitidos (opcional)",
     "allowedDomainsPlaceholder": "exemplo.com, empresa.org",
     "allowedDomainsHint": "Lista separada por vírgulas. Deixe em branco para permitir todos os domínios.",
+    "tenantId": "ID do locatário (opcional)",
+    "tenantIdHint": "O ID do seu diretório (locatário) do Microsoft Entra. Quando definido, só as contas desse diretório podem entrar. Deixe vazio para aceitar qualquer conta Microsoft.",
     "remove": "Remover",
     "clientIdRequired": "Client ID é necessário",
     "clientSecretRequired": "Client Secret é necessário para novos provedores",
